@@ -13,7 +13,9 @@ public struct Vorschlag: Equatable {
 
 public final class EingabeZustand: ObservableObject {
     @Published public var text = ""
-    @Published public var bilder: [String] = []        // Pfade eingefügter Bilder, gehen beim Senden mit
+    // Eingefügte Bilder stehen als „[Bild 1]“ an der Schreibstelle im Text. Beim Senden wird daraus der Dateipfad.
+    public var bildPfade: [Int: String] = [:]
+    var bildZaehler = 0
     @Published public var vorschlaege: [Vorschlag] = []
     @Published public var wahl = 0
 
@@ -65,19 +67,30 @@ public final class EingabeZustand: ObservableObject {
         feld?.paste(nil)
     }
 
+    public func bilderLeeren() {
+        bildPfade = [:]
+        bildZaehler = 0
+    }
+
+    // „[Bild 1]“ durch den Dateipfad ersetzen. Claude Code liest Bilddateien aus dem Prompt.
+    func mitBildpfaden(_ t: String) -> String {
+        var ergebnis = t
+        for (n, pfad) in bildPfade { ergebnis = ergebnis.replacingOccurrences(of: "[Bild \(n)]", with: pfad.contains(" ") ? "\"\(pfad)\"" : pfad) }
+        return ergebnis
+    }
+
     public func abschicken() {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !t.isEmpty || !bilder.isEmpty else { return }
+        guard !t.isEmpty else { return }
         if !t.isEmpty {
             verlauf.removeAll { $0 == t }
             verlauf.append(t)
             if verlauf.count > 300 { verlauf.removeFirst(verlauf.count - 300) }
             if let d = try? JSONEncoder().encode(verlauf) { try? d.write(to: URL(fileURLWithPath: EingabeZustand.verlaufPfad), options: .atomic) }
         }
-        // Bildpfade stehen vorne: Claude Code hängt eingefügte Bilddateien als Bild an.
-        senden?((bilder + (t.isEmpty ? [] : [t])).joined(separator: " "))
+        senden?(mitBildpfaden(t))
         setzen("")
-        bilder = []
+        bilderLeeren()
         verlaufPos = nil
     }
 
@@ -91,13 +104,30 @@ public final class EingabeZustand: ObservableObject {
         vorschlaegeAktualisieren()
     }
 
-    // Bild aus der Zwischenablage als PNG ablegen. Der Pfad geht beim Senden mit.
+    // Bild aus der Zwischenablage als PNG ablegen und „[Bild n]“ an der Schreibstelle einsetzen.
     public func bildAblegen(_ daten: Data) {
         guard let rep = NSBitmapImageRep(data: daten), let png = rep.representation(using: .png, properties: [:]) else { return }
         try? FileManager.default.createDirectory(atPath: EingabeZustand.bilderOrdner, withIntermediateDirectories: true)
         let pfad = "\(EingabeZustand.bilderOrdner)/\(UUID().uuidString.lowercased().prefix(12)).png"
-        if (try? png.write(to: URL(fileURLWithPath: pfad))) != nil { bilder.append(pfad) }
+        if (try? png.write(to: URL(fileURLWithPath: pfad))) != nil { bildEinsetzen(pfad) }
     }
+
+    // Vorhandene Bilddatei (aus dem Finder kopiert oder hineingezogen) als „[Bild n]“ einsetzen.
+    public func bildEinsetzen(_ pfad: String) {
+        bildZaehler += 1
+        bildPfade[bildZaehler] = pfad
+        let marke = "[Bild \(bildZaehler)]"
+        if let f = feld {
+            let vorher = f.selectedRange().location
+            let s = f.string as NSString
+            let davor = vorher > 0 && vorher <= s.length && s.character(at: vorher - 1) != 32 && s.character(at: vorher - 1) != 10
+            f.insertText((davor ? " " : "") + marke + " ", replacementRange: f.selectedRange())
+        } else {
+            setzen(text + (text.isEmpty || text.hasSuffix(" ") ? "" : " ") + marke + " ")
+        }
+    }
+
+    static let bildEndungen: Set<String> = ["png", "jpg", "jpeg", "gif", "webp", "heic", "tif", "tiff", "bmp"]
 
     // Vorschläge für das Wort am Cursor: „/befehl“ am Textanfang oder „@datei“ irgendwo.
     func vorschlaegeAktualisieren() {
@@ -248,7 +278,7 @@ public final class EingabeText: NSTextView {
         case #selector(cancelOperation(_:)):
             if !z.vorschlaege.isEmpty { z.vorschlaege = [] } else { z.taste?("\u{1b}") }   // Esc: Claude unterbrechen, zweimal = zurückspulen
         case #selector(moveLeft(_:)):
-            if string.isEmpty && z.bilder.isEmpty { z.zurueck?() } else { super.doCommand(by: sel) }
+            if string.isEmpty { z.zurueck?() } else { super.doCommand(by: sel) }
         case #selector(moveUp(_:)):
             if !z.vorschlaege.isEmpty { z.wahl = max(0, z.wahl - 1) } else if !(aufErsterZeile && z.verlaufZurueck()) { super.doCommand(by: sel) }
         case #selector(moveDown(_:)):
@@ -258,20 +288,42 @@ public final class EingabeText: NSTextView {
         }
     }
 
-    // Bild in der Zwischenablage: als PNG ablegen, der Pfad geht beim Senden mit. Dateien: Pfade einfügen.
+    // Cmd+V wie in Claude Code: Text, wenn die Zwischenablage Text hat. Sonst das Bild als „[Bild n]“ an der Schreibstelle.
+    // Dateien aus dem Finder: Bilddateien als „[Bild n]“, andere als Pfad.
     override public func paste(_ sender: Any?) {
         let pb = NSPasteboard.general
-        if pb.string(forType: .string) == nil {
-            if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty {
-                insertText(urls.map { $0.path.contains(" ") ? "\"\($0.path)\"" : $0.path }.joined(separator: " ") + " ", replacementRange: selectedRange())
-                return
-            }
-            if let d = pb.data(forType: .png) ?? pb.data(forType: .tiff) {
+        if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty {
+            dateienEinsetzen(urls)
+            return
+        }
+        let text = pb.string(forType: .string) ?? ""
+        if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if let d = pb.data(forType: .png) ?? pb.data(forType: .tiff) ?? NSImage(pasteboard: pb)?.tiffRepresentation {
                 z?.bildAblegen(d)
                 return
             }
         }
         pasteAsPlainText(sender)
+    }
+
+    func dateienEinsetzen(_ urls: [URL]) {
+        for u in urls {
+            if EingabeZustand.bildEndungen.contains(u.pathExtension.lowercased()) {
+                z?.bildEinsetzen(u.path)
+            } else {
+                insertText((u.path.contains(" ") ? "\"\(u.path)\"" : u.path) + " ", replacementRange: selectedRange())
+            }
+        }
+    }
+
+    // Dateien ins Eingabefeld ziehen: wie Einfügen aus dem Finder.
+    override public func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        if let urls = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty {
+            window?.makeFirstResponder(self)
+            dateienEinsetzen(urls)
+            return true
+        }
+        return super.performDragOperation(sender)
     }
 }
 
@@ -305,6 +357,7 @@ struct EingabeFeld: NSViewRepresentable {
         t.isAutomaticDashSubstitutionEnabled = false
         t.isAutomaticTextReplacementEnabled = false
         t.delegate = context.coordinator
+        t.registerForDraggedTypes([.fileURL, .png, .tiff])
         scroll.documentView = t
         return scroll
     }
@@ -368,27 +421,6 @@ public struct EingabeAnsicht: View {
                 .overlay(RoundedRectangle(cornerRadius: 10).stroke(Farbe.linie))
                 .clipShape(RoundedRectangle(cornerRadius: 10))
             }
-            if !z.bilder.isEmpty {
-                HStack(spacing: 6) {
-                    ForEach(Array(z.bilder.enumerated()), id: \.offset) { i, pfad in
-                        HStack(spacing: 5) {
-                            if let bild = NSImage(contentsOfFile: pfad) {
-                                Image(nsImage: bild).resizable().aspectRatio(contentMode: .fill).frame(width: 34, height: 26).clipped()
-                                    .clipShape(RoundedRectangle(cornerRadius: 4))
-                            }
-                            Text("Bild \(i + 1)").font(.system(size: 12, weight: .semibold))
-                            Image(systemName: "xmark").font(.system(size: 9, weight: .heavy)).foregroundColor(Farbe.leise)
-                                .contentShape(Rectangle())
-                                .onTapGesture { z.bilder.remove(at: i) }
-                        }
-                        .padding(.leading, 4).padding(.trailing, 8).frame(height: 32)
-                        .background(Farbe.karte)
-                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Farbe.linie))
-                        .clipShape(RoundedRectangle(cornerRadius: 8))
-                    }
-                    Spacer(minLength: 0)
-                }
-            }
             HStack(alignment: .bottom, spacing: 8) {
                 Image(systemName: "chevron.right")
                     .font(.system(size: 13, weight: .heavy))
@@ -406,7 +438,7 @@ public struct EingabeAnsicht: View {
                     .font(.system(size: 13, weight: .heavy))
                     .foregroundColor(.white)
                     .frame(width: 30, height: 30)
-                    .background(z.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && z.bilder.isEmpty ? Farbe.leise.opacity(0.4) : Farbe.text)
+                    .background(z.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? Farbe.leise.opacity(0.4) : Farbe.text)
                     .clipShape(Circle())
                     .padding(.bottom, 2)
                     .contentShape(Circle())

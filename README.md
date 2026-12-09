@@ -35,7 +35,7 @@ Projekte als Karten, Sessions mit Status, echtes Claude Code im Terminal, danebe
   - Enter sendet, Shift+Enter macht eine neue Zeile.
   - `/` schlägt alle Befehle der Session vor, auch Skills, Plugins und MCP, mit Beschreibung.
   - `@` schlägt Dateien des Projektordners vor.
-  - Bilder aus der Zwischenablage erscheinen als Vorschau und gehen mit.
+  - Cmd+V fügt Bilder an der Schreibstelle als „[Bild 1]“ ein, danach geht das Schreiben weiter. Bilddateien lassen sich auch hineinziehen.
   - Pfeil hoch holt frühere Eingaben, Pfeil links im leeren Feld führt zurück zum Projekt.
   - `!befehl` läuft als Shell-Befehl wie in Claude Code.
   - Esc unterbricht Claude, Shift+Tab schaltet den Modus, Ctrl+O, Ctrl+T und Ctrl+B gehen an Claude.
@@ -126,7 +126,7 @@ Alles hängt an der Session-ID, in `~/.claude/leitstand/`:
 | `<id>.befehle.json` | Mod | Alle Slash-Befehle der Session mit Beschreibung, für die Vorschläge im Eingabefeld |
 
 Die Session-Liste kommt aus `claude agents --json --all`. Hintergrund-Sessions öffnet die App mit `claude attach`, andere mit `claude --resume`.
-Das Eingabefeld schickt Text per Bracketed Paste und Enter an Claude Code. Slash-Befehle, `@`-Dateien und `!`-Befehle verarbeitet Claude wie getippt. Eingefügte Bilder legt die App als PNG in `~/.claude/leitstand/bilder` ab und schickt den Pfad mit.
+Das Eingabefeld schickt Text per Bracketed Paste und Enter an Claude Code. Slash-Befehle, `@`-Dateien und `!`-Befehle verarbeitet Claude wie getippt. Eingefügte Bilder legt die App als PNG in `~/.claude/leitstand/bilder` ab. Beim Senden wird aus „[Bild 1]“ der Dateipfad, Claude liest das Bild daraus.
 Intern heißen Paket, Umgebungsvariablen und der Datenordner noch `leitstand`, der frühere Arbeitsname.
 
 ## Prüfen ohne Fenster
@@ -139,7 +139,7 @@ LEITSTAND_PROBE=/tmp/probe.png LEITSTAND_START=session .build/debug/Leitstand "<
 `bilder` zeichnet alle Ansichten mit erfundenen Daten und prüft den Parser.
 `LEITSTAND_PROBE` startet die App ohne sichtbares Fenster und speichert ein Bild. `LEITSTAND_START` = `projekt` oder `session`.
 `LEITSTAND_START=attach:<kurz-id>` hängt eine Hintergrund-Session an.
-`LEITSTAND_SENDETEST="<text>"` schickt Texte über das Eingabefeld, mehrere mit `|||` getrennt, `BILD:<pfad> <text>` mit Bild.
+`LEITSTAND_SENDETEST="<text>"` schickt Texte über das Eingabefeld, mehrere mit `|||` getrennt, `vorher [BILD:<pfad>] nachher` setzt ein Bild mitten in den Text.
 `LEITSTAND_PROTOKOLL=1` meldet jede Sekunde, ob das Eingabefeld Claudes Zeile abdeckt.
 
 ## Nächste Schritte

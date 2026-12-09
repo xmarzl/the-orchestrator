@@ -257,7 +257,7 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
         eingabe.befehle = Befehle.ausDatei("\(Sitzung.basis)/\(sitzung.sessionID).befehle.json") ?? Befehle.fuer(eingabe.ordner)
         befehleStand = nil
         eingabe.setzen("")
-        eingabe.bilder = []
+        eingabe.bilderLeeren()
         fenster.title = titel[key] ?? "The Orchestrator"
         fussPruefen()
         tastaturZurueck()
@@ -653,12 +653,15 @@ final class App: NSObject, NSApplicationDelegate {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 9 + Double(i) * 14) {
                     MainActor.assumeIsolated {
                         print("sendetest \(i): eingabeSichtbar=\(!f.eingabeView.isHidden) hoehe=\(f.eingabeMin.constant) befehle=\(f.eingabe.befehle.count)")
-                        var t = text
-                        if t.hasPrefix("BILD:"), let r = t.range(of: " ") {
-                            if let d = FileManager.default.contents(atPath: String(t[t.index(t.startIndex, offsetBy: 5)..<r.lowerBound])) { f.eingabe.bildAblegen(d) }
-                            t = String(t[r.upperBound...])
+                        // „vorher [BILD:pfad] nachher“: Text schreiben, Bild wie per Cmd+V einsetzen, weiterschreiben.
+                        if let a = text.range(of: "[BILD:"), let e = text.range(of: "]", range: a.upperBound..<text.endIndex) {
+                            f.eingabe.setzen(String(text[..<a.lowerBound]))
+                            if let d = FileManager.default.contents(atPath: String(text[a.upperBound..<e.lowerBound])) { f.eingabe.bildAblegen(d) }
+                            f.eingabe.textWeiter(String(text[e.upperBound...]))
+                            print("sendetest \(i): feld=[\(f.eingabe.text)]")
+                        } else {
+                            f.eingabe.setzen(text)
                         }
-                        f.eingabe.setzen(t)
                         f.eingabe.abschicken()
                     }
                 }
