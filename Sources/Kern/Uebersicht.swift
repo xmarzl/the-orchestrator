@@ -20,6 +20,7 @@ public struct AgentSession: Identifiable, Equatable {
     }
 
     public var wartet: Bool { state == "blocked" }
+    public var beendet: Bool { kind == "beendet" }
     public var arbeitet: Bool { state == "working" }
     var rang: Int { wartet ? 0 : arbeitet ? 1 : 2 }
     public var titel: String { name.isEmpty ? "Session \(kurz)" : name }
@@ -63,6 +64,8 @@ public final class Projekte: ObservableObject {
 
     public var sessionOeffnen: ((AgentSession) -> Void)?
     public var neueSession: ((String) -> Void)?
+    public var neueSessionInGruppe: ((String, String) -> Void)?
+    @Published public var beendetOffen: Set<String> = []
     public var ordnerWaehlen: (() -> Void)?
 
     let speichern: Bool
@@ -113,17 +116,28 @@ public final class Projekte: ObservableObject {
 
     // MARK: Sessions eines Projekts
 
+    // Laufende Sessions (Karten, Zahlen, lose Liste). Beendete stehen in einem eigenen, zugeklappten Abschnitt.
     public func alle(in pfad: String) -> [AgentSession] {
-        sessions.filter { $0.cwd == pfad }.sorted { ($0.rang, -$0.startedAt) < ($1.rang, -$1.startedAt) }
+        sessions.filter { $0.cwd == pfad && !$0.beendet }.sorted { ($0.rang, -$0.startedAt) < ($1.rang, -$1.startedAt) }
+    }
+
+    func mitBeendeten(in pfad: String) -> [AgentSession] {
+        sessions.filter { $0.cwd == pfad }.sorted { ($0.beendet ? 1 : 0, $0.rang, -$0.startedAt) < ($1.beendet ? 1 : 0, $1.rang, -$1.startedAt) }
+    }
+
+    // Beendete Sessions, die weder angepinnt noch in einer Gruppe sind. Neueste zuerst.
+    public func beendete(in pfad: String) -> [AgentSession] {
+        let weg = Set(angepinnt[pfad] ?? []).union((gruppen[pfad] ?? []).flatMap(\.sessions))
+        return sessions.filter { $0.cwd == pfad && $0.beendet && !weg.contains($0.id) }.sorted { $0.startedAt > $1.startedAt }
     }
 
     public func gepinnt(in pfad: String) -> [AgentSession] {
-        let a = alle(in: pfad)
+        let a = mitBeendeten(in: pfad)
         return (angepinnt[pfad] ?? []).compactMap { id in a.first { $0.id == id } }
     }
 
     public func inGruppe(_ g: Gruppe, pfad: String) -> [AgentSession] {
-        let a = alle(in: pfad), pins = Set(angepinnt[pfad] ?? [])
+        let a = mitBeendeten(in: pfad), pins = Set(angepinnt[pfad] ?? [])
         return g.sessions.compactMap { id in a.first { $0.id == id && !pins.contains(id) } }
     }
 
@@ -237,7 +251,7 @@ enum Status {
 
     static func farbe(_ s: AgentSession) -> Color { s.wartet ? wartet : s.arbeitet ? arbeitet : ruhig }
     static func text(_ s: AgentSession) -> String {
-        s.wartet ? "wartet auf dich" : s.arbeitet ? "arbeitet" : s.state == "done" ? "fertig" : (s.state.isEmpty ? "bereit" : s.state)
+        s.beendet ? "beendet" : s.wartet ? "wartet auf dich" : s.arbeitet ? "arbeitet" : s.state == "done" ? "fertig" : (s.state.isEmpty ? "bereit" : s.state)
     }
 }
 
@@ -554,6 +568,21 @@ struct ProjektAnsicht: View {
                         }
                     }
                     ForEach(p.lose(in: pfad)) { s in zeile(s, gruppe: nil, pin: false) }
+                    let ende = p.beendete(in: pfad)
+                    if !ende.isEmpty {
+                        let auf = p.beendetOffen.contains(pfad)
+                        HStack(spacing: 8) {
+                            Image(systemName: auf ? "chevron.down" : "chevron.right").font(.system(size: 11, weight: .bold)).frame(width: 14)
+                            Text("Beendet · letzte 7 Tage").font(.system(size: 13, weight: .bold)).foregroundColor(Farbe.leise)
+                            Spacer()
+                            Text("\(ende.count)").font(.system(size: 12, weight: .bold, design: .monospaced)).foregroundColor(Farbe.leise)
+                        }
+                        .padding(.horizontal, 10).frame(height: 32)
+                        .contentShape(Rectangle())
+                        .onTapGesture { if auf { p.beendetOffen.remove(pfad) } else { p.beendetOffen.insert(pfad) } }
+                        .padding(.top, 8)
+                        if auf { ForEach(ende.prefix(60)) { s in zeile(s, gruppe: nil, pin: false) } }
+                    }
                     // Beim Ziehen: Fläche, um eine Session aus ihrer Gruppe zu nehmen.
                     if let z = p.zieht, p.gruppeVon(z, pfad: pfad) != nil {
                         AblageFlaeche(text: "Ohne Gruppe", aktiv: p.ablage == "lose")
@@ -631,6 +660,7 @@ struct GruppenKopf: View {
         .onTapGesture { if p.benennt != g.id { p.gruppeAendern(g.id, pfad: pfad) { $0.zu.toggle() } } }
         .rechtsKlick {
             Menue.zeigen([
+                MenuePunkt("Neue Session in dieser Gruppe", symbol: "plus") { p.neueSessionInGruppe?(pfad, g.id) },
                 MenuePunkt("Umbenennen", symbol: "pencil") { p.benennt = g.id },
                 MenuePunkt("Gruppe auflösen", symbol: "folder.badge.minus", gefahr: true) { p.gruppeLoeschen(g.id, pfad: pfad) },
             ])
@@ -688,7 +718,7 @@ struct SessionZeile: View {
         .contentShape(Rectangle())
         .onTapGesture { p.sessionOeffnen?(s) }
         .onHover { drin in p.hover = drin ? s.id : (p.hover == s.id ? nil : p.hover) }
-        .opacity(p.zieht == s.id ? 0.45 : 1)
+        .opacity(p.zieht == s.id ? 0.45 : (s.beendet ? 0.7 : 1))
         .help(s.id)
         .rechtsKlick { Menue.zeigen(p.menue(fuer: s, pfad: pfad)) }
     }

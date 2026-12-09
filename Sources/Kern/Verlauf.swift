@@ -1,0 +1,108 @@
+import Foundation
+
+// Claude Code aus der App aufrufen und beendete Sessions aus den Verläufen in ~/.claude/projects finden.
+
+public enum ClaudeAufruf {
+    public static var pfad: String = {
+        for p in ["\(NSHomeDirectory())/.local/bin/claude", "/opt/homebrew/bin/claude", "/usr/local/bin/claude"]
+        where FileManager.default.isExecutableFile(atPath: p) { return p }
+        return "claude"
+    }()
+
+    // Synchron, nur von einem Hintergrund-Thread aus aufrufen.
+    public static func ausfuehren(_ args: [String], ordner: String? = nil) -> Data {
+        let p = Process()
+        if pfad == "claude" {
+            p.executableURL = URL(fileURLWithPath: "/bin/zsh")
+            p.arguments = ["-l", "-i", "-c", "claude " + args.map { "'" + $0.replacingOccurrences(of: "'", with: "'\\''") + "'" }.joined(separator: " ")]
+        } else {
+            p.executableURL = URL(fileURLWithPath: pfad)
+            p.arguments = args
+        }
+        if let o = ordner { p.currentDirectoryURL = URL(fileURLWithPath: o) }
+        var env = ProcessInfo.processInfo.environment
+        env.removeValue(forKey: "CLAUDECODE")
+        env.removeValue(forKey: "LEITSTAND_PROBE")
+        p.environment = env
+        let rohr = Pipe()
+        p.standardOutput = rohr
+        p.standardError = rohr
+        guard (try? p.run()) != nil else { return Data() }
+        let d = rohr.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        return d
+    }
+
+    // Neue Hintergrund-Session im Ordner starten (oder eine beendete fortsetzen). Liefert die volle Session-ID.
+    // Hintergrund-Sessions überleben einen Neustart der App und stehen in `claude agents`.
+    public static func hintergrund(ordner: String, fortsetzen id: String? = nil) -> (kurz: String, voll: String)? {
+        let aus = String(decoding: ausfuehren(["--bg"] + (id.map { ["--resume", $0] } ?? []), ordner: ordner), as: UTF8.self)
+        guard let r = aus.range(of: "claude attach "), let kurz = aus[r.upperBound...].split(whereSeparator: { $0 == " " || $0 == "\n" }).first else { return nil }
+        let k = String(kurz)
+        if let id, id.hasPrefix(k) { return (k, id) }
+        for _ in 0..<10 {
+            if let s = AgentSession.lesen(ausfuehren(["agents", "--json"])).first(where: { $0.kurz == k || $0.id.hasPrefix(k) }) { return (k, s.id) }
+            Thread.sleep(forTimeInterval: 0.3)
+        }
+        return nil
+    }
+}
+
+public enum Verlauf {
+    // Ordnername, wie Claude Code ihn unter ~/.claude/projects ablegt: alles außer Buchstaben und Ziffern wird „-“.
+    public static func ordnerName(_ pfad: String) -> String {
+        String(pfad.unicodeScalars.map { ($0.isASCII && CharacterSet.alphanumerics.contains($0)) ? Character($0) : "-" })
+    }
+
+    static var cache: [String: (zeit: Date, titel: String?)] = [:]
+
+    // Beendete Sessions der Projekte aus den letzten Tagen. Nur aus einem Hintergrund-Thread aufrufen.
+    public static func beendet(projekte: [String], laufend: Set<String>, tage: Double = 7) -> [AgentSession] {
+        let fm = FileManager.default
+        let grenze = Date().addingTimeInterval(-tage * 86400)
+        var ergebnis: [AgentSession] = []
+        for pfad in projekte {
+            let dir = "\(NSHomeDirectory())/.claude/projects/\(ordnerName(pfad))"
+            for datei in (try? fm.contentsOfDirectory(atPath: dir)) ?? [] where datei.hasSuffix(".jsonl") {
+                let id = String(datei.dropLast(6))
+                guard !laufend.contains(id), id.count == 36 else { continue }
+                let voll = "\(dir)/\(datei)"
+                guard let zeit = (try? fm.attributesOfItem(atPath: voll)[.modificationDate]) as? Date, zeit > grenze else { continue }
+                let titel: String?
+                if let c = cache[voll], c.zeit == zeit { titel = c.titel } else {
+                    titel = titelLesen(voll)
+                    cache[voll] = (zeit, titel)
+                }
+                guard let t = titel else { continue }   // ohne eigene Eingabe: keine echte Session
+                ergebnis.append(AgentSession(id: id, kurz: String(id.prefix(8)), name: t, cwd: pfad, kind: "beendet", state: "beendet",
+                                             startedAt: zeit.timeIntervalSince1970))
+            }
+        }
+        return ergebnis
+    }
+
+    // Titel: letzter eigener Name (/rename), sonst der Anfang der ersten Eingabe.
+    static func titelLesen(_ pfad: String) -> String? {
+        guard let h = FileHandle(forReadingAtPath: pfad) else { return nil }
+        defer { try? h.close() }
+        let groesse = (try? h.seekToEnd()) ?? 0
+        let ende = min(groesse, 262_144)
+        try? h.seek(toOffset: groesse - ende)
+        let hinten = String(decoding: h.readDataToEndOfFile(), as: UTF8.self)
+        for zeile in hinten.split(separator: "\n").reversed() where zeile.contains("\"customTitle\"") {
+            if let j = try? JSONSerialization.jsonObject(with: Data(zeile.utf8)) as? [String: Any], let t = j["customTitle"] as? String, !t.isEmpty { return t }
+        }
+        try? h.seek(toOffset: 0)
+        let vorne = String(decoding: h.readData(ofLength: 262_144), as: UTF8.self)
+        for zeile in vorne.split(separator: "\n") where zeile.contains("\"type\":\"user\"") {
+            guard let j = try? JSONSerialization.jsonObject(with: Data(zeile.utf8)) as? [String: Any],
+                  (j["isMeta"] as? Bool) != true,
+                  let text = (j["message"] as? [String: Any])?["content"] as? String else { continue }
+            let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if t.isEmpty || t.hasPrefix("<") { continue }
+            let eins = t.replacingOccurrences(of: "\n", with: " ")
+            return eins.count > 70 ? String(eins.prefix(70)) + "…" : eins
+        }
+        return nil
+    }
+}

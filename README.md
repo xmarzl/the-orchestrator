@@ -15,7 +15,9 @@ Projekte als Karten, Sessions mit Status, echtes Claude Code im Terminal, danebe
 - Karten per Drag and Drop anordnen.
 - Orange Zahl = Sessions warten auf Antwort, grüne Zahl = Sessions arbeiten, grau = alle.
 - Im Projekt stehen die Sessions untereinander: wartet auf dich, arbeitet, fertig.
-- Sessions anpinnen, in eigene Gruppen sortieren, Gruppen einklappen.
+- Neue Sessions starten als Hintergrund-Session: Sie überleben einen Neustart der App.
+- Beendete Sessions der letzten 7 Tage stehen zugeklappt darunter, ein Klick setzt sie fort.
+- Sessions anpinnen, in eigene Gruppen sortieren, Gruppen einklappen, neue Session direkt in einer Gruppe starten.
 - Rechtsklick: Session-ID kopieren, anpinnen, in Gruppe hinzufügen.
 
 ![Projekt-Übersicht](docs/bilder/karten.png)
@@ -128,7 +130,7 @@ Alles hängt an der Session-ID, in `~/.claude/leitstand/`:
 | `<id>.befehl.json` | App | Slash-Befehle aus den Dropdowns (`/model`, `/effort`), der Mod führt sie aus |
 | `<id>.befehle.json` | Mod | Alle Slash-Befehle der Session mit Beschreibung, für die Vorschläge im Eingabefeld |
 
-Die Session-Liste kommt aus `claude agents --json --all`. Hintergrund-Sessions öffnet die App mit `claude attach`, andere mit `claude --resume`.
+Die Session-Liste kommt aus `claude agents --json --all`. Neue Sessions startet die App mit `claude --bg`, beendete setzt sie mit `claude --bg --resume` fort, beide hängt sie mit `claude attach` an. Beendete Sessions liest sie aus `~/.claude/projects`.
 Das Eingabefeld schickt Text per Bracketed Paste und Enter an Claude Code. Slash-Befehle, `@`-Dateien und `!`-Befehle verarbeitet Claude wie getippt. Eingefügte Bilder legt die App als PNG in `~/.claude/leitstand/bilder` ab. Beim Senden wird aus „[Bild 1]“ der Dateipfad, Claude liest das Bild daraus.
 Intern heißen Paket, Umgebungsvariablen und der Datenordner noch `leitstand`, der frühere Arbeitsname.
 

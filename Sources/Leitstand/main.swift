@@ -290,18 +290,38 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
 
     // Session aus der Projektansicht öffnen: Hintergrund-Sessions per attach, andere per resume.
     func oeffnen(_ s: AgentSession) {
-        if terminals[s.id] == nil {
-            starten(key: s.id, ordner: s.cwd, befehl: s.kind == "background" ? "attach \(q(s.kurz))" : "--resume \(q(s.id))")
-            titel[s.id] = s.name.isEmpty ? Projekte.name(s.cwd) : s.name
+        if terminals[s.id] != nil { return zeigeSession(s.id) }
+        if s.kind == "beendet" {
+            // Beendete Session im Hintergrund fortsetzen (gleiche ID), dann anhängen.
+            hintergrund(ordner: s.cwd, fortsetzen: s.id, titel: s.name)
+            return
         }
+        starten(key: s.id, ordner: s.cwd, befehl: s.kind == "background" ? "attach \(q(s.kurz))" : "--resume \(q(s.id))")
+        titel[s.id] = s.name.isEmpty ? Projekte.name(s.cwd) : s.name
         zeigeSession(s.id)
     }
 
-    func neueSession(in ordner: String) {
-        let id = UUID().uuidString.lowercased()
-        starten(key: id, ordner: ordner, befehl: "--session-id \(q(id))")
-        titel[id] = Projekte.name(ordner)
-        zeigeSession(id)
+    // Neue Sessions laufen im Hintergrund: Sie überleben einen Neustart der App und stehen in der Projektansicht.
+    func neueSession(in ordner: String, gruppe: String? = nil) {
+        hintergrund(ordner: ordner, fortsetzen: nil, titel: Projekte.name(ordner), gruppe: gruppe)
+    }
+
+    func hintergrund(ordner: String, fortsetzen id: String?, titel name: String, gruppe: String? = nil) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let neu = ClaudeAufruf.hintergrund(ordner: ordner, fortsetzen: id)
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let neu else { return NSSound.beep() }
+                    if let g = gruppe { self.projekte.legen(neu.voll, inGruppe: g, pfad: ordner) }
+                    if self.terminals[neu.voll] == nil {
+                        self.starten(key: neu.voll, ordner: ordner, befehl: "attach \(self.q(neu.kurz))")
+                        self.titel[neu.voll] = name
+                    }
+                    self.zeigeSession(neu.voll)
+                    App.sofortAbfragen()
+                }
+            }
+        }
     }
 
     func fortsetzen(_ id: String, ordner: String) {
@@ -562,7 +582,9 @@ final class App: NSObject, NSApplicationDelegate {
             claude = p
             break
         }
+        App.laufend = self
         projekte.sessionOeffnen = { [weak self] s in self?.vorn?.oeffnen(s) }
+        projekte.neueSessionInGruppe = { [weak self] o, g in self?.vorn?.neueSession(in: o, gruppe: g) }
         projekte.neueSession = { [weak self] o in self?.vorn?.neueSession(in: o) }
         projekte.ordnerWaehlen = { [weak self] in self?.ordnerHinzufuegen(nil) }
         abfragen()
@@ -589,32 +611,22 @@ final class App: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ s: NSApplication) -> Bool { true }
 
     // Sessions aller Projekte holen, ohne die Oberfläche zu blockieren.
+    static weak var laufend: App?
+    static func sofortAbfragen() { laufend?.abfragen() }
+
+    // Laufende Sessions aus `claude agents`, dazu beendete aus den Verläufen der Projektordner (letzte 7 Tage).
     func abfragen() {
         if abfrageLaeuft { return }
         abfrageLaeuft = true
-        let pfad = claude
+        let ordner = projekte.reihenfolge
         DispatchQueue.global(qos: .utility).async {
-            let p = Process()
-            if pfad == "claude" {
-                p.executableURL = URL(fileURLWithPath: "/bin/zsh")
-                p.arguments = ["-l", "-i", "-c", "claude agents --json --all"]
-            } else {
-                p.executableURL = URL(fileURLWithPath: pfad)
-                p.arguments = ["agents", "--json", "--all"]
-            }
-            let rohr = Pipe()
-            p.standardOutput = rohr
-            p.standardError = FileHandle.nullDevice
-            var daten = Data()
-            if (try? p.run()) != nil {
-                daten = rohr.fileHandleForReading.readDataToEndOfFile()
-                p.waitUntilExit()
-            }
+            let daten = ClaudeAufruf.ausfuehren(["agents", "--json", "--all"])
             let liste = AgentSession.lesen(daten)
+            let ende = liste.isEmpty ? [] : Verlauf.beendet(projekte: ordner, laufend: Set(liste.map(\.id)))
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     self.abfrageLaeuft = false
-                    if !daten.isEmpty { self.projekte.setzen(liste) }
+                    if !liste.isEmpty { self.projekte.setzen(liste + ende) }
                 }
             }
         }
@@ -740,6 +752,10 @@ final class App: NSObject, NSApplicationDelegate {
                     try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: bild))
                 }
                 let s = f.sitzung
+                if let o = self.startOrdner {
+                    let e = self.projekte.beendete(in: o)
+                    print("probe: beendet=\(e.count) erste=\(e.prefix(3).map { "\($0.kurz) \($0.name.prefix(40))" })")
+                }
                 print("probe: projekte=\(self.projekte.reihenfolge.count) sessions=\(self.projekte.sessions.count) warten=\(self.projekte.sessions.filter(\.wartet).count)")
                 print("probe: session=\(s.sessionID) modus=\(s.modus) modell=\(s.modell) effort=\(s.effort)")
                 if let t = f.terminal, let p = Fenster.puffer(t) {
