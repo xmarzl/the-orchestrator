@@ -1,0 +1,170 @@
+import type { Antworten, Block, Haken, Punkt } from '../types'
+
+// Reine Logik ohne Engine: Notizdatei lesen, Prompt-Anhang bauen, Zeiten formatieren.
+
+// Palette der Farbcodes im Chat (feste Palette). Zahlen dunkel, Buchstaben hell.
+export const FARBCODE: Record<string, string> = {
+  '0': '#262626', '1': '#0000a3', '2': '#4ca730', '3': '#4ca7a9', '4': '#9c1f14',
+  '5': '#9c1fa4', '6': '#f3ae3d', '7': '#aaaaaa', '8': '#555555', '9': '#5555f6',
+  a: '#89fc6e', b: '#8afcfd', c: '#ec625c', d: '#ec62f8', e: '#ffff73', f: '#ffffff',
+}
+
+// Reihenfolge und Namen der 6 Blöcke.
+export const BLOECKE: { c: string; titel: string; re: RegExp }[] = [
+  { c: '4', titel: 'Selbst entschieden', re: /^selbst entschieden/i },
+  { c: '1', titel: 'Entscheidung zu treffen', re: /^(\S+ muss entscheiden|entscheidung für \S+|entscheidung zu treffen)/i },
+  { c: '6', titel: 'Unklarheiten / Ungeprüft', re: /^(ungeprüft|unklarheiten)/i },
+  { c: '2', titel: 'Ausstehende Fragen', re: /^ausstehende fragen/i },
+  { c: '5', titel: 'ToDo', re: /^(todo (?!claude|ai)\S+\s*:|todo\s*:)/i },
+  { c: '3', titel: 'ToDo AI', re: /^(todo claude|todo ai)/i },
+]
+
+const ohneCodes = (t: string) => t.replace(/&[0-9a-fulomr]/gi, '')
+// Steuerzeichen: die Engine verwirft sonst den ganzen Baum.
+export const ohneSteuer = (t: string) => t.replace(/[\u0000-\u001f\u007f-\u009f]/g, '')
+
+// Notizdatei -> 6 Blöcke in fester Reihenfolge + freier Rest.
+export const lesen = (text: string): { bloecke: Block[]; frei: string[] } => {
+  const bloecke: Block[] = BLOECKE.map(b => ({ c: b.c, titel: b.titel, punkte: [] }))
+  const frei: string[] = []
+  const gesehen = new Map<string, number>()
+  let akt: Block | null = null
+  let punkt: Punkt | null = null
+  for (const roh of text.split('\n')) {
+    const z = ohneSteuer(ohneCodes(roh)).replace(/\s+$/, '')
+    const t = z.trim()
+    const kopf = t.includes(':') ? BLOECKE.findIndex(b => b.re.test(t)) : -1
+    if (kopf >= 0 && !t.startsWith('- ')) {
+      akt = bloecke[kopf] ?? null
+      punkt = null
+      continue
+    }
+    if (t === '') continue
+    if (akt && z.startsWith('- ')) {
+      const inhalt = t.slice(2).trim()
+      if (/^keine\.?$/i.test(inhalt)) {
+        punkt = null
+        continue
+      }
+      const basis = `${akt.c}:${inhalt.toLowerCase()}`
+      const n = (gesehen.get(basis) ?? 0) + 1
+      gesehen.set(basis, n)
+      punkt = { k: n > 1 ? `${basis}#${n}` : basis, t: inhalt, d: [] }
+      akt.punkte.push(punkt)
+      continue
+    }
+    if (akt && punkt && /^\s/.test(z)) {
+      punkt.d.push(t)
+      continue
+    }
+    akt = null
+    punkt = null
+    frei.push(z)
+  }
+  return { bloecke, frei }
+}
+
+// Was ein Haken ohne Text je Block bedeutet.
+const OHNE_TEXT: Record<string, string> = {
+  '4': 'Der Nutzer bestätigt die Entscheidung.',
+  '1': 'Der Nutzer sagt Ja.',
+  '6': 'Der Nutzer will: jetzt prüfen und klären.',
+  '2': 'Der Nutzer sagt Ja.',
+  '5': 'Der Nutzer hat das erledigt.',
+  '3': 'der Nutzer hakt ab: jetzt erledigen.',
+}
+
+// Anhang für den nächsten Prompt als JSON (JSON liest das Modell zuverlässig).
+// rueckmeldungen = abgehakte Punkte mit der Antwort des Nutzers, offen = alle übrigen Punkte. null = nichts anzuhängen.
+export const anhang = (bloecke: Block[], haken: Haken, antworten: Antworten, pfad: string): string | null => {
+  const rueckmeldungen: Record<string, unknown>[] = []
+  const offen: Record<string, unknown>[] = []
+  for (const b of bloecke)
+    b.punkte.forEach((p, i) => {
+      const a = (antworten[p.k] ?? '').trim()
+      const basis = { block: b.titel, nr: i + 1, punkt: p.t, ...(p.d.length && { details: p.d }) }
+      if (haken[p.k] === 'an') rueckmeldungen.push({ ...basis, antwort: a || (OHNE_TEXT[b.c] ?? 'Abgehakt.') })
+      else offen.push({ ...basis, ...(haken[p.k] === 'gesendet' && { rueckmeldung_schon_gesendet: true }) })
+    })
+  if (rueckmeldungen.length === 0 && offen.length === 0) return null
+  return [
+    'Stand des Panels in The Orchestrator beim Absenden dieses Prompts (JSON):',
+    JSON.stringify(
+      {
+        notizdatei: pfad,
+        rueckmeldungen,
+        offen,
+        regel:
+          'Jede Rückmeldung umsetzen und in der Antwort je Punkt bestätigen. Erledigte und beantwortete Punkte danach aus der Notizdatei entfernen. Offene Punkte bleiben stehen.',
+      },
+      null,
+      1,
+    ),
+  ].join('\n')
+}
+
+// Nach dem Senden: an -> gesendet.
+export const gesendet = (haken: Haken): Haken =>
+  Object.fromEntries(Object.entries(haken).map(([k]) => [k, 'gesendet' as const]))
+
+// Haken und Antworten zu Punkten, die nicht mehr in der Datei stehen, fallen weg.
+export const stutzen = <T>(werte: Record<string, T>, bloecke: Block[]): Record<string, T> => {
+  const da = new Set(bloecke.flatMap(b => b.punkte.map(p => p.k)))
+  return Object.fromEntries(Object.entries(werte).filter(([k]) => da.has(k)))
+}
+
+const zwei = (n: number) => String(n).padStart(2, '0')
+
+// Dauer als dd:hh:mm.
+export const dauer = (ms: number) => {
+  const min = Math.max(0, Math.floor(ms / 60000))
+  return `${zwei(Math.floor(min / 1440))}:${zwei(Math.floor(min / 60) % 24)}:${zwei(min % 60)}`
+}
+
+// Zeitpunkt als TT.MM. HH:MM in Ortszeit.
+export const wann = (ms: number) => {
+  const d = new Date(ms)
+  return `${zwei(d.getDate())}.${zwei(d.getMonth() + 1)}. ${zwei(d.getHours())}:${zwei(d.getMinutes())}`
+}
+
+// Chat: Zeile mit &-Code am Anfang bekommt den Hintergrund aus der Palette .
+// Zeilen ohne Code bleiben Markdown. Ohne Code-Zeile zeichnet die Engine selbst.
+const DUNKEL = new Set(['0', '1', '2', '3', '4', '5', '8'])
+const CODE_ZEILE = /^((?:&[0-9a-fulomr])+)(.*)$/is
+
+export type Abschnitt =
+  | { md: string }
+  | { farbe: string; schrift: string; text: string; fett?: true; kursiv?: true; unter?: true }
+
+export const abschnitte = (text: string): Abschnitt[] | null => {
+  const out: Abschnitt[] = []
+  let md: string[] = []
+  let gefunden = false
+  let fence = false
+  const leeren = () => {
+    if (md.length) out.push({ md: md.join('\n') })
+    md = []
+  }
+  for (const z of text.split('\n')) {
+    if (/^\s*(```|~~~)/.test(z)) fence = !fence
+    const m = fence ? null : CODE_ZEILE.exec(z)
+    const farbe = m ? [...m[1]!.matchAll(/&([0-9a-f])/gi)].map(x => x[1]!.toLowerCase()).pop() : undefined
+    if (!m || !farbe) {
+      md.push(z)
+      continue
+    }
+    gefunden = true
+    leeren()
+    const codes = m[1]!.toLowerCase()
+    out.push({
+      farbe: FARBCODE[farbe] ?? '#ffffff',
+      schrift: DUNKEL.has(farbe) ? '#ffffff' : '#000000',
+      text: m[2]!,
+      ...(codes.includes('&l') && { fett: true as const }),
+      ...(codes.includes('&o') && { kursiv: true as const }),
+      ...(codes.includes('&u') && { unter: true as const }),
+    })
+  }
+  leeren()
+  return gefunden ? out : null
+}

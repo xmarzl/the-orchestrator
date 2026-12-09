@@ -1,0 +1,143 @@
+import SwiftUI
+import AppKit
+
+// Eigenes Rechtsklick-Menü im Design der App (keine Mac-eigenen Menüs).
+// Ein Punkt mit Unterliste zeigt rechts daneben eine scrollbare Liste mit höchstens 6 sichtbaren Zeilen.
+
+public struct MenuePunkt: Identifiable {
+    public let id: String
+    public let titel: String
+    public let symbol: String
+    public let gefahr: Bool
+    public let unter: [MenuePunkt]?
+    public let aktion: (() -> Void)?
+
+    public init(_ titel: String, symbol: String = "", gefahr: Bool = false, unter: [MenuePunkt]? = nil, aktion: (() -> Void)? = nil) {
+        self.id = titel + symbol
+        self.titel = titel
+        self.symbol = symbol
+        self.gefahr = gefahr
+        self.unter = unter
+        self.aktion = aktion
+    }
+}
+
+final class MenueZustand: ObservableObject {
+    @Published var hover: String? = nil
+    @Published var offen: String? = nil
+}
+
+struct MenueAnsicht: View {
+    let punkte: [MenuePunkt]
+    @ObservedObject var z: MenueZustand
+    static let zeile: CGFloat = 32
+    static let breite: CGFloat = 230
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 6) {
+            liste(punkte, haupt: true)
+            if let o = z.offen, let p = punkte.first(where: { $0.id == o }), let unter = p.unter {
+                ScrollView(.vertical) { liste(unter, haupt: false) }
+                    .frame(width: MenueAnsicht.breite, height: MenueAnsicht.hoehe(min(6, unter.count)))
+                    .background(Farbe.flaeche)
+                    .overlay(RoundedRectangle(cornerRadius: 11).stroke(Farbe.linie))
+                    .clipShape(RoundedRectangle(cornerRadius: 11))
+            }
+            Spacer(minLength: 0)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .foregroundColor(Farbe.text)
+    }
+
+    static func hoehe(_ n: Int) -> CGFloat { CGFloat(max(1, n)) * (zeile + 2) + 10 }
+
+    func liste(_ l: [MenuePunkt], haupt: Bool) -> some View {
+        VStack(spacing: 2) {
+            ForEach(l) { p in
+                HStack(spacing: 9) {
+                    if !p.symbol.isEmpty {
+                        Image(systemName: p.symbol).font(.system(size: 12, weight: .semibold)).frame(width: 16)
+                    }
+                    Text(p.titel).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                    Spacer(minLength: 8)
+                    if p.unter != nil { Image(systemName: "chevron.right").font(.system(size: 10, weight: .bold)) }
+                }
+                .foregroundColor(p.gefahr ? Farbe.warn : Farbe.text)
+                .padding(.horizontal, 10).frame(height: MenueAnsicht.zeile)
+                .background(z.hover == p.id || (haupt && z.offen == p.id) ? Farbe.hex(0xDCE6FB) : Color.clear)
+                .clipShape(RoundedRectangle(cornerRadius: 7))
+                .contentShape(Rectangle())
+                .onHover { drin in
+                    if drin {
+                        z.hover = p.id
+                        if haupt { oeffnen(p) }
+                    } else if z.hover == p.id { z.hover = nil }
+                }
+                .onTapGesture {
+                    if p.unter != nil { oeffnen(p) } else {
+                        Auswahl.schliessen()
+                        p.aktion?()
+                    }
+                }
+            }
+        }
+        .padding(5)
+        .frame(width: MenueAnsicht.breite)
+        .background(haupt ? Farbe.flaeche : Color.clear)
+        .overlay(haupt ? RoundedRectangle(cornerRadius: 11).stroke(Farbe.linie) : nil)
+        .clipShape(RoundedRectangle(cornerRadius: 11))
+    }
+
+    // Unterliste öffnen: das Fenster wächst nach rechts, die Hauptliste bleibt stehen.
+    func oeffnen(_ p: MenuePunkt) {
+        guard z.offen != p.id || p.unter == nil else { return }
+        z.offen = p.unter == nil ? nil : p.id
+        let n = p.unter.map { min(6, $0.count) } ?? 0
+        Auswahl.groesse(
+            breite: p.unter == nil ? MenueAnsicht.breite : 2 * MenueAnsicht.breite + 6,
+            hoehe: max(MenueAnsicht.hoehe(punkte.count), p.unter == nil ? 0 : MenueAnsicht.hoehe(n)))
+    }
+}
+
+public enum Menue {
+    public static func zeigen(_ punkte: [MenuePunkt]) {
+        Auswahl.panelZeigen(
+            AnyView(MenueAnsicht(punkte: punkte, z: MenueZustand())),
+            breite: MenueAnsicht.breite, hoehe: MenueAnsicht.hoehe(punkte.count), amZeiger: true)
+    }
+
+    // Nur für die Bildprüfung.
+    public static func vorschau(_ punkte: [MenuePunkt], offen: String?) -> AnyView {
+        let z = MenueZustand()
+        z.offen = offen
+        return AnyView(MenueAnsicht(punkte: punkte, z: z))
+    }
+}
+
+// Rechtsklick (oder Ctrl+Klick) auf eine SwiftUI-Fläche abfangen, ohne Linksklick und Ziehen zu stören.
+struct RechtsKlick: NSViewRepresentable {
+    let aktion: () -> Void
+
+    final class Flaeche: NSView {
+        var aktion: (() -> Void)?
+        override func hitTest(_ p: NSPoint) -> NSView? {
+            guard let e = NSApp.currentEvent else { return nil }
+            let rechts = e.type == .rightMouseDown || (e.type == .leftMouseDown && e.modifierFlags.contains(.control))
+            return rechts ? super.hitTest(p) : nil
+        }
+        override func rightMouseDown(with e: NSEvent) { aktion?() }
+        override func mouseDown(with e: NSEvent) { aktion?() }
+    }
+
+    func makeNSView(context: Context) -> Flaeche {
+        let v = Flaeche()
+        v.aktion = aktion
+        return v
+    }
+
+    func updateNSView(_ v: Flaeche, context: Context) { v.aktion = aktion }
+}
+
+public extension View {
+    func rechtsKlick(_ aktion: @escaping () -> Void) -> some View { overlay(RechtsKlick(aktion: aktion)) }
+}

@@ -1,0 +1,557 @@
+import SwiftUI
+import AppKit
+
+// Oberfläche neben dem Terminal: Kopfleiste, Panel mit 6 Blöcken, Zeitblöcke.
+// Regeln: Fläche neutral, Farbe nur als Bedeutung, jeder Punkt eine eigene Karte, keine Erklärtexte.
+
+public enum Farbe {
+    public static func hex(_ h: UInt32) -> Color {
+        Color(red: Double((h >> 16) & 0xff) / 255, green: Double((h >> 8) & 0xff) / 255, blue: Double(h & 0xff) / 255)
+    }
+    // Blockfarben der 6 Blöcke.
+    public static let block: [String: Color] = [
+        "4": hex(0xEE6F66), "1": hex(0x3B5BA5), "6": hex(0xF7DC65),
+        "2": hex(0x62C466), "5": hex(0x8B7FE8), "3": hex(0xC9D9F9),
+    ]
+    static let hellAufDunkel: Set<String> = ["1"]
+    public static let flaeche = hex(0xF4F5F7)
+    public static let karte = Color.white
+    public static let linie = hex(0xD9DCE3)
+    public static let text = hex(0x16181D)
+    public static let leise = hex(0x5C6370)
+    public static let warn = hex(0xC0261B)
+    static let balkenBlau = hex(0x5B8DEF)
+    static let balkenGelb = hex(0xF2C94C)
+}
+
+// MARK: - Kopfleiste über dem Terminal
+
+public struct KopfLeiste: View {
+    @ObservedObject var s: Sitzung
+    public init(_ s: Sitzung) { self.s = s }
+
+    public var body: some View {
+        HStack(spacing: 8) {
+            // Zurück zu den Projekten.
+            Button(action: { s.aktion?("uebersicht") }) {
+                Image(systemName: "square.grid.2x2.fill")
+                    .font(.system(size: 14, weight: .bold))
+                    .frame(width: 32, height: 32)
+                    .background(Farbe.karte)
+                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(Farbe.linie))
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+            }
+            .buttonStyle(.plain)
+            .focusable(false)
+            .help("Projekte")
+            PlusKnopf { NotificationCenter.default.post(name: .leitstandNeuerOrdner, object: nil) }
+
+            Button(action: kopieren) {
+                // Volle ID, wenn das Fenster Platz hat. Sonst in der Mitte gekürzt.
+                Text(s.kopiert ? "kopiert" : (s.sessionID.isEmpty ? "Agents" : s.sessionID))
+                    .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                    .lineLimit(1).truncationMode(.middle)
+                    .frame(minWidth: 78, maxWidth: 310)
+                    .padding(.horizontal, 10).frame(height: 32)
+                    .background(Farbe.karte)
+                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(Farbe.linie))
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+            }
+            .buttonStyle(.plain)
+            .focusable(false)
+            .help(s.sessionID)
+            .layoutPriority(1)
+
+            // Dropdown: Berechtigungsmodus wählen. Der Knopf trägt die Farbe des Modus.
+            wahlKnopf(modusText, Auswahl.eintrag(Auswahl.modi, s.modus)) {
+                Auswahl.zeigen(Auswahl.modi, aktuell: s.modus) { s.aktion?("modus:\($0)") }
+            }
+
+            VStack(spacing: 2) {
+                ForEach(Array(s.balken.enumerated()), id: \.offset) { _, b in BalkenZeile(b: b) }
+            }
+            .frame(minWidth: 140, maxWidth: .infinity)
+            .layoutPriority(0)
+
+            // Dropdowns: Modell und Effort wählen. Der Mod der Session führt /model und /effort aus.
+            if !s.modell.isEmpty {
+                let m = Auswahl.eintrag(Auswahl.modelle, s.modell)
+                wahlKnopf(s.modell, m) { Auswahl.zeigen(Auswahl.modelle, aktuell: m?.wert ?? "") { s.aktion?("modell:\($0)") } }
+            }
+            if !s.effort.isEmpty {
+                wahlKnopf(s.effort.capitalized, Auswahl.eintrag(Auswahl.efforts, s.effort)) {
+                    Auswahl.zeigen(Auswahl.efforts, aktuell: s.effort) { s.aktion?("effort:\($0)") }
+                }
+            }
+        }
+        .padding(.horizontal, 10)
+        .frame(height: 48)
+        .background(Farbe.flaeche)
+        .overlay(Rectangle().fill(Farbe.linie).frame(height: 1), alignment: .bottom)
+        .foregroundColor(Farbe.text)
+    }
+
+    var istBypass: Bool { s.modus == "bypassPermissions" }
+    var modusText: String {
+        switch s.modus {
+        case "bypassPermissions": return "Bypass"
+        case "acceptEdits": return "Edits frei"
+        case "plan": return "Plan"
+        case "auto": return "Auto"
+        case "dontAsk": return "Nie fragen"
+        case "default": return "Nachfragen"
+        default: return s.modus.isEmpty ? "–" : s.modus
+        }
+    }
+
+    func wahlKnopf(_ t: String, _ e: Auswahl.Eintrag?, _ aktion: @escaping () -> Void) -> some View {
+        chip(t, hinter: e?.farbe ?? Farbe.karte, vorn: (e?.weiss ?? false) ? .white : Farbe.text)
+            .contentShape(Rectangle())
+            .onTapGesture(perform: aktion)
+    }
+
+    func chip(_ t: String, hinter: Color, vorn: Color) -> some View {
+        HStack(spacing: 5) {
+            Text(t).font(.system(size: 13, weight: .semibold))
+            Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold)).opacity(0.7)
+        }
+            .foregroundColor(vorn)
+            .padding(.horizontal, 12).frame(height: 32)
+            .background(hinter)
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Farbe.linie.opacity(hinter == Farbe.karte ? 1 : 0)))
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+    }
+
+    func kopieren() {
+        guard !s.sessionID.isEmpty else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(s.sessionID, forType: .string)
+        s.kopiert = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { s.kopiert = false }
+    }
+}
+
+struct BalkenZeile: View {
+    let b: Balken
+    var body: some View {
+        GeometryReader { g in
+            ZStack(alignment: .leading) {
+                Rectangle().fill(Farbe.karte)
+                Rectangle().fill(farbe).frame(width: g.size.width * CGFloat(max(0, min(100, b.prozent)) / 100))
+                Text(b.prozent < 0 ? b.name : "\(b.name) \(b.text)")
+                    .font(.system(size: 8, weight: .medium))
+                    .foregroundColor(Farbe.text)
+                    .frame(maxWidth: .infinity)
+            }
+        }
+        .frame(height: 10)
+        .overlay(Rectangle().stroke(Farbe.linie, lineWidth: 0.5))
+    }
+    // Erst ab Schwellwert einfärben: unter 70 % ruhig blau.
+    var farbe: Color { b.prozent >= 90 ? Farbe.warn : b.prozent >= 70 ? Farbe.balkenGelb : Farbe.balkenBlau }
+}
+
+// MARK: - Panel mit den 6 Blöcken
+
+public struct PanelAnsicht: View {
+    @ObservedObject var s: Sitzung
+    public init(_ s: Sitzung) { self.s = s }
+
+    public var body: some View {
+        ScrollView(.vertical) {
+            VStack(spacing: 8) {
+                ForEach(s.bloecke) { b in BlockAnsicht(s: s, b: b) }
+            }
+            .padding(10)
+        }
+        .background(Farbe.flaeche)
+    }
+}
+
+struct BlockAnsicht: View {
+    @ObservedObject var s: Sitzung
+    let b: Block
+
+    var farbe: Color { Farbe.block[b.c] ?? Farbe.leise }
+    var schrift: Color { Farbe.hellAufDunkel.contains(b.c) ? .white : Farbe.text }
+    var offen: Bool { s.aufgeklappt.contains(b.c) && !b.punkte.isEmpty }
+    var unerledigt: Int { b.punkte.filter { s.rueck.haken[$0.k] == nil }.count }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Button(action: { s.umklappen(b.c) }) {
+                HStack(spacing: 8) {
+                    Text(b.titel).font(.system(size: 14, weight: .semibold))
+                    Spacer()
+                    if !b.punkte.isEmpty {
+                        Text("\(unerledigt)/\(b.punkte.count)")
+                            .font(.system(size: 12, weight: .bold, design: .monospaced))
+                            .padding(.horizontal, 7).padding(.vertical, 2)
+                            .background(Color.black.opacity(0.14))
+                            .clipShape(Capsule())
+                        Image(systemName: offen ? "chevron.up" : "chevron.down").font(.system(size: 11, weight: .bold))
+                    }
+                }
+                .foregroundColor(schrift)
+                .padding(.horizontal, 14)
+                .frame(height: 40)
+                .background(farbe)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .focusable(false)
+            .disabled(b.punkte.isEmpty)
+
+            if offen {
+                VStack(spacing: 6) {
+                    ForEach(Array(b.punkte.enumerated()), id: \.element.id) { i, p in
+                        PunktKarte(s: s, p: p, nr: i + 1, farbe: farbe)
+                    }
+                }
+                .padding(8)
+                .background(farbe.opacity(0.18))
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .opacity(b.punkte.isEmpty ? 0.55 : 1)
+    }
+}
+
+struct PunktKarte: View {
+    @ObservedObject var s: Sitzung
+    let p: Punkt
+    let nr: Int
+    let farbe: Color
+
+    var stand: String? { s.rueck.haken[p.k] }
+    var gewaehlt: Bool { s.wahl == p.k }
+    var antwort: String { s.rueck.antworten[p.k] ?? "" }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Button(action: { s.klick(p.k) }) {
+                HStack(alignment: .top, spacing: 9) {
+                    Image(systemName: stand == nil ? "square" : "checkmark.square.fill")
+                        .font(.system(size: 17))
+                        .foregroundColor(stand == nil ? Farbe.leise : Farbe.text)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("\(nr). \(p.t)")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundColor(Farbe.text)
+                            .fixedSize(horizontal: false, vertical: true)
+                        ForEach(Array(p.d.enumerated()), id: \.offset) { _, d in
+                            Text(d).font(.system(size: 12)).foregroundColor(Farbe.leise)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                    if let st = stand {
+                        Text(st == "gesendet" ? "gesendet" : "Entwurf")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundColor(st == "gesendet" ? Farbe.leise : Farbe.text)
+                            .padding(.horizontal, 6).padding(.vertical, 2)
+                            .background(st == "gesendet" ? Farbe.flaeche : Farbe.balkenGelb.opacity(0.7))
+                            .clipShape(Capsule())
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .focusable(false)
+
+            if gewaehlt || !antwort.isEmpty {
+                AntwortFeld(text: Binding(get: { antwort }, set: { s.antwort(p.k, $0) }), fokus: gewaehlt)
+                    .padding(.leading, 26)
+            }
+        }
+        .padding(10)
+        .background(Farbe.karte)
+        .overlay(
+            RoundedRectangle(cornerRadius: 8)
+                .stroke(stand == "an" ? Farbe.text : Farbe.linie, lineWidth: stand == "an" ? 1.5 : 1)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .opacity(stand == "gesendet" ? 0.6 : 1)
+    }
+}
+
+// Antwortfeld als echtes mehrzeiliges Textfeld (NSTextView): der ganze Text ist sichtbar, das Feld wächst mit.
+// Cmd+Rechts springt ans Zeilenende, Cmd+Runter ans Textende. Enter schließt ab, Shift+Enter macht eine neue Zeile.
+final class AntwortText: NSTextView {
+    override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: hoehe(fuer: bounds.width)) }
+
+    // Höhe für eine Breite, unabhängig vom Zustand des Textcontainers gemessen (SwiftUI fragt mit vielen Breiten).
+    func hoehe(fuer breite: CGFloat) -> CGFloat {
+        let innen = breite - 2 * textContainerInset.width - 2 * (textContainer?.lineFragmentPadding ?? 0)
+        guard innen > 20 else { return 30 }
+        let f = font ?? .systemFont(ofSize: 13)
+        let probe = string.isEmpty || string.hasSuffix("\n") ? string + " " : string
+        let r = (probe as NSString).boundingRect(
+            with: NSSize(width: innen, height: .greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: f])
+        return max(30, ceil(r.height) + 2 * textContainerInset.height + 2)
+    }
+}
+
+struct AntwortFeld: NSViewRepresentable {
+    @Binding var text: String
+    let fokus: Bool
+
+    func makeCoordinator() -> Koordinator { Koordinator(self) }
+
+    func makeNSView(context: Context) -> AntwortText {
+        let t = AntwortText(frame: NSRect(x: 0, y: 0, width: 200, height: 30))
+        t.string = text
+        t.isRichText = false
+        t.allowsUndo = true
+        t.font = .systemFont(ofSize: 13)
+        t.textColor = NSColor(calibratedWhite: 0.09, alpha: 1)
+        t.backgroundColor = .white
+        t.insertionPointColor = NSColor(calibratedWhite: 0.09, alpha: 1)
+        t.textContainerInset = NSSize(width: 5, height: 7)
+        t.textContainer?.widthTracksTextView = true
+        t.textContainer?.lineFragmentPadding = 2
+        t.isVerticallyResizable = false
+        t.isHorizontallyResizable = false
+        t.isAutomaticQuoteSubstitutionEnabled = false
+        t.isAutomaticDashSubstitutionEnabled = false
+        t.wantsLayer = true
+        t.layer?.cornerRadius = 7
+        t.layer?.borderWidth = 1.5
+        t.layer?.borderColor = NSColor(calibratedRed: 0.36, green: 0.55, blue: 0.94, alpha: 1).cgColor
+        t.delegate = context.coordinator
+        if fokus {
+            DispatchQueue.main.async {
+                t.window?.makeFirstResponder(t)
+                t.setSelectedRange(NSRange(location: (t.string as NSString).length, length: 0))
+            }
+        }
+        return t
+    }
+
+    func updateNSView(_ t: AntwortText, context: Context) {
+        context.coordinator.eltern = self
+        if t.string != text, t.window?.firstResponder !== t { t.string = text }
+    }
+
+    func sizeThatFits(_ vorschlag: ProposedViewSize, nsView t: AntwortText, context: Context) -> CGSize? {
+        let b = vorschlag.width ?? 240
+        return CGSize(width: b, height: t.hoehe(fuer: b))
+    }
+
+    final class Koordinator: NSObject, NSTextViewDelegate {
+        var eltern: AntwortFeld
+        init(_ e: AntwortFeld) { eltern = e }
+
+        func textDidChange(_ n: Notification) {
+            if let t = n.object as? NSTextView {
+                eltern.text = t.string
+                t.invalidateIntrinsicContentSize()
+            }
+        }
+
+        // Enter beendet die Antwort und gibt die Tastatur zurück ans Terminal. Shift+Enter bleibt ein Zeilenumbruch.
+        func textView(_ t: NSTextView, doCommandBy sel: Selector) -> Bool {
+            guard sel == #selector(NSResponder.insertNewline(_:)) else { return false }
+            if NSApp.currentEvent?.modifierFlags.contains(.shift) == true {
+                t.insertNewlineIgnoringFieldEditor(nil)
+                return true
+            }
+            NotificationCenter.default.post(name: .leitstandFokusTerminal, object: t.window)
+            return true
+        }
+    }
+}
+
+public extension Notification.Name {
+    static let leitstandFokusTerminal = Notification.Name("leitstand.fokus.terminal")
+    static let leitstandNeuerOrdner = Notification.Name("leitstand.neuer.ordner")
+}
+
+// MARK: - Zeitblöcke unten rechts
+
+public struct FussLeiste: View {
+    @ObservedObject var s: Sitzung
+    public init(_ s: Sitzung) { self.s = s }
+
+    public var body: some View {
+        HStack(spacing: 0) {
+            zelle("Start", s.start.map(Zeit.wann) ?? "–")
+            zelle("Ende", s.laeuft ? "läuft" : (s.ende.map(Zeit.wann) ?? "–"))
+            zelle("Aktiv", Zeit.dauer(sekunden: s.aktivSek))
+            zelle("Claude", Zeit.dauer(sekunden: s.claudeSek), letzte: true)
+        }
+        .frame(height: 48)
+        .background(Farbe.karte)
+        .overlay(Rectangle().fill(Farbe.linie).frame(height: 1), alignment: .top)
+    }
+
+    func zelle(_ name: String, _ wert: String, letzte: Bool = false) -> some View {
+        VStack(spacing: 2) {
+            Text(name).font(.system(size: 10, weight: .semibold)).foregroundColor(Farbe.leise)
+            Text(wert).font(.system(size: 13, weight: .semibold, design: .monospaced)).foregroundColor(Farbe.text)
+                .lineLimit(1).minimumScaleFactor(0.8)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .overlay(Rectangle().fill(letzte ? Color.clear : Farbe.linie).frame(width: 1), alignment: .trailing)
+    }
+}
+
+// Rechte Spalte: oben die Leiste mit der Glühbirne, darunter das Panel, unten die Zeitblöcke neben der Eingabe.
+public struct RechteSpalte: View {
+    @ObservedObject var s: Sitzung
+    let p: Projekte?
+    public init(_ s: Sitzung, _ p: Projekte? = nil) {
+        self.s = s
+        self.p = p
+    }
+    public var body: some View {
+        VStack(spacing: 0) {
+            if let p {
+                HStack {
+                    Spacer()
+                    Gluehbirne(p)
+                }
+                .padding(.horizontal, 10)
+                .frame(height: 48)
+                .background(Farbe.flaeche)
+                .overlay(Rectangle().fill(Farbe.linie).frame(height: 1), alignment: .bottom)
+            }
+            PanelAnsicht(s)
+            FussLeiste(s)
+        }
+        .overlay(Rectangle().fill(Farbe.linie).frame(width: 1), alignment: .leading)
+    }
+}
+
+// Eigenes Dropdown (kein macOS-Menü): randloses Fenster unter dem Mauszeiger. Jeder Eintrag hat seine eigene Farbe.
+final class AuswahlZustand: ObservableObject {
+    @Published var hover: String? = nil
+}
+
+struct AuswahlListe: View {
+    let eintraege: [Auswahl.Eintrag]
+    let aktuell: String
+    let wahl: (String) -> Void
+    @ObservedObject var z: AuswahlZustand
+
+    var body: some View {
+        VStack(spacing: 3) {
+            ForEach(eintraege, id: \.wert) { e in
+                HStack(spacing: 8) {
+                    Text(e.titel).font(.system(size: 13, weight: e.wert == aktuell ? .heavy : .semibold))
+                    Spacer(minLength: 12)
+                    Image(systemName: "checkmark").font(.system(size: 11, weight: .heavy)).opacity(e.wert == aktuell ? 1 : 0)
+                }
+                .foregroundColor(e.weiss ? .white : Farbe.text)
+                .padding(.horizontal, 12).frame(height: 32)
+                .background(e.farbe)
+                .overlay(RoundedRectangle(cornerRadius: 7).stroke(Farbe.text.opacity(z.hover == e.wert ? 0.9 : (e.farbe == Farbe.karte ? 0.12 : 0)), lineWidth: z.hover == e.wert ? 2 : 1))
+                .clipShape(RoundedRectangle(cornerRadius: 7))
+                .contentShape(Rectangle())
+                .onTapGesture { wahl(e.wert) }
+                .onHover { drin in z.hover = drin ? e.wert : (z.hover == e.wert ? nil : z.hover) }
+            }
+        }
+        .padding(6)
+        .background(Farbe.flaeche)
+        .overlay(RoundedRectangle(cornerRadius: 11).stroke(Farbe.linie))
+        .clipShape(RoundedRectangle(cornerRadius: 11))
+    }
+}
+
+public final class Auswahl: NSObject {
+    public struct Eintrag {
+        public let wert: String
+        public let titel: String
+        public let farbe: Color
+        public let weiss: Bool   // weiße Schrift auf kräftiger Farbe
+    }
+    static func e(_ w: String, _ t: String, _ f: UInt32, _ weiss: Bool = true) -> Eintrag {
+        Eintrag(wert: w, titel: t, farbe: Farbe.hex(f), weiss: weiss)
+    }
+    // Farben wie in der bisherigen Statusline: Fable magenta, Opus orange, Sonnet blau, Haiku grün.
+    public static let modelle: [Eintrag] = [
+        e("fable", "Fable 5.2", 0xB94FC9), e("opus", "Opus 5.5", 0xE8842A), e("sonnet", "Sonnet 5.5", 0x3B7DED), e("haiku", "Haiku 5.5", 0x3DA35D),
+    ]
+    // Effort: grün, cyan, orange, rot, dunkelrot. Je höher, desto wärmer und dunkler.
+    public static let efforts: [Eintrag] = [
+        e("low", "Low", 0x62C466, false), e("medium", "Medium", 0x4FC3D9, false), e("high", "High", 0xF2A33C, false),
+        e("xhigh", "XHigh", 0xE0524A), e("max", "Max", 0x8E1B16),
+    ]
+    // Modus: Nachfragen weiß, Edits frei violett, Plan petrol, Auto gelb, Bypass rot.
+    public static let modi: [Eintrag] = [
+        e("default", "Nachfragen", 0xFFFFFF, false), e("acceptEdits", "Edits frei", 0x8B6FE0), e("plan", "Plan", 0x2F8F86),
+        e("auto", "Auto", 0xF2C94C, false), e("bypassPermissions", "Bypass", 0xC0261B),
+    ]
+
+    // Eintrag zum aktuellen Wert: seine Farbe trägt auch der Knopf in der Kopfleiste.
+    public static func eintrag(_ liste: [Eintrag], _ wert: String) -> Eintrag? {
+        let w = wert.lowercased()
+        return liste.first { $0.wert.lowercased() == w } ?? liste.first { w.contains($0.wert.lowercased()) }
+    }
+
+    static var panel: NSPanel?
+    static var waechter: Any?
+    static var beobachter: NSObjectProtocol?
+
+    public static func zeigen(_ eintraege: [Eintrag], aktuell: String, _ wahl: @escaping (String) -> Void) {
+        let liste = AuswahlListe(eintraege: eintraege, aktuell: aktuell, wahl: { w in
+            schliessen()
+            wahl(w)
+        }, z: AuswahlZustand())
+        panelZeigen(AnyView(liste), breite: 190, hoehe: CGFloat(eintraege.count) * 35 + 9)
+    }
+
+    // Beliebige Ansicht als randloses Fenster unter dem Mauszeiger. Klick daneben oder Esc schließt es.
+    public static func panelZeigen(_ ansicht: AnyView, breite: CGFloat, hoehe: CGFloat, nachLinks: Bool = false, amZeiger: Bool = false) {
+        schliessen()
+        let p = NSPanel(
+            contentRect: NSRect(x: 0, y: 0, width: breite, height: hoehe),
+            styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        p.isOpaque = false
+        p.backgroundColor = .clear
+        p.hasShadow = true
+        p.level = .popUpMenu
+        p.appearance = NSAppearance(named: .aqua)
+        let h = NSHostingView(rootView: AnyView(ansicht.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)))
+        h.autoresizingMask = [.width, .height]
+        p.contentView = h
+        let m = NSEvent.mouseLocation
+        p.setFrameOrigin(amZeiger ? NSPoint(x: m.x, y: m.y - hoehe) : NSPoint(x: nachLinks ? m.x - breite + 28 : m.x - 28, y: m.y - hoehe - 16))
+        p.orderFront(nil)
+        panel = p
+        waechter = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .keyDown]) { e in
+            if e.type == .keyDown {
+                schliessen()
+                return e.keyCode == 53 ? nil : e
+            }
+            if e.window !== panel { schliessen() }
+            return e
+        }
+        beobachter = NotificationCenter.default.addObserver(
+            forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { _ in schliessen() }
+    }
+
+    // Fenstergröße ändern, die linke obere Ecke bleibt stehen (Untermenü klappt nach rechts auf).
+    public static func groesse(breite: CGFloat, hoehe: CGFloat) {
+        guard let p = panel else { return }
+        let f = p.frame
+        p.setFrame(NSRect(x: f.minX, y: f.maxY - hoehe, width: breite, height: hoehe), display: true)
+        if let v = p.contentView as? NSHostingView<AnyView> { v.frame = NSRect(x: 0, y: 0, width: breite, height: hoehe) }
+    }
+
+    // Nur für die Bildprüfung: die Liste ohne Fenster.
+    public static func vorschau(_ eintraege: [Eintrag], aktuell: String) -> AnyView {
+        AnyView(AuswahlListe(eintraege: eintraege, aktuell: aktuell, wahl: { _ in }, z: AuswahlZustand()))
+    }
+
+    public static func schliessen() {
+        if let w = waechter { NSEvent.removeMonitor(w) }
+        if let b = beobachter { NotificationCenter.default.removeObserver(b) }
+        waechter = nil
+        beobachter = nil
+        panel?.orderOut(nil)
+        panel = nil
+    }
+}

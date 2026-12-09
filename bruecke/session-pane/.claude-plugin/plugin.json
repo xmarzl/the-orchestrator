@@ -1,0 +1,6 @@
+{
+  "name": "session-pane",
+  "version": "0.1.0",
+  "description": "Session-Pane neben dem Chat: 6 klickbare Blöcke aus der Notizdatei, Antworten gehen mit dem nächsten Prompt mit, Sessionzeiten unten",
+  "types": "./types/index.d.ts"
+}

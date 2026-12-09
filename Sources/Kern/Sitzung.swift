@@ -1,0 +1,260 @@
+import Foundation
+import Combine
+
+// Zustand eines Fensters = einer Claude-Session. Quelle sind Dateien, die Claude Code schreibt:
+//   ~/.claude/leitstand/<session-id>.lage.json   Statusline-Payload (Name, Modell, Effort, Kontext, Limits, Zeiten)
+//   ~/.claude/leitstand/<session-id>.modus       Berechtigungsmodus
+//   ~/.claude/leitstand/<session-id>.rueck.json  Haken und Antworten aus dem Panel (schreibt der Leitstand)
+//   ~/.claude/leitstand/<session-id>.zeigt       Marke: ein Leitstand-Fenster zeigt diese Session (schreibt der Leitstand)
+//   ~/.claude/notizen/<session-id>.md            die 6 Blöcke
+// Alles hängt an der Session-ID, nicht am Prozess: so geht es auch für Hintergrund-Sessions aus der Agents-Ansicht.
+
+public struct Balken: Equatable {
+    public var name: String
+    public var prozent: Double   // 0...100, negativ = unbekannt
+    public var text: String
+    public init(name: String, prozent: Double = -1, text: String = "") {
+        self.name = name
+        self.prozent = prozent
+        self.text = text
+    }
+}
+
+public final class Sitzung: ObservableObject {
+    public let fenster: String
+    public let ordner: String
+
+    @Published public var sessionID: String
+    @Published public var modus = ""
+    @Published public var name = ""
+    @Published public var modell = ""
+    @Published public var effort = ""
+    @Published public var balken: [Balken] = [
+        Balken(name: "Kontext"), Balken(name: "5h"), Balken(name: "7 Tage"), Balken(name: "Fable"),
+    ]
+    @Published public var bloecke: [Block] = Bloecke.lesen("")
+    @Published public var rueck = Rueckmeldung()
+    @Published public var aufgeklappt: Set<String> = []
+    @Published public var wahl: String? = nil       // Punkt mit offenem Antwortfeld
+    @Published public var start: Double? = nil
+    @Published public var ende: Double? = nil
+    @Published public var laeuft = false
+    @Published public var claudeSek: Double = 0
+    @Published public var aktivSek: Double = 0
+    @Published public var kopiert = false
+    // Klick in der Kopfleiste: "modus", "modell" oder "effort". Das Fenster schickt die passende Taste ins Terminal.
+    public var aktion: ((String) -> Void)?
+
+    private var zeitstempel: [String: Date] = [:]
+    private var vonHandZu: Set<String> = []
+    private var aktivGespeichert: Double = 0
+    private var aktivGeladenFuer = ""
+
+    public init(fenster: String, ordner: String, sessionID: String) {
+        self.fenster = fenster
+        self.ordner = ordner
+        self.sessionID = sessionID
+    }
+
+    public static var heim: String { NSHomeDirectory() }
+    public static var basis: String { heim + "/.claude/leitstand" }
+    var lagePfad: String { "\(Sitzung.basis)/\(sessionID).lage.json" }
+    var modusPfad: String { "\(Sitzung.basis)/\(sessionID).modus" }
+    public var rueckPfad: String { "\(Sitzung.basis)/\(sessionID).rueck.json" }
+    var markePfad: String { "\(Sitzung.basis)/\(sessionID).zeigt" }
+
+    // Slash-Befehl an die Session geben (Modell, Effort). Der Mod session-pane holt die Datei ab und führt ihn aus.
+    public func befehl(_ command: String, _ args: String) {
+        guard !sessionID.isEmpty else { return }
+        let d = try? JSONSerialization.data(withJSONObject: ["befehle": [["command": command, "args": args]]])
+        try? d?.write(to: URL(fileURLWithPath: "\(Sitzung.basis)/\(sessionID).befehl.json"), options: .atomic)
+    }
+
+    public func modusLesen() -> String {
+        ((try? String(contentsOfFile: modusPfad, encoding: .utf8)) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    // Marke auffrischen: Statusline und Mod der Session halten sich dann zurück.
+    public func markieren() {
+        guard !sessionID.isEmpty else { return } // Agents-Ansicht: noch keine Session im Terminal
+        try? FileManager.default.createDirectory(atPath: Sitzung.basis, withIntermediateDirectories: true)
+        FileManager.default.createFile(atPath: markePfad, contents: Data())
+    }
+
+    public func markeEntfernen() { if !sessionID.isEmpty { try? FileManager.default.removeItem(atPath: markePfad) } }
+
+    // Das Terminal zeigt jetzt eine andere Session (Wechsel in der Agents-Ansicht, /resume).
+    public func wechseln(zu id: String) {
+        guard id != sessionID else { return }
+        aktivSpeichern()
+        markeEntfernen()
+        sessionID = id
+        zeitstempel = [:]
+        modus = ""; modell = ""; effort = ""; name = ""
+        balken = balken.map { Balken(name: $0.name) }
+        bloecke = Bloecke.lesen("")
+        rueck = Rueckmeldung()
+        wahl = nil; aufgeklappt = []; vonHandZu = []
+        start = nil; ende = nil; laeuft = false; claudeSek = 0
+        aktivSek = 0; aktivGeladenFuer = ""
+        markieren()
+        laden()
+    }
+
+    // Session, deren Name im Fenstertitel des Terminals steht. Neueste zuerst.
+    public static func sessionFuerTitel(_ titel: String) -> String? {
+        let fm = FileManager.default
+        guard !titel.isEmpty, let dateien = try? fm.contentsOfDirectory(atPath: basis) else { return nil }
+        var treffer: (id: String, zeit: Date, laenge: Int)? = nil
+        for d in dateien where d.hasSuffix(".lage.json") {
+            let pfad = "\(basis)/\(d)"
+            guard let zeit = (try? fm.attributesOfItem(atPath: pfad)[.modificationDate]) as? Date,
+                  zeit.timeIntervalSinceNow > -86400,
+                  let daten = fm.contents(atPath: pfad),
+                  let j = (try? JSONSerialization.jsonObject(with: daten)) as? [String: Any],
+                  let n = j["session_name"] as? String, n.count >= 3, titel.contains(n),
+                  let id = j["session_id"] as? String else { continue }
+            if treffer == nil || n.count > treffer!.laenge || (n.count == treffer!.laenge && zeit > treffer!.zeit) {
+                treffer = (id, zeit, n.count)
+            }
+        }
+        return treffer?.id
+    }
+    public var notizPfad: String { "\(Sitzung.heim)/.claude/notizen/\(sessionID).md" }
+    var aktivPfad: String { "\(Sitzung.heim)/.claude/notizen/\(sessionID).aktiv.json" }
+    public var kurzID: String { String(sessionID.prefix(while: { $0 != "-" })) }
+
+    // true, wenn sich die Datei seit dem letzten Aufruf geändert hat.
+    private func neu(_ pfad: String) -> Bool {
+        let m = (try? FileManager.default.attributesOfItem(atPath: pfad)[.modificationDate]) as? Date
+        if zeitstempel[pfad] == m { return false }
+        zeitstempel[pfad] = m
+        return true
+    }
+
+    // Einmal je Sekunde vom Fenster gerufen.
+    public func laden() {
+        guard !sessionID.isEmpty else { return }
+        if neu(lagePfad) { lageLesen() }
+        if neu(modusPfad) {
+            let m = (try? String(contentsOfFile: modusPfad, encoding: .utf8))?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if m != modus { modus = m }
+        }
+        let notizNeu = neu(notizPfad)
+        let rueckNeu = neu(rueckPfad)
+        if notizNeu {
+            let b = Bloecke.lesen((try? String(contentsOfFile: notizPfad, encoding: .utf8)) ?? "")
+            if b != bloecke { bloecke = b }
+            aufklappenWoNoetig()
+        }
+        if rueckNeu || notizNeu {
+            let r = Rueckmeldung.lesen(rueckPfad).gestutzt(auf: bloecke)
+            if r != rueck { rueck = r }
+            if let w = wahl, rueck.haken[w] != "an" { wahl = nil }
+        }
+        if aktivGeladenFuer != sessionID { aktivLaden() }
+    }
+
+    private func aufklappenWoNoetig() {
+        for b in bloecke where Bloecke.wartenAufAntwort.contains(b.c) && !b.punkte.isEmpty && !vonHandZu.contains(b.c) {
+            aufgeklappt.insert(b.c)
+        }
+    }
+
+    private func lageLesen() {
+        guard let d = FileManager.default.contents(atPath: lagePfad),
+              let j = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] else { return }
+        func zahl(_ w: Any?) -> Double? { (w as? NSNumber)?.doubleValue }
+        let n = (j["session_name"] as? String) ?? ""
+        if n != name { name = n }
+        if let m = j["model"] as? [String: Any] {
+            let name = (m["display_name"] as? String) ?? (m["id"] as? String) ?? ""
+            if name != modell { modell = name }
+        }
+        if let e = (j["effort"] as? [String: Any])?["level"] as? String, e != effort { effort = e }
+        var neu = balken
+        if let k = j["context_window"] as? [String: Any], let p = zahl(k["used_percentage"]) {
+            neu[0] = Balken(name: "Kontext", prozent: p, text: "\(Int(p.rounded())) %")
+        }
+        // Text im Balken: Prozent, dahinter der Reset (5h als Restminuten, Wochenlimits als Wochentag + Uhrzeit).
+        func text(_ p: Double, _ reset: String?) -> String {
+            "\(Int(p.rounded())) %" + (reset.map { " · \($0)" } ?? "")
+        }
+        if let r = j["rate_limits"] as? [String: Any] {
+            if let f = r["five_hour"] as? [String: Any], let p = zahl(f["used_percentage"]) {
+                neu[1] = Balken(name: "5h", prozent: p, text: text(p, Zeit.epoche(f["resets_at"]).map(Zeit.restMinuten)))
+            }
+            if let f = r["seven_day"] as? [String: Any], let p = zahl(f["used_percentage"]) {
+                neu[2] = Balken(name: "7 Tage", prozent: p, text: text(p, Zeit.epoche(f["resets_at"]).map(Zeit.wochentag)))
+            }
+        }
+        if let f = j["leitstand_fable"] as? [String: Any], let p = zahl(f["percent"]) {
+            neu[3] = Balken(name: "Fable", prozent: p, text: text(p, Zeit.epoche(f["resets_at"]).map(Zeit.wochentag)))
+        }
+        if neu != balken { balken = neu }
+        if let z = j["leitstand_zeit"] as? [String: Any] {
+            start = zahl(z["start"])
+            ende = zahl(z["last"])
+            laeuft = (z["in_turn"] as? Bool) ?? false
+            claudeSek = (zahl(z["claude_ms"]) ?? 0) / 1000
+        }
+    }
+
+    // Klick auf einen Punkt: Haken setzen und Antwortfeld öffnen. Klick auf den offenen Punkt nimmt den Haken zurück.
+    public func klick(_ k: String) {
+        if wahl == k {
+            rueck.haken[k] = nil
+            wahl = nil
+        } else {
+            rueck.haken[k] = "an"
+            wahl = k
+        }
+        speichern()
+    }
+
+    public func antwort(_ k: String, _ text: String) {
+        if (rueck.antworten[k] ?? "") == text { return }
+        rueck.antworten[k] = text.isEmpty ? nil : text
+        if rueck.haken[k] != "an" { rueck.haken[k] = "an" }
+        speichern()
+    }
+
+    public func umklappen(_ c: String) {
+        if aufgeklappt.contains(c) {
+            aufgeklappt.remove(c)
+            vonHandZu.insert(c)
+        } else {
+            aufgeklappt.insert(c)
+            vonHandZu.remove(c)
+        }
+    }
+
+    private func speichern() {
+        try? FileManager.default.createDirectory(atPath: Sitzung.basis, withIntermediateDirectories: true)
+        rueck.schreiben(rueckPfad)
+        _ = neu(rueckPfad)
+    }
+
+    // Aktiv = Sekunden, in denen dieses Fenster vorne war. Das Fenster ruft tick() nur dann.
+    public func aktivTick(_ sekunden: Double) {
+        guard !sessionID.isEmpty, aktivGeladenFuer == sessionID else { return }
+        aktivSek += sekunden
+        if aktivSek - aktivGespeichert >= 15 { aktivSpeichern() }
+    }
+
+    private func aktivLaden() {
+        aktivGeladenFuer = sessionID
+        let j = FileManager.default.contents(atPath: aktivPfad)
+            .flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] }
+        aktivSek = ((j?["ms"] as? NSNumber)?.doubleValue ?? 0) / 1000
+        aktivGespeichert = aktivSek
+    }
+
+    public func aktivSpeichern() {
+        guard !sessionID.isEmpty, aktivGeladenFuer == sessionID else { return }
+        aktivGespeichert = aktivSek
+        let d = try? JSONSerialization.data(withJSONObject: ["ms": Int(aktivSek * 1000)])
+        try? d?.write(to: URL(fileURLWithPath: aktivPfad), options: .atomic)
+    }
+}
