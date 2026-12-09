@@ -103,6 +103,19 @@ export const anhang = (bloecke: Block[], haken: Haken, antworten: Antworten, pfa
   ].join('\n')
 }
 
+// Sichtbare Bestätigung im Verlauf: was aus dem Panel mitgeschickt wurde. null = keine Rückmeldung dabei.
+export const bestaetigung = (bloecke: Block[], haken: Haken): string | null => {
+  const teile: string[] = []
+  let summe = 0
+  for (const b of bloecke) {
+    const n = b.punkte.filter(p => haken[p.k] === 'an').length
+    if (n > 0) teile.push(`${b.titel} ${n}`)
+    summe += n
+  }
+  if (summe === 0) return null
+  return `Panel an Claude: ${summe} ${summe === 1 ? 'Rückmeldung' : 'Rückmeldungen'} mitgeschickt (${teile.join(' · ')})`
+}
+
 // Nach dem Senden: an -> gesendet.
 export const gesendet = (haken: Haken): Haken =>
   Object.fromEntries(Object.entries(haken).map(([k]) => [k, 'gesendet' as const]))

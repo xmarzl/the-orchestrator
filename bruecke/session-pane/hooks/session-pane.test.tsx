@@ -1,5 +1,5 @@
 import { expect, test } from 'claude-code/testing'
-import { abschnitte, anhang, dauer, lesen } from './logik'
+import { abschnitte, anhang, bestaetigung, dauer, lesen } from './logik'
 
 const PFAD = '/h/.claude/notizen/abc12345-77d0.md'
 const CACHE = '/h/.claude/statusline/sessionzeit/abc12345-77d0.json'
@@ -74,6 +74,10 @@ test('anhang: Rückmeldung mit Text, Haken ohne Text, offene Punkte, leer = null
   expect(j.offen).toContainEqual({ block: 'ToDo', nr: 1, punkt: 'Texte freigeben', rueckmeldung_schon_gesendet: true })
   expect(j.notizdatei).toBe(PFAD)
   expect(anhang(lesen('').bloecke, {}, {}, PFAD)).toBeNull()
+  expect(bestaetigung(bloecke, { '1:pane automatisch öffnen?': 'an', '4:blöcke stehen oben': 'an', '5:texte freigeben': 'gesendet' })).toBe(
+    'Panel an Claude: 2 Rückmeldungen mitgeschickt (Selbst entschieden 1 · Entscheidung zu treffen 1)',
+  )
+  expect(bestaetigung(bloecke, {})).toBeNull()
   expect(dauer(26 * 3600000 + 5 * 60000)).toBe('01:02:05')
   expect(abschnitte('ohne Code')).toBeNull()
   expect(abschnitte('&4rot')).toEqual([{ farbe: '#9c1f14', schrift: '#ffffff', text: 'rot' }])

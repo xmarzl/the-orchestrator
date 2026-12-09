@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 import type { Antworten, Haken, Zeit } from '../types'
-import { abschnitte, anhang, dauer, gesendet, lesen, ohneSteuer, stutzen, wann } from './logik'
+import { abschnitte, anhang, bestaetigung, dauer, gesendet, lesen, ohneSteuer, stutzen, wann } from './logik'
 
 // Session-Pane: zeigt die 6 Blöcke aus ~/.claude/notizen/<session-id>.md als klickbare Felder.
 // Claude schreibt die Datei (Regeln im Output-Style), der Nutzer hakt ab und antwortet im Pane.
@@ -332,6 +332,8 @@ export const register: Register = on => {
     if (!t) return next(e)
     const r = await next({ ...e, context: [...(e.context ?? []), t] })
     if (!('drop' in r) && Object.values(h).includes('an')) {
+      const zeile = bestaetigung(bloecke, h)
+      if (zeile) $.ui.log(zeile)
       if (imFenster) await $.fs.write(await bruecke($, 'rueck.json'), JSON.stringify({ haken: gesendet(h), antworten: a }))
       else {
         await update($, haken, x => gesendet(x))

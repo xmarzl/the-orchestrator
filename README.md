@@ -28,6 +28,7 @@ Projekte als Karten, Sessions mit Status, echtes Claude Code im Terminal, danebe
 - Klick: Liste der Projekte mit aktiven Sessions, Klick auf eine Session öffnet sie.
 
 **Session-Fenster**
+- Titelleiste: der volle Pfad des Session-Ordners.
 - Kopfleiste: Session-ID (Klick kopiert), Berechtigungsmodus, Balken für Kontext, 5 Stunden, 7 Tage und Modell-Limit mit Reset-Zeit, Modell, Effort.
 - Modus, Modell und Effort sind Dropdowns, jeder Wert mit eigener Farbe.
 - Echtes Claude Code im Terminal.
@@ -47,7 +48,8 @@ Projekte als Karten, Sessions mit Status, echtes Claude Code im Terminal, danebe
 **Panel rechts**
 - 6 Blöcke: Selbst entschieden, Entscheidung zu treffen, Unklarheiten / Ungeprüft, Ausstehende Fragen, ToDo, ToDo AI.
 - Klick auf einen Punkt hakt ihn ab und öffnet ein Antwortfeld.
-- Haken und Antworten gehen beim nächsten Prompt als JSON an Claude, unsichtbar im Chat.
+- Haken und Antworten gehen beim nächsten Prompt als JSON an Claude.
+- Vor dem Senden zeigt das Eingabefeld, wie viele Antworten mitgehen. Danach steht eine graue Bestätigung im Verlauf.
 - Unten: Start, Ende, Aktivzeit (nur solange das Fenster vorne ist), Claude-Zeit.
 
 ## Voraussetzungen
@@ -87,30 +89,30 @@ Dauerhaft über `CLAUDE_CODE_PLUGIN_DIRS` in `~/.claude/settings.json` (Abschnit
 Ohne The Orchestrator zeigt der Mod dasselbe Panel als Pane im normalen Terminal.
 
 **3. Notizdatei**: Claude schreibt die 6 Blöcke nach `~/.claude/notizen/<session-id>.md`.
-Am einfachsten über eine Anweisung im Output-Style oder in `CLAUDE.md`, zum Beispiel:
+Am einfachsten über eine Anweisung im Output-Style oder in `CLAUDE.md`. Die Blocknamen bestimmen die Kachelfarbe, zum Beispiel:
 
 ```
-&4Selbst entschieden:
-&4- Login-Formular nutzt die vorhandene Validierung
-&4  - Folge: kein neues Paket nötig
+Selbst entschieden:
+- Login-Formular nutzt die vorhandene Validierung
+  - Folge: kein neues Paket nötig
 
-&1Entscheidung zu treffen:
-&1- Passwort-Regeln verschärfen?
+Entscheidung zu treffen:
+- Passwort-Regeln verschärfen?
 
-&6Ungeprüft:
-&6- keine
+Ungeprüft:
+- keine
 
-&2Ausstehende Fragen:
-&2- Welche Sprache zuerst übersetzen?
+Ausstehende Fragen:
+- Welche Sprache zuerst übersetzen?
 
-&5ToDo:
-&5- Texte freigeben
+ToDo:
+- Texte freigeben
 
-&3ToDo AI:
-&3- Screenshots erneuern
+ToDo AI:
+- Screenshots erneuern
 ```
 
-Die Farbcodes am Zeilenanfang sind optional. Unterpunkte mit zwei Leerzeichen erscheinen als Details.
+Unterpunkte mit zwei Leerzeichen erscheinen als Details. Farbcodes wie `&4` am Zeilenanfang werden ignoriert.
 
 ## Wie die Teile zusammenspielen
 
@@ -139,7 +141,7 @@ LEITSTAND_PROBE=/tmp/probe.png LEITSTAND_START=session .build/debug/Leitstand "<
 `bilder` zeichnet alle Ansichten mit erfundenen Daten und prüft den Parser.
 `LEITSTAND_PROBE` startet die App ohne sichtbares Fenster und speichert ein Bild. `LEITSTAND_START` = `projekt` oder `session`.
 `LEITSTAND_START=attach:<kurz-id>` hängt eine Hintergrund-Session an.
-`LEITSTAND_SENDETEST="<text>"` schickt Texte über das Eingabefeld, mehrere mit `|||` getrennt, `vorher [BILD:<pfad>] nachher` setzt ein Bild mitten in den Text.
+`LEITSTAND_SENDETEST="<text>"` schickt Texte über das Eingabefeld, mehrere mit `|||` getrennt, `vorher [BILD:<pfad>] nachher` setzt ein Bild mitten in den Text, `PANEL:<antwort>|<text>` beantwortet vorher eine Frage im Panel.
 `LEITSTAND_PROTOKOLL=1` meldet jede Sekunde, ob das Eingabefeld Claudes Zeile abdeckt.
 
 ## Nächste Schritte

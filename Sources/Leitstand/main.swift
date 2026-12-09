@@ -227,6 +227,8 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
             befehleStand = m
             eingabe.befehle = l
         }
+        let offen = sitzung.rueck.haken.values.filter { $0 == "an" }.count
+        if eingabe.panelAntworten != offen { eingabe.panelAntworten = offen }
         // Aktiv zählt nur, während dieses Fenster vorne ist und die Session zu sehen ist.
         if NSApp.isActive, fenster.isKeyWindow { sitzung.aktivTick(1) }
     }
@@ -237,7 +239,15 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
         sitzung.aktivSpeichern()
         uebersichtEinhaengen(true)
         fenster.title = "The Orchestrator"
+        fenster.representedURL = nil
         fenster.makeFirstResponder(nil)
+    }
+
+    // Titelleiste der Session: der volle Pfad des Ordners, mit Ordnersymbol (Cmd+Klick zeigt die Ordnerkette).
+    func titelSetzen() {
+        guard let k = aktuell, let o = ordner[k] else { return }
+        fenster.title = o
+        fenster.representedURL = URL(fileURLWithPath: o)
     }
 
     // Zurück in die Projektansicht der Session, die gerade offen ist.
@@ -254,11 +264,11 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
         sitzung.markieren()
         sitzung.laden()
         eingabe.ordner = ordner[key] ?? NSHomeDirectory()
+        titelSetzen()
         eingabe.befehle = Befehle.ausDatei("\(Sitzung.basis)/\(sitzung.sessionID).befehle.json") ?? Befehle.fuer(eingabe.ordner)
         befehleStand = nil
         eingabe.setzen("")
         eingabe.bilderLeeren()
-        fenster.title = titel[key] ?? "The Orchestrator"
         fussPruefen()
         tastaturZurueck()
     }
@@ -456,14 +466,13 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
     func sessionAbgleichen() {
         guard let key = aktuell else { return }
         let t = titel[key] ?? ""
-        if let id = Sitzung.sessionFuerTitel(fenster.title), id != sitzung.sessionID {
+        if let id = Sitzung.sessionFuerTitel(t), id != sitzung.sessionID {
             sitzung.wechseln(zu: id)
-        } else if let id = eigeneSession(), sitzung.name.isEmpty || !fenster.title.contains(sitzung.name) {
+        } else if let id = eigeneSession(), sitzung.name.isEmpty || !t.contains(sitzung.name) {
             sitzung.wechseln(zu: id)
-        } else if sitzung.sessionID != key, !sitzung.name.isEmpty, !fenster.title.contains(sitzung.name) {
+        } else if sitzung.sessionID != key, !sitzung.name.isEmpty, !t.isEmpty, !t.contains(sitzung.name) {
             sitzung.wechseln(zu: key)
         }
-        _ = t
     }
 
     // Eine Session, die als Kind dieses Terminals läuft, meldet ihre ID über den Mod in diese Datei.
@@ -482,10 +491,7 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
     func setTerminalTitle(source: LocalProcessTerminalView, title: String) {
         guard !title.isEmpty, let k = key(source) else { return }
         titel[k] = title
-        if k == aktuell, inSession {
-            fenster.title = title
-            sessionAbgleichen()
-        }
+        if k == aktuell, inSession { sessionAbgleichen() }
     }
     func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {}
     func processTerminated(source: TerminalView, exitCode: Int32?) {
@@ -653,6 +659,24 @@ final class App: NSObject, NSApplicationDelegate {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 9 + Double(i) * 14) {
                     MainActor.assumeIsolated {
                         print("sendetest \(i): eingabeSichtbar=\(!f.eingabeView.isHidden) hoehe=\(f.eingabeMin.constant) befehle=\(f.eingabe.befehle.count)")
+                        // „PANEL:<antwort>|<text>“: Notiz mit einer Frage anlegen, sie im Panel abhaken und beantworten, dann senden.
+                        if text.hasPrefix("PANEL:"), let trenner = text.firstIndex(of: "|") {
+                            let s = f.sitzung
+                            try? "Ausstehende Fragen:\n- Welche Farbe bekommt der Knopf?\n".write(toFile: s.notizPfad, atomically: true, encoding: .utf8)
+                            s.laden()
+                            if let k = s.bloecke.first(where: { $0.c == "2" })?.punkte.first?.k {
+                                s.klick(k)
+                                s.antwort(k, String(text[text.index(text.startIndex, offsetBy: 6)..<trenner]))
+                            }
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                                MainActor.assumeIsolated {
+                                    print("sendetest \(i): panelAntworten=\(f.eingabe.panelAntworten)")
+                                    f.eingabe.setzen(String(text[text.index(after: trenner)...]))
+                                    f.eingabe.abschicken()
+                                }
+                            }
+                            return
+                        }
                         // „vorher [BILD:pfad] nachher“: Text schreiben, Bild wie per Cmd+V einsetzen, weiterschreiben.
                         if let a = text.range(of: "[BILD:"), let e = text.range(of: "]", range: a.upperBound..<text.endIndex) {
                             f.eingabe.setzen(String(text[..<a.lowerBound]))

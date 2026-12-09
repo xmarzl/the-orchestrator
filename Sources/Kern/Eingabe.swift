@@ -18,6 +18,8 @@ public final class EingabeZustand: ObservableObject {
     var bildZaehler = 0
     @Published public var vorschlaege: [Vorschlag] = []
     @Published public var wahl = 0
+    // Abgehakte Punkte im Panel, die mit der nächsten Nachricht an Claude gehen.
+    @Published public var panelAntworten = 0
 
     // Alle Slash-Befehle der Session (vom Mod aus Claude Code gelesen): Name und Beschreibung.
     public var befehle: [(name: String, beschreibung: String)] = []
@@ -80,7 +82,8 @@ public final class EingabeZustand: ObservableObject {
     }
 
     public func abschicken() {
-        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        var t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if t.isEmpty, panelAntworten > 0 { t = "Rückmeldungen aus dem Panel." }
         guard !t.isEmpty else { return }
         if !t.isEmpty {
             verlauf.removeAll { $0 == t }
@@ -434,11 +437,24 @@ public struct EingabeAnsicht: View {
                     }
                     EingabeFeld(z: z)
                 }
+                if z.panelAntworten > 0 {
+                    // Sichtbar vor dem Senden: so viele Rückmeldungen aus dem Panel gehen mit.
+                    HStack(spacing: 5) {
+                        Image(systemName: "checklist").font(.system(size: 11, weight: .bold))
+                        Text("\(z.panelAntworten) aus dem Panel").font(.system(size: 12, weight: .bold))
+                    }
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 9).frame(height: 24)
+                    .background(Farbe.hex(0x3B5BA5))
+                    .clipShape(Capsule())
+                    .padding(.bottom, 5)
+                    .help("Diese Rückmeldungen gehen mit der nächsten Nachricht an Claude")
+                }
                 Image(systemName: "arrow.up")
                     .font(.system(size: 13, weight: .heavy))
                     .foregroundColor(.white)
                     .frame(width: 30, height: 30)
-                    .background(z.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? Farbe.leise.opacity(0.4) : Farbe.text)
+                    .background(z.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && z.panelAntworten == 0 ? Farbe.leise.opacity(0.4) : Farbe.text)
                     .clipShape(Circle())
                     .padding(.bottom, 2)
                     .contentShape(Circle())
