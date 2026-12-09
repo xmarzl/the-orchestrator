@@ -9,6 +9,18 @@ import Kern
 //
 // Aufruf: TheOrchestrator [ordner] [--resume <session-id>]
 
+// Fensterinhalt als Ablage: Bilder und Dateien, die irgendwo auf die Session gezogen werden, landen im Eingabefeld.
+final class AblageFlaeche: NSView {
+    var annehmen: () -> Bool = { false }
+    var ablegen: (NSPasteboard) -> Bool = { _ in false }
+
+    override func draggingEntered(_ s: NSDraggingInfo) -> NSDragOperation {
+        annehmen() && EingabeZustand.hatAblage(s.draggingPasteboard) ? .copy : []
+    }
+    override func draggingUpdated(_ s: NSDraggingInfo) -> NSDragOperation { draggingEntered(s) }
+    override func performDragOperation(_ s: NSDraggingInfo) -> Bool { annehmen() && ablegen(s.draggingPasteboard) }
+}
+
 // Terminal, das bei aktivem Eingabefeld keinen Text annimmt: Tippen, Diktat (insertText) und Einfügen gehen ins Eingabefeld.
 // Unsere eigenen Sendungen laufen über send(txt:) und sind davon nicht betroffen.
 final class OrchesterTerminal: LocalProcessTerminalView {
@@ -32,7 +44,7 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
     let sitzung: Sitzung
     let projekte: Projekte
     let fenster: NSWindow
-    let inhalt = NSView()
+    let inhalt = AblageFlaeche()
     let terminalHalter = NSView()
     var uebersicht: NSView!
     var sessionViews: [NSView] = []
@@ -99,6 +111,9 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
         eingabe.senden = { [weak self] text in self?.senden(text) }
         eingabe.taste = { [weak self] folge in self?.terminal?.send(txt: folge) }
         eingabe.zurueck = { [weak self] in self?.zurProjekt() }
+        inhalt.registerForDraggedTypes([.fileURL, .png, .tiff])
+        inhalt.annehmen = { [weak self] in self.map { $0.inSession && !$0.eingabeView.isHidden } ?? false }
+        inhalt.ablegen = { [weak self] pb in self?.eingabe.ablegen(pb) ?? false }
         sessionViews = [kopf, terminalHalter, rechts]
         uebersicht.translatesAutoresizingMaskIntoConstraints = false
         // Deckt die Zeile unter der Eingabe ab (Vim-Modus, Berechtigungsmodus): das steht schon in der Kopfleiste.
@@ -675,6 +690,23 @@ final class App: NSObject, NSApplicationDelegate {
                                     f.eingabe.abschicken()
                                 }
                             }
+                            return
+                        }
+                        // „TIPPEN:text“: nur ins Eingabefeld schreiben, nicht senden (für das Bild am Ende).
+                        if text.hasPrefix("TIPPEN:") {
+                            f.eingabe.textWeiter(String(text.dropFirst(7)))
+                            return
+                        }
+                        // „ABLAGE:pfad|text“: Bild über eine eigene Zwischenablage ablegen, wie beim Ziehen ins Fenster.
+                        if text.hasPrefix("ABLAGE:"), let trenner = text.firstIndex(of: "|") {
+                            let pb = NSPasteboard(name: NSPasteboard.Name("orchestrator-probe"))
+                            pb.clearContents()
+                            pb.writeObjects([URL(fileURLWithPath: String(text[text.index(text.startIndex, offsetBy: 7)..<trenner])) as NSURL])
+                            f.eingabe.setzen("Beschreibe ")
+                            print("sendetest \(i): annehmen=\(f.inhalt.annehmen()) abgelegt=\(f.inhalt.ablegen(pb))")
+                            f.eingabe.textWeiter(String(text[text.index(after: trenner)...]))
+                            print("sendetest \(i): feld=[\(f.eingabe.text)]")
+                            f.eingabe.abschicken()
                             return
                         }
                         // „vorher [BILD:pfad] nachher“: Text schreiben, Bild wie per Cmd+V einsetzen, weiterschreiben.

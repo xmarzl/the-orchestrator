@@ -36,7 +36,8 @@ Projekte als Karten, Sessions mit Status, echtes Claude Code im Terminal, danebe
   - Enter sendet, Shift+Enter macht eine neue Zeile.
   - `/` schlägt alle Befehle der Session vor, auch Skills, Plugins und MCP, mit Beschreibung.
   - `@` schlägt Dateien des Projektordners vor.
-  - Cmd+V fügt Bilder an der Schreibstelle als „[Bild 1]“ ein, danach geht das Schreiben weiter. Bilddateien lassen sich auch hineinziehen.
+  - Cmd+V fügt Bilder an der Schreibstelle als „[Bild 1]“ ein, danach geht das Schreiben weiter.
+  - Bilder und Dateien lassen sich irgendwo auf das Session-Fenster ziehen und landen im Eingabefeld.
   - Pfeil hoch holt frühere Eingaben, Pfeil links im leeren Feld führt zurück zum Projekt.
   - `!befehl` läuft als Shell-Befehl wie in Claude Code.
   - Esc unterbricht Claude, Shift+Tab schaltet den Modus, Ctrl+O, Ctrl+T und Ctrl+B gehen an Claude.
@@ -141,7 +142,7 @@ LEITSTAND_PROBE=/tmp/probe.png LEITSTAND_START=session .build/debug/Leitstand "<
 `bilder` zeichnet alle Ansichten mit erfundenen Daten und prüft den Parser.
 `LEITSTAND_PROBE` startet die App ohne sichtbares Fenster und speichert ein Bild. `LEITSTAND_START` = `projekt` oder `session`.
 `LEITSTAND_START=attach:<kurz-id>` hängt eine Hintergrund-Session an.
-`LEITSTAND_SENDETEST="<text>"` schickt Texte über das Eingabefeld, mehrere mit `|||` getrennt, `vorher [BILD:<pfad>] nachher` setzt ein Bild mitten in den Text, `PANEL:<antwort>|<text>` beantwortet vorher eine Frage im Panel.
+`LEITSTAND_SENDETEST="<text>"` schickt Texte über das Eingabefeld, mehrere mit `|||` getrennt, `vorher [BILD:<pfad>] nachher` setzt ein Bild mitten in den Text, `PANEL:<antwort>|<text>` beantwortet vorher eine Frage im Panel, `ABLAGE:<pfad>|<text>` legt eine Datei wie beim Ziehen ab, `TIPPEN:<text>` schreibt nur ins Feld.
 `LEITSTAND_PROTOKOLL=1` meldet jede Sekunde, ob das Eingabefeld Claudes Zeile abdeckt.
 
 ## Nächste Schritte

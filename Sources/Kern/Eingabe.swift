@@ -132,6 +132,32 @@ public final class EingabeZustand: ObservableObject {
 
     static let bildEndungen: Set<String> = ["png", "jpg", "jpeg", "gif", "webp", "heic", "tif", "tiff", "bmp"]
 
+    // Dateien oder ein Bild aus einer Zwischenablage oder einem Ziehen übernehmen. false = nichts Passendes darin.
+    @discardableResult
+    public func ablegen(_ pb: NSPasteboard) -> Bool {
+        if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty {
+            fokus()
+            for u in urls {
+                if EingabeZustand.bildEndungen.contains(u.pathExtension.lowercased()) {
+                    bildEinsetzen(u.path)
+                } else if let f = feld {
+                    f.insertText((u.path.contains(" ") ? "\"\(u.path)\"" : u.path) + " ", replacementRange: f.selectedRange())
+                }
+            }
+            return true
+        }
+        if let d = pb.data(forType: .png) ?? pb.data(forType: .tiff) ?? NSImage(pasteboard: pb)?.tiffRepresentation {
+            fokus()
+            bildAblegen(d)
+            return true
+        }
+        return false
+    }
+
+    public static func hatAblage(_ pb: NSPasteboard) -> Bool {
+        pb.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) || NSImage.canInit(with: pb)
+    }
+
     // Vorschläge für das Wort am Cursor: „/befehl“ am Textanfang oder „@datei“ irgendwo.
     func vorschlaegeAktualisieren() {
         let s = text as NSString
@@ -295,38 +321,52 @@ public final class EingabeText: NSTextView {
     // Dateien aus dem Finder: Bilddateien als „[Bild n]“, andere als Pfad.
     override public func paste(_ sender: Any?) {
         let pb = NSPasteboard.general
-        if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty {
-            dateienEinsetzen(urls)
-            return
-        }
         let text = pb.string(forType: .string) ?? ""
-        if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            if let d = pb.data(forType: .png) ?? pb.data(forType: .tiff) ?? NSImage(pasteboard: pb)?.tiffRepresentation {
-                z?.bildAblegen(d)
-                return
-            }
-        }
+        let hatDateien = pb.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
+        if hatDateien || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, z?.ablegen(pb) == true { return }
         pasteAsPlainText(sender)
     }
 
-    func dateienEinsetzen(_ urls: [URL]) {
-        for u in urls {
-            if EingabeZustand.bildEndungen.contains(u.pathExtension.lowercased()) {
-                z?.bildEinsetzen(u.path)
-            } else {
-                insertText((u.path.contains(" ") ? "\"\(u.path)\"" : u.path) + " ", replacementRange: selectedRange())
-            }
-        }
-    }
-
-    // Dateien ins Eingabefeld ziehen: wie Einfügen aus dem Finder.
-    override public func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        if let urls = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty {
-            window?.makeFirstResponder(self)
-            dateienEinsetzen(urls)
+    // Ein reines Textfeld sperrt „Einfügen“, wenn nur ein Bild in der Zwischenablage liegt. Cmd+V deshalb selbst behandeln.
+    override public func performKeyEquivalent(with e: NSEvent) -> Bool {
+        let mods = e.modifierFlags.intersection([.command, .shift, .option, .control])
+        if mods == .command, e.charactersIgnoringModifiers?.lowercased() == "v", window?.firstResponder === self {
+            paste(nil)
             return true
         }
-        return super.performDragOperation(sender)
+        return super.performKeyEquivalent(with: e)
+    }
+
+    override public func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
+        if item.action == #selector(paste(_:)) { return true }
+        return super.validateUserInterfaceItem(item)
+    }
+
+    // Dateien und Bilder ins Eingabefeld ziehen. Text zieht das Textfeld wie gewohnt.
+    override public func draggingEntered(_ s: NSDraggingInfo) -> NSDragOperation {
+        EingabeZustand.hatAblage(s.draggingPasteboard) ? .copy : super.draggingEntered(s)
+    }
+
+    override public func draggingUpdated(_ s: NSDraggingInfo) -> NSDragOperation {
+        EingabeZustand.hatAblage(s.draggingPasteboard) ? .copy : super.draggingUpdated(s)
+    }
+
+    override public func performDragOperation(_ s: NSDraggingInfo) -> Bool {
+        if EingabeZustand.hatAblage(s.draggingPasteboard), z?.ablegen(s.draggingPasteboard) == true { return true }
+        return super.performDragOperation(s)
+    }
+}
+
+// Scrollbereich, der das Textfeld immer genau so breit hält wie sichtbar (sonst lief der Text links aus dem Bild).
+final class EingabeScroll: NSScrollView {
+    override func layout() {
+        super.layout()
+        guard let t = documentView else { return }
+        let b = contentSize.width
+        if abs(t.frame.width - b) > 0.5 {
+            t.setFrameSize(NSSize(width: b, height: t.frame.height))
+            (t as? NSTextView)?.textContainer?.containerSize = NSSize(width: b, height: .greatestFiniteMagnitude)
+        }
     }
 }
 
@@ -336,12 +376,14 @@ struct EingabeFeld: NSViewRepresentable {
     func makeCoordinator() -> Koordinator { Koordinator(z) }
 
     func makeNSView(context: Context) -> NSScrollView {
-        let scroll = NSScrollView()
+        let scroll = EingabeScroll()
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
         scroll.borderType = .noBorder
-        let t = EingabeText(frame: NSRect(x: 0, y: 0, width: 400, height: 34))
+        let t = EingabeText(frame: .zero)
+        t.minSize = NSSize(width: 0, height: 34)
+        t.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         t.z = z
         z.feld = t
         t.string = z.text
@@ -360,7 +402,7 @@ struct EingabeFeld: NSViewRepresentable {
         t.isAutomaticDashSubstitutionEnabled = false
         t.isAutomaticTextReplacementEnabled = false
         t.delegate = context.coordinator
-        t.registerForDraggedTypes([.fileURL, .png, .tiff])
+        t.registerForDraggedTypes([.fileURL, .png, .tiff, .string])
         scroll.documentView = t
         return scroll
     }
