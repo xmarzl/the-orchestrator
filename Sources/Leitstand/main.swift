@@ -9,6 +9,24 @@ import Kern
 //
 // Aufruf: TheOrchestrator [ordner] [--resume <session-id>]
 
+// Terminal, das bei aktivem Eingabefeld keinen Text annimmt: Tippen, Diktat (insertText) und Einfügen gehen ins Eingabefeld.
+// Unsere eigenen Sendungen laufen über send(txt:) und sind davon nicht betroffen.
+final class OrchesterTerminal: LocalProcessTerminalView {
+    var gesperrt: () -> Bool = { false }
+    var textUmleiten: (String) -> Void = { _ in }
+    var einfuegenUmleiten: () -> Void = {}
+
+    override func insertText(_ string: Any, replacementRange: NSRange) {
+        guard gesperrt() else { return super.insertText(string, replacementRange: replacementRange) }
+        let t = (string as? NSAttributedString)?.string ?? (string as? String) ?? ""
+        if !t.isEmpty { textUmleiten(t) }
+    }
+
+    override func paste(_ sender: Any) {
+        if gesperrt() { einfuegenUmleiten() } else { super.paste(sender) }
+    }
+}
+
 @MainActor
 final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegate {
     let sitzung: Sitzung
@@ -37,6 +55,8 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
     var beobachter: NSObjectProtocol?
     var klickWaechter: Any?
     var sekunde = 0
+    var befehleStand: Date? = nil
+    var fehltSeit = 0   // so viele Prüfungen in Folge ohne Claudes Eingabezeile
 
     var terminal: LocalProcessTerminalView? { aktuell.flatMap { terminals[$0] } }
 
@@ -78,6 +98,7 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
         ])
         eingabe.senden = { [weak self] text in self?.senden(text) }
         eingabe.taste = { [weak self] folge in self?.terminal?.send(txt: folge) }
+        eingabe.zurueck = { [weak self] in self?.zurProjekt() }
         sessionViews = [kopf, terminalHalter, rechts]
         uebersicht.translatesAutoresizingMaskIntoConstraints = false
         // Deckt die Zeile unter der Eingabe ab (Vim-Modus, Berechtigungsmodus): das steht schon in der Kopfleiste.
@@ -200,6 +221,12 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
             sessionAbgleichen()
         }
         sitzung.laden()
+        let bp = "\(Sitzung.basis)/\(sitzung.sessionID).befehle.json"
+        if let m = (try? FileManager.default.attributesOfItem(atPath: bp)[.modificationDate]) as? Date, m != befehleStand,
+           let l = Befehle.ausDatei(bp) {
+            befehleStand = m
+            eingabe.befehle = l
+        }
         // Aktiv zählt nur, während dieses Fenster vorne ist und die Session zu sehen ist.
         if NSApp.isActive, fenster.isKeyWindow { sitzung.aktivTick(1) }
     }
@@ -213,6 +240,12 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
         fenster.makeFirstResponder(nil)
     }
 
+    // Zurück in die Projektansicht der Session, die gerade offen ist.
+    func zurProjekt() {
+        if let k = aktuell, let o = ordner[k] { projekte.offen = o }
+        zeigeUebersicht()
+    }
+
     func zeigeSession(_ key: String) {
         for (k, t) in terminals { t.isHidden = k != key }
         aktuell = key
@@ -220,9 +253,11 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
         sitzung.wechseln(zu: key)
         sitzung.markieren()
         sitzung.laden()
-        eingabe.befehle = Befehle.fuer(ordner[key] ?? NSHomeDirectory())
+        eingabe.ordner = ordner[key] ?? NSHomeDirectory()
+        eingabe.befehle = Befehle.ausDatei("\(Sitzung.basis)/\(sitzung.sessionID).befehle.json") ?? Befehle.fuer(eingabe.ordner)
+        befehleStand = nil
         eingabe.setzen("")
-        eingabe.bilder = 0
+        eingabe.bilder = []
         fenster.title = titel[key] ?? "The Orchestrator"
         fussPruefen()
         tastaturZurueck()
@@ -252,7 +287,10 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
     func q(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
 
     func starten(key: String, ordner: String, befehl: String) {
-        let t = LocalProcessTerminalView(frame: terminalHalter.bounds)
+        let t = OrchesterTerminal(frame: terminalHalter.bounds)
+        t.gesperrt = { [weak self] in self.map { !$0.eingabeView.isHidden && $0.aktuell == key } ?? false }
+        t.textUmleiten = { [weak self] text in self?.eingabe.textWeiter(text) }
+        t.einfuegenUmleiten = { [weak self] in self?.eingabe.einfuegen() }
         t.font = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
         t.nativeBackgroundColor = .white
         t.nativeForegroundColor = NSColor(calibratedWhite: 0.09, alpha: 1)
@@ -288,7 +326,7 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
         let teile = was.split(separator: ":", maxSplits: 1).map(String.init)
         let art = teile.first ?? "", wert = teile.count > 1 ? teile[1] : ""
         switch art {
-        case "uebersicht": zeigeUebersicht()
+        case "uebersicht": zurProjekt()
         case "modell": sitzung.befehl("model", wert)
         case "effort": sitzung.befehl("effort", wert)
         case "modus": modusSetzen(wert, rest: 8)
@@ -320,6 +358,11 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
             t.send(txt: paste ? "\u{1b}[200~" + text + "\u{1b}[201~" : text.replacingOccurrences(of: "\n", with: " "))
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { t.send(txt: "\r") }
+    }
+
+    func fehltNochmal() -> Int {
+        fehltSeit += 1
+        return fehltSeit
     }
 
     static func istRand(_ z: String) -> Bool {
@@ -382,13 +425,15 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
         // Eigenes Eingabefeld über Claudes Eingabebereich legen, solange es den gibt.
         let zh = Fenster.zeilenHoehe(t.font)
         if let oben = Fenster.eingabeZeile(p) {
+            fehltSeit = 0
             let h = ceil(t.bounds.height - CGFloat(oben) * zh) + 6
             if abs(eingabeMin.constant - h) > 0.5 { eingabeMin.constant = h }
             if eingabeView.isHidden {
                 eingabeView.isHidden = false
                 if fenster.firstResponder === t || fenster.firstResponder === fenster { eingabe.fokus() }
             }
-        } else if !eingabeView.isHidden {
+        } else if !eingabeView.isHidden, fehltNochmal() >= 4 {
+            // Erst nach 1 Sekunde ohne Eingabezeile ausblenden: beim Neuzeichnen fehlt sie kurz, Tippen darf dann nicht ins Terminal fallen.
             let hatteFokus = eingabe.hatFokus
             eingabeView.isHidden = true
             if hatteFokus { fenster.makeFirstResponder(t) }
@@ -594,16 +639,37 @@ final class App: NSObject, NSApplicationDelegate {
         let start = ProcessInfo.processInfo.environment["LEITSTAND_START"] ?? ""
         let ordner = startOrdner ?? NSHomeDirectory()
         if start == "session" { f.neueSession(in: ordner) }
+        if start.hasPrefix("attach:") {
+            let kurz = String(start.dropFirst(7))
+            f.oeffnen(AgentSession(id: kurz, kurz: kurz, name: "", cwd: ordner, kind: "background", state: "", startedAt: 0))
+        }
         if start == "projekt" { projekte.offen = ordner }
         f.fenster.contentView?.layoutSubtreeIfNeeded()
         let warten = Double(ProcessInfo.processInfo.environment["LEITSTAND_PROBE_SEK"] ?? "") ?? 20
         if start == "session", ProcessInfo.processInfo.environment["LEITSTAND_KLICKTEST"] != nil { klicktest(f, nach: warten - 6) }
-        if start == "session", let text = ProcessInfo.processInfo.environment["LEITSTAND_SENDETEST"] {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 9) {
+        if let alle = ProcessInfo.processInfo.environment["LEITSTAND_SENDETEST"] {
+            // Mehrere Texte mit ||| trennen. Ein Text „BILD:<pfad>“ legt ein Bild wie beim Einfügen an.
+            for (i, text) in alle.components(separatedBy: "|||").enumerated() {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 9 + Double(i) * 14) {
+                    MainActor.assumeIsolated {
+                        print("sendetest \(i): eingabeSichtbar=\(!f.eingabeView.isHidden) hoehe=\(f.eingabeMin.constant) befehle=\(f.eingabe.befehle.count)")
+                        var t = text
+                        if t.hasPrefix("BILD:"), let r = t.range(of: " ") {
+                            if let d = FileManager.default.contents(atPath: String(t[t.index(t.startIndex, offsetBy: 5)..<r.lowerBound])) { f.eingabe.bildAblegen(d) }
+                            t = String(t[r.upperBound...])
+                        }
+                        f.eingabe.setzen(t)
+                        f.eingabe.abschicken()
+                    }
+                }
+            }
+        }
+        // Sichtbarkeit des Eingabefelds jede Sekunde protokollieren (Erkennung von Claudes Eingabezeile).
+        if ProcessInfo.processInfo.environment["LEITSTAND_PROTOKOLL"] != nil {
+            Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
                 MainActor.assumeIsolated {
-                    print("sendetest: eingabeSichtbar=\(!f.eingabeView.isHidden) hoehe=\(f.eingabeMin.constant)")
-                    f.eingabe.setzen(text)
-                    f.eingabe.abschicken()
+                    guard let t = f.terminal, let p = Fenster.puffer(t) else { return }
+                    print("protokoll: sichtbar=\(!f.eingabeView.isHidden) zeile=\(Fenster.eingabeZeile(p).map(String.init) ?? "-")")
                 }
             }
         }

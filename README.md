@@ -31,8 +31,15 @@ Projekte als Karten, Sessions mit Status, echtes Claude Code im Terminal, danebe
 - Kopfleiste: Session-ID (Klick kopiert), Berechtigungsmodus, Balken für Kontext, 5 Stunden, 7 Tage und Modell-Limit mit Reset-Zeit, Modell, Effort.
 - Modus, Modell und Effort sind Dropdowns, jeder Wert mit eigener Farbe.
 - Echtes Claude Code im Terminal.
-- Eigenes Eingabefeld statt Claudes Eingabezeile: Enter sendet, Shift+Enter neue Zeile, Pfeil hoch holt frühere Eingaben, `/` schlägt Befehle vor, Esc unterbricht Claude, eingefügte Bilder gehen mit.
-- Bei Claudes Dialogen (Freigaben, Fragen, Auswahl) geht die Tastatur automatisch ins Terminal.
+- Eigenes Eingabefeld statt Claudes Eingabezeile. Claudes eigene Zeile nimmt keinen Text mehr an, auch kein Diktat.
+  - Enter sendet, Shift+Enter macht eine neue Zeile.
+  - `/` schlägt alle Befehle der Session vor, auch Skills, Plugins und MCP, mit Beschreibung.
+  - `@` schlägt Dateien des Projektordners vor.
+  - Bilder aus der Zwischenablage erscheinen als Vorschau und gehen mit.
+  - Pfeil hoch holt frühere Eingaben, Pfeil links im leeren Feld führt zurück zum Projekt.
+  - `!befehl` läuft als Shell-Befehl wie in Claude Code.
+  - Esc unterbricht Claude, Shift+Tab schaltet den Modus, Ctrl+O, Ctrl+T und Ctrl+B gehen an Claude.
+- Bei Claudes Dialogen (Freigaben, Fragen, Auswahl) geht die Tastatur nach einer Sekunde ins Terminal.
 
 ![Dropdowns für Modus, Modell und Effort](docs/bilder/dropdowns.png)
 ![Eigenes Rechtsklick-Menü](docs/bilder/menue.png)
@@ -70,7 +77,7 @@ The Orchestrator braucht zwei kleine Brücken in Claude Code. Beide liegen in `b
 "statusLine": { "type": "command", "command": "python3 -I /pfad/zu/the-orchestrator/bruecke/statusline.py" }
 ```
 
-**2. Mod `session-pane`** meldet den Berechtigungsmodus, führt die Dropdowns aus und hängt die Panel-Antworten an den Prompt.
+**2. Mod `session-pane`** meldet den Berechtigungsmodus und die Befehlsliste, führt die Dropdowns aus und hängt die Panel-Antworten an den Prompt.
 
 ```
 claude --plugin-dir /pfad/zu/the-orchestrator/bruecke/session-pane
@@ -116,9 +123,10 @@ Alles hängt an der Session-ID, in `~/.claude/leitstand/`:
 | `<id>.zeigt` | App | Marke: ein Fenster zeigt diese Session, Statusline und Pane halten sich zurück |
 | `<id>.rueck.json` | App | Haken und Antworten aus dem Panel, der Mod hängt sie als JSON an den Prompt |
 | `<id>.befehl.json` | App | Slash-Befehle aus den Dropdowns (`/model`, `/effort`), der Mod führt sie aus |
+| `<id>.befehle.json` | Mod | Alle Slash-Befehle der Session mit Beschreibung, für die Vorschläge im Eingabefeld |
 
 Die Session-Liste kommt aus `claude agents --json --all`. Hintergrund-Sessions öffnet die App mit `claude attach`, andere mit `claude --resume`.
-Das Eingabefeld schickt Text per Bracketed Paste und Enter an Claude Code. Slash-Befehle und `@`-Dateien verarbeitet Claude wie getippt.
+Das Eingabefeld schickt Text per Bracketed Paste und Enter an Claude Code. Slash-Befehle, `@`-Dateien und `!`-Befehle verarbeitet Claude wie getippt. Eingefügte Bilder legt die App als PNG in `~/.claude/leitstand/bilder` ab und schickt den Pfad mit.
 Intern heißen Paket, Umgebungsvariablen und der Datenordner noch `leitstand`, der frühere Arbeitsname.
 
 ## Prüfen ohne Fenster
@@ -130,11 +138,13 @@ LEITSTAND_PROBE=/tmp/probe.png LEITSTAND_START=session .build/debug/Leitstand "<
 
 `bilder` zeichnet alle Ansichten mit erfundenen Daten und prüft den Parser.
 `LEITSTAND_PROBE` startet die App ohne sichtbares Fenster und speichert ein Bild. `LEITSTAND_START` = `projekt` oder `session`.
-`LEITSTAND_SENDETEST="<text>"` schickt zusätzlich einen Text über das Eingabefeld.
+`LEITSTAND_START=attach:<kurz-id>` hängt eine Hintergrund-Session an.
+`LEITSTAND_SENDETEST="<text>"` schickt Texte über das Eingabefeld, mehrere mit `|||` getrennt, `BILD:<pfad> <text>` mit Bild.
+`LEITSTAND_PROTOKOLL=1` meldet jede Sekunde, ob das Eingabefeld Claudes Zeile abdeckt.
 
 ## Nächste Schritte
 
-- `@`-Dateien im Eingabefeld vorschlagen
+- Verlaufssuche (Ctrl+R) und externer Editor (Ctrl+G) im Eingabefeld
 - Mitteilung von macOS, sobald eine Session auf Antwort wartet
 - Sessions umbenennen, stoppen und archivieren in der Projektansicht
 - Diff-Ansicht je Session

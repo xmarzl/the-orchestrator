@@ -69,6 +69,17 @@ const befehleAusfuehren = async ($: EngineInterface) => {
       await $.command.run({ command: c, args: typeof a === 'string' ? a : '' } as Parameters<typeof $.command.run>[0])
   }
 }
+// Befehlsliste für das Eingabefeld von The Orchestrator: alle Slash-Befehle der Session, auch Skills, Plugins und MCP.
+let befehleGemeldet = ''
+const befehleMelden = async ($: EngineInterface) => {
+  if (!(await $.fs.exists(`${await home($)}/.claude/leitstand`))) return
+  const liste = (await $.command.list()).map(c => ({ name: c.name, beschreibung: c.description ?? '' }))
+  const text = JSON.stringify(liste)
+  if (text === befehleGemeldet) return
+  befehleGemeldet = text
+  await $.fs.write(await bruecke($, 'befehle.json'), text)
+}
+let befehleTakt = 0
 let modusGemeldet = ''
 // Zeigt gerade ein Fenster von The Orchestrator diese Session? Der Takt frischt es auf, Zeichen-Hooks lesen es.
 let leit = false
@@ -167,6 +178,7 @@ const tick = async ($: EngineInterface) => {
   await fensterMelden($).catch(() => undefined)
   await modusMelden($).catch(() => undefined)
   leit = await imLeitstand($)
+  if (leit && befehleTakt++ % 20 === 0) await befehleMelden($).catch(() => undefined)
   if (leit) {
     // Das Panel steht dort rechts neben dem Terminal: das Pane im Terminal wäre doppelt.
     if (await read($, offen)) await $.ui.close({ id: PANE })

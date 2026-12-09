@@ -3,24 +3,37 @@ import AppKit
 
 // Eigenes Eingabefeld von The Orchestrator (statt Claudes eigener Eingabezeile).
 // Es liegt über Claudes Eingabezeile. Enter schickt den Text per Bracketed Paste + Enter an die Session.
-// Claude Code verarbeitet ihn wie getippt: Slash-Befehle, @-Dateien, der JSON-Anhang des Mods.
+// Claude Code verarbeitet ihn wie getippt: Slash-Befehle, @-Dateien, Bildpfade, der JSON-Anhang des Mods.
+
+public struct Vorschlag: Equatable {
+    public let titel: String
+    public let beschreibung: String
+    public let einsetzen: String
+}
 
 public final class EingabeZustand: ObservableObject {
     @Published public var text = ""
-    @Published public var bilder = 0
-    @Published public var vorschlaege: [String] = []
+    @Published public var bilder: [String] = []        // Pfade eingefügter Bilder, gehen beim Senden mit
+    @Published public var vorschlaege: [Vorschlag] = []
     @Published public var wahl = 0
 
-    public var befehle: [String] = []
+    // Alle Slash-Befehle der Session (vom Mod aus Claude Code gelesen): Name und Beschreibung.
+    public var befehle: [(name: String, beschreibung: String)] = []
+    public var ordner = ""
     public var senden: ((String) -> Void)?
     public var taste: ((String) -> Void)?      // rohe Tastenfolge an das Terminal
+    public var zurueck: (() -> Void)?          // Pfeil links im leeren Feld: zurück zur Projektansicht
     weak var feld: EingabeText?
 
     var verlauf: [String] = []
     var verlaufPos: Int? = nil
     var entwurf = ""
+    var ersetzVon = 0                          // Anfang des Worts, das ein Vorschlag ersetzt
+    var dateien: [String] = []
+    var dateienOrdner = ""
 
     static var verlaufPfad: String { "\(Sitzung.basis)/verlauf.json" }
+    static var bilderOrdner: String { "\(Sitzung.basis)/bilder" }
 
     public init() {
         if let d = FileManager.default.contents(atPath: EingabeZustand.verlaufPfad),
@@ -40,6 +53,13 @@ public final class EingabeZustand: ObservableObject {
         feld?.keyDown(with: e)
     }
 
+    // Text, den das Terminal bekommen hätte (Tippen, Diktat), landet hier.
+    public func textWeiter(_ t: String) {
+        fokus()
+        guard let f = feld else { return }
+        f.insertText(t, replacementRange: f.selectedRange())
+    }
+
     public func einfuegen() {
         fokus()
         feld?.paste(nil)
@@ -47,16 +67,17 @@ public final class EingabeZustand: ObservableObject {
 
     public func abschicken() {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !t.isEmpty || bilder > 0 else { return }
+        guard !t.isEmpty || !bilder.isEmpty else { return }
         if !t.isEmpty {
             verlauf.removeAll { $0 == t }
             verlauf.append(t)
             if verlauf.count > 300 { verlauf.removeFirst(verlauf.count - 300) }
             if let d = try? JSONEncoder().encode(verlauf) { try? d.write(to: URL(fileURLWithPath: EingabeZustand.verlaufPfad), options: .atomic) }
         }
-        senden?(t)
+        // Bildpfade stehen vorne: Claude Code hängt eingefügte Bilddateien als Bild an.
+        senden?((bilder + (t.isEmpty ? [] : [t])).joined(separator: " "))
         setzen("")
-        bilder = 0
+        bilder = []
         verlaufPos = nil
     }
 
@@ -70,25 +91,85 @@ public final class EingabeZustand: ObservableObject {
         vorschlaegeAktualisieren()
     }
 
-    // Slash-Befehle vorschlagen, solange das erste Wort mit / beginnt und noch kein Leerzeichen folgt.
+    // Bild aus der Zwischenablage als PNG ablegen. Der Pfad geht beim Senden mit.
+    public func bildAblegen(_ daten: Data) {
+        guard let rep = NSBitmapImageRep(data: daten), let png = rep.representation(using: .png, properties: [:]) else { return }
+        try? FileManager.default.createDirectory(atPath: EingabeZustand.bilderOrdner, withIntermediateDirectories: true)
+        let pfad = "\(EingabeZustand.bilderOrdner)/\(UUID().uuidString.lowercased().prefix(12)).png"
+        if (try? png.write(to: URL(fileURLWithPath: pfad))) != nil { bilder.append(pfad) }
+    }
+
+    // Vorschläge für das Wort am Cursor: „/befehl“ am Textanfang oder „@datei“ irgendwo.
     func vorschlaegeAktualisieren() {
-        let t = text
-        guard t.hasPrefix("/"), !t.contains(" "), !t.contains("\n") else {
-            if !vorschlaege.isEmpty { vorschlaege = [] }
-            return
+        let s = text as NSString
+        let cursor = min(feld?.selectedRange().location ?? s.length, s.length)
+        var anfang = cursor
+        while anfang > 0 {
+            let c = s.character(at: anfang - 1)
+            if c == 32 || c == 10 || c == 9 { break }
+            anfang -= 1
         }
-        let such = t.dropFirst().lowercased()
-        let treffer = befehle.filter { $0.lowercased().hasPrefix(such) } + befehle.filter { !$0.lowercased().hasPrefix(such) && $0.lowercased().contains(such) }
-        if treffer != vorschlaege {
-            vorschlaege = treffer
+        let wort = s.substring(with: NSRange(location: anfang, length: cursor - anfang))
+        var neu: [Vorschlag] = []
+        if anfang == 0, wort.hasPrefix("/") {
+            let such = wort.dropFirst().lowercased()
+            // Plugin-Skills heißen „plugin:skill“: der Teil nach dem Doppelpunkt zählt wie ein Anfang („/finish“ findet „meinplugin:finish“).
+            func anfang(_ n: String) -> Bool { n.lowercased().hasPrefix(such) || (n.split(separator: ":").last.map { $0.lowercased().hasPrefix(such) } ?? false) }
+            let vorne = befehle.filter { anfang($0.name) }
+            let mitte = befehle.filter { !anfang($0.name) && $0.name.lowercased().contains(such) }
+            neu = (vorne + mitte).map { Vorschlag(titel: "/" + $0.name, beschreibung: $0.beschreibung, einsetzen: "/" + $0.name + " ") }
+        } else if wort.hasPrefix("@"), wort.count >= 2 {
+            let such = wort.dropFirst().lowercased()
+            let alle = dateienLaden()
+            let name = alle.filter { ($0 as NSString).lastPathComponent.lowercased().hasPrefix(such) }
+            let rest = alle.filter { !($0 as NSString).lastPathComponent.lowercased().hasPrefix(such) && $0.lowercased().contains(such) }
+            neu = (name + rest).prefix(60).map { Vorschlag(titel: "@" + $0, beschreibung: "", einsetzen: "@" + $0 + " ") }
+        }
+        ersetzVon = anfang
+        if neu != vorschlaege {
+            vorschlaege = neu
             wahl = 0
         }
     }
 
+    // Dateien des Projektordners: per git, sonst die ersten Ebenen ohne versteckte Ordner.
+    func dateienLaden() -> [String] {
+        if dateienOrdner == ordner { return dateien }
+        dateienOrdner = ordner
+        var liste: [String] = []
+        let fm = FileManager.default
+        if fm.fileExists(atPath: ordner + "/.git") {
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+            p.arguments = ["-C", ordner, "ls-files", "--cached", "--others", "--exclude-standard"]
+            let rohr = Pipe()
+            p.standardOutput = rohr
+            p.standardError = FileHandle.nullDevice
+            if (try? p.run()) != nil {
+                let d = rohr.fileHandleForReading.readDataToEndOfFile()
+                p.waitUntilExit()
+                liste = String(decoding: d, as: UTF8.self).split(separator: "\n").map(String.init)
+            }
+        }
+        if liste.isEmpty, let e = fm.enumerator(at: URL(fileURLWithPath: ordner), includingPropertiesForKeys: [.isDirectoryKey],
+                                                options: [.skipsHiddenFiles, .skipsPackageDescendants]) {
+            for case let u as URL in e {
+                if e.level > 4 || u.lastPathComponent == "node_modules" { e.skipDescendants(); continue }
+                if (try? u.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true { continue }
+                liste.append(String(u.path.dropFirst(ordner.count + 1)))
+                if liste.count >= 4000 { break }
+            }
+        }
+        dateien = Array(liste.prefix(20000))
+        return dateien
+    }
+
     func vorschlagNehmen(_ i: Int? = nil) {
         let n = i ?? wahl
-        guard vorschlaege.indices.contains(n) else { return }
-        setzen("/" + vorschlaege[n] + " ")
+        guard vorschlaege.indices.contains(n), let f = feld else { return }
+        let cursor = f.selectedRange().location
+        let von = min(ersetzVon, cursor)
+        f.insertText(vorschlaege[n].einsetzen, replacementRange: NSRange(location: von, length: cursor - von))
         vorschlaege = []
     }
 
@@ -142,10 +223,13 @@ public final class EingabeText: NSTextView {
         return s.range(of: "\n", options: [], range: NSRange(location: ab, length: s.length - ab)).location == NSNotFound
     }
 
+    // Ctrl-Kürzel von Claude Code gehen ans Terminal: C abbrechen, O Verlauf, T Aufgaben, B Hintergrund, L neu zeichnen.
+    static let ctrlAnClaude: [String: String] = ["c": "\u{03}", "o": "\u{0f}", "t": "\u{14}", "b": "\u{02}", "l": "\u{0c}"]
+
     override public func keyDown(with e: NSEvent) {
-        // Ctrl+C an Claude (abbrechen), wie im Terminal gewohnt.
-        if e.modifierFlags.contains(.control), e.charactersIgnoringModifiers == "c" {
-            z?.taste?("\u{03}")
+        if e.modifierFlags.contains(.control), !e.modifierFlags.contains(.command),
+           let k = e.charactersIgnoringModifiers?.lowercased(), let folge = EingabeText.ctrlAnClaude[k] {
+            z?.taste?(folge)
             return
         }
         super.keyDown(with: e)
@@ -162,7 +246,9 @@ public final class EingabeText: NSTextView {
         case #selector(insertBacktab(_:)):
             z.taste?("\u{1b}[Z")   // Shift+Tab: Berechtigungsmodus weiterschalten
         case #selector(cancelOperation(_:)):
-            if !z.vorschlaege.isEmpty { z.vorschlaege = [] } else { z.taste?("\u{1b}") }   // Esc: Claude unterbrechen
+            if !z.vorschlaege.isEmpty { z.vorschlaege = [] } else { z.taste?("\u{1b}") }   // Esc: Claude unterbrechen, zweimal = zurückspulen
+        case #selector(moveLeft(_:)):
+            if string.isEmpty && z.bilder.isEmpty { z.zurueck?() } else { super.doCommand(by: sel) }
         case #selector(moveUp(_:)):
             if !z.vorschlaege.isEmpty { z.wahl = max(0, z.wahl - 1) } else if !(aufErsterZeile && z.verlaufZurueck()) { super.doCommand(by: sel) }
         case #selector(moveDown(_:)):
@@ -172,18 +258,18 @@ public final class EingabeText: NSTextView {
         }
     }
 
-    // Bild in der Zwischenablage: Claude holt es selbst per Ctrl+V. Text wird normal eingefügt.
+    // Bild in der Zwischenablage: als PNG ablegen, der Pfad geht beim Senden mit. Dateien: Pfade einfügen.
     override public func paste(_ sender: Any?) {
         let pb = NSPasteboard.general
-        let istBild = pb.canReadItem(withDataConformingToTypes: ["public.png", "public.tiff", "public.jpeg"])
-        if istBild, pb.string(forType: .string) == nil {
-            z?.taste?("\u{16}")
-            z?.bilder += 1
-            return
-        }
-        if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty, pb.string(forType: .string) == nil {
-            insertText(urls.map { $0.path.contains(" ") ? "\"\($0.path)\"" : $0.path }.joined(separator: " "), replacementRange: selectedRange())
-            return
+        if pb.string(forType: .string) == nil {
+            if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty {
+                insertText(urls.map { $0.path.contains(" ") ? "\"\($0.path)\"" : $0.path }.joined(separator: " ") + " ", replacementRange: selectedRange())
+                return
+            }
+            if let d = pb.data(forType: .png) ?? pb.data(forType: .tiff) {
+                z?.bildAblegen(d)
+                return
+            }
         }
         pasteAsPlainText(sender)
     }
@@ -244,6 +330,7 @@ struct EingabeFeld: NSViewRepresentable {
             z.vorschlaegeAktualisieren()
             t.invalidateIntrinsicContentSize()
         }
+        func textViewDidChangeSelection(_ n: Notification) { z.vorschlaegeAktualisieren() }
     }
 }
 
@@ -258,10 +345,11 @@ public struct EingabeAnsicht: View {
                 ScrollViewReader { leser in
                     ScrollView(.vertical) {
                         VStack(spacing: 2) {
-                            ForEach(Array(z.vorschlaege.enumerated()), id: \.offset) { i, b in
-                                HStack {
-                                    Text("/" + b).font(.system(size: 13, weight: .semibold, design: .monospaced))
-                                    Spacer()
+                            ForEach(Array(z.vorschlaege.enumerated()), id: \.offset) { i, v in
+                                HStack(spacing: 12) {
+                                    Text(v.titel).font(.system(size: 13, weight: .semibold, design: .monospaced)).lineLimit(1)
+                                    Text(v.beschreibung).font(.system(size: 12)).foregroundColor(Farbe.leise).lineLimit(1)
+                                    Spacer(minLength: 0)
                                 }
                                 .padding(.horizontal, 10).frame(height: 28)
                                 .background(i == z.wahl ? Farbe.hex(0xDCE6FB) : Color.clear)
@@ -280,6 +368,27 @@ public struct EingabeAnsicht: View {
                 .overlay(RoundedRectangle(cornerRadius: 10).stroke(Farbe.linie))
                 .clipShape(RoundedRectangle(cornerRadius: 10))
             }
+            if !z.bilder.isEmpty {
+                HStack(spacing: 6) {
+                    ForEach(Array(z.bilder.enumerated()), id: \.offset) { i, pfad in
+                        HStack(spacing: 5) {
+                            if let bild = NSImage(contentsOfFile: pfad) {
+                                Image(nsImage: bild).resizable().aspectRatio(contentMode: .fill).frame(width: 34, height: 26).clipped()
+                                    .clipShape(RoundedRectangle(cornerRadius: 4))
+                            }
+                            Text("Bild \(i + 1)").font(.system(size: 12, weight: .semibold))
+                            Image(systemName: "xmark").font(.system(size: 9, weight: .heavy)).foregroundColor(Farbe.leise)
+                                .contentShape(Rectangle())
+                                .onTapGesture { z.bilder.remove(at: i) }
+                        }
+                        .padding(.leading, 4).padding(.trailing, 8).frame(height: 32)
+                        .background(Farbe.karte)
+                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Farbe.linie))
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                    }
+                    Spacer(minLength: 0)
+                }
+            }
             HStack(alignment: .bottom, spacing: 8) {
                 Image(systemName: "chevron.right")
                     .font(.system(size: 13, weight: .heavy))
@@ -293,22 +402,11 @@ public struct EingabeAnsicht: View {
                     }
                     EingabeFeld(z: z)
                 }
-                if z.bilder > 0 {
-                    HStack(spacing: 4) {
-                        Image(systemName: "photo").font(.system(size: 11, weight: .bold))
-                        Text("\(z.bilder)").font(.system(size: 12, weight: .heavy, design: .monospaced))
-                    }
-                    .foregroundColor(.white)
-                    .padding(.horizontal, 8).frame(height: 24)
-                    .background(Farbe.hex(0x5B8DEF))
-                    .clipShape(Capsule())
-                    .padding(.bottom, 5)
-                }
                 Image(systemName: "arrow.up")
                     .font(.system(size: 13, weight: .heavy))
                     .foregroundColor(.white)
                     .frame(width: 30, height: 30)
-                    .background(z.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && z.bilder == 0 ? Farbe.leise.opacity(0.4) : Farbe.text)
+                    .background(z.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && z.bilder.isEmpty ? Farbe.leise.opacity(0.4) : Farbe.text)
                     .clipShape(Circle())
                     .padding(.bottom, 2)
                     .contentShape(Circle())
@@ -328,20 +426,27 @@ public struct EingabeAnsicht: View {
 }
 
 public enum Befehle {
-    // Eingebaute Slash-Befehle von Claude Code, dazu Skills und Commands aus ~/.claude und dem Projektordner.
+    // Rückfall, solange der Mod noch keine Liste geliefert hat: eingebaute Befehle, Skills und Commands aus ~/.claude und dem Projekt.
     static let eingebaut = [
         "add-dir", "agents", "clear", "compact", "config", "context", "cost", "doctor", "effort", "exit", "export",
         "help", "hooks", "ide", "init", "login", "logout", "mcp", "memory", "model", "permissions", "plugin",
         "release-notes", "rename", "resume", "review", "rewind", "status", "statusline", "terminal-setup", "todos", "usage", "vim",
     ]
 
-    public static func fuer(_ ordner: String) -> [String] {
+    public static func fuer(_ ordner: String) -> [(name: String, beschreibung: String)] {
         var namen = Set(eingebaut)
         let fm = FileManager.default
         for basis in [NSHomeDirectory() + "/.claude", ordner + "/.claude"] {
             for d in (try? fm.contentsOfDirectory(atPath: basis + "/skills")) ?? [] where !d.hasPrefix(".") { namen.insert(d) }
             for d in (try? fm.contentsOfDirectory(atPath: basis + "/commands")) ?? [] where d.hasSuffix(".md") { namen.insert(String(d.dropLast(3))) }
         }
-        return namen.sorted()
+        return namen.sorted().map { ($0, "") }
+    }
+
+    // Liste aus <session-id>.befehle.json, geschrieben vom Mod aus `$.command.list()`.
+    public static func ausDatei(_ pfad: String) -> [(name: String, beschreibung: String)]? {
+        guard let d = FileManager.default.contents(atPath: pfad),
+              let l = (try? JSONSerialization.jsonObject(with: d)) as? [[String: Any]], !l.isEmpty else { return nil }
+        return l.compactMap { e in (e["name"] as? String).map { ($0, (e["beschreibung"] as? String) ?? "") } }
     }
 }
