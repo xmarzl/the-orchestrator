@@ -177,12 +177,13 @@ const kopfLesen = async ($: EngineInterface) => {
 const tick = async ($: EngineInterface) => {
   await fensterMelden($).catch(() => undefined)
   await modusMelden($).catch(() => undefined)
+  // Befehle aus The Orchestrator (Dropdowns, Umbenennen) gelten auch für Sessions, die gerade kein Fenster zeigt.
+  await befehleAusfuehren($).catch(() => undefined)
   leit = await imLeitstand($)
   if (leit && befehleTakt++ % 20 === 0) await befehleMelden($).catch(() => undefined)
   if (leit) {
     // Das Panel steht dort rechts neben dem Terminal: das Pane im Terminal wäre doppelt.
     if (await read($, offen)) await $.ui.close({ id: PANE })
-    await befehleAusfuehren($).catch(() => undefined)
     return
   }
   takt++

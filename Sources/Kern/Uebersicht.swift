@@ -66,6 +66,21 @@ public final class Projekte: ObservableObject {
     public var neueSession: ((String) -> Void)?
     public var neueSessionInGruppe: ((String, String) -> Void)?
     @Published public var beendetOffen: Set<String> = []
+    // Umbenennen: Session, deren Name gerade getippt wird, der Entwurf und neue Namen bis zur nächsten Abfrage.
+    @Published public var umbenennt: String? = nil
+    @Published public var umbenennText = ""
+    @Published public var namen: [String: String] = [:]
+    public var umbenennen: ((AgentSession, String) -> Void)?
+
+    public func titel(_ s: AgentSession) -> String { namen[s.id] ?? s.titel }
+
+    func umbenennenFertig(_ s: AgentSession) {
+        let neu = umbenennText.trimmingCharacters(in: .whitespacesAndNewlines)
+        umbenennt = nil
+        guard !neu.isEmpty, neu != s.name else { return }
+        namen[s.id] = neu
+        umbenennen?(s, neu)
+    }
     public var ordnerWaehlen: (() -> Void)?
 
     let speichern: Bool
@@ -92,6 +107,8 @@ public final class Projekte: ObservableObject {
     // Neue Ordner aus der Session-Liste hängen hinten an. Die eigene Reihenfolge bleibt.
     public func setzen(_ neu: [AgentSession]) {
         if neu != sessions { sessions = neu }
+        // Eigener Name gilt, bis Claude Code ihn selbst meldet.
+        for s in neu where namen[s.id] == s.name { namen[s.id] = nil }
         var r = reihenfolge
         for s in neu where !r.contains(s.cwd) { r.append(s.cwd) }
         if r != reihenfolge { reihenfolge = r; sichern() }
@@ -227,6 +244,10 @@ public final class Projekte: ObservableObject {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(s.id, forType: .string)
             },
+            MenuePunkt("Umbenennen", symbol: "pencil") { [weak self] in
+                self?.umbenennText = self?.titel(s) ?? s.titel
+                self?.umbenennt = s.id
+            },
             MenuePunkt(pin ? "Lösen" : "Anpinnen", symbol: pin ? "pin.slash" : "pin") { [weak self] in self?.pinUmschalten(s.id, pfad: pfad) },
             MenuePunkt("In Gruppe hinzufügen", symbol: "folder.badge.plus", unter: gruppenPunkte),
         ]
@@ -346,7 +367,7 @@ struct MeldungsListe: View {
                             ForEach(liste) { s in
                                 HStack(spacing: 8) {
                                     RoundedRectangle(cornerRadius: 2).fill(Status.farbe(s)).frame(width: 5, height: 18)
-                                    Text(s.titel).font(.system(size: 12, weight: .semibold)).lineLimit(1)
+                                    Text(p.titel(s)).font(.system(size: 12, weight: .semibold)).lineLimit(1)
                                     Spacer(minLength: 6)
                                     Text(Status.text(s)).font(.system(size: 10, weight: .bold)).foregroundColor(s.wartet ? Status.wartet : Farbe.leise)
                                 }
@@ -697,7 +718,20 @@ struct SessionZeile: View {
         HStack(spacing: 10) {
             RoundedRectangle(cornerRadius: 3).fill(Status.farbe(s)).frame(width: 6, height: 22)
             if pin { Image(systemName: "pin.fill").font(.system(size: 10)).foregroundColor(Farbe.leise) }
-            Text(s.titel).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+            if p.umbenennt == s.id {
+                TextField("Name der Session", text: $p.umbenennText)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 13, weight: .semibold))
+                    .padding(.horizontal, 6).frame(height: 24)
+                    .background(Farbe.flaeche)
+                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(Farbe.hex(0x5B8DEF), lineWidth: 1.5))
+                    .clipShape(RoundedRectangle(cornerRadius: 6))
+                    .frame(maxWidth: 420)
+                    .onSubmit { p.umbenennenFertig(s) }
+                    .onExitCommand { p.umbenennt = nil }
+            } else {
+                Text(p.titel(s)).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+            }
             Text(Zeit.wann(s.startedAt)).font(.system(size: 11)).foregroundColor(Farbe.leise).lineLimit(1)
             Spacer(minLength: 8)
             Text(Status.text(s))
@@ -716,7 +750,7 @@ struct SessionZeile: View {
         )
         .clipShape(RoundedRectangle(cornerRadius: 10))
         .contentShape(Rectangle())
-        .onTapGesture { p.sessionOeffnen?(s) }
+        .onTapGesture { if p.umbenennt != s.id { p.sessionOeffnen?(s) } }
         .onHover { drin in p.hover = drin ? s.id : (p.hover == s.id ? nil : p.hover) }
         .opacity(p.zieht == s.id ? 0.45 : (s.beendet ? 0.7 : 1))
         .help(s.id)

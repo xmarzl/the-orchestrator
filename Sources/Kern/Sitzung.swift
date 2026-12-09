@@ -64,6 +64,13 @@ public final class Sitzung: ObservableObject {
     var markePfad: String { "\(Sitzung.basis)/\(sessionID).zeigt" }
 
     // Slash-Befehl an die Session geben (Modell, Effort). Der Mod session-pane holt die Datei ab und führt ihn aus.
+    // Slash-Befehl für eine beliebige laufende Session ablegen, auch ohne offenes Fenster.
+    public static func befehlSchreiben(sessionID: String, _ command: String, _ args: String) {
+        try? FileManager.default.createDirectory(atPath: basis, withIntermediateDirectories: true)
+        let d = try? JSONSerialization.data(withJSONObject: ["befehle": [["command": command, "args": args]]])
+        try? d?.write(to: URL(fileURLWithPath: "\(basis)/\(sessionID).befehl.json"), options: .atomic)
+    }
+
     public func befehl(_ command: String, _ args: String) {
         guard !sessionID.isEmpty else { return }
         let d = try? JSONSerialization.data(withJSONObject: ["befehle": [["command": command, "args": args]]])

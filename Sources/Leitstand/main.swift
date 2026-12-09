@@ -585,6 +585,11 @@ final class App: NSObject, NSApplicationDelegate {
         App.laufend = self
         projekte.sessionOeffnen = { [weak self] s in self?.vorn?.oeffnen(s) }
         projekte.neueSessionInGruppe = { [weak self] o, g in self?.vorn?.neueSession(in: o, gruppe: g) }
+        // Laufende Session: /rename über den Mod. Beendete: Namenseintrag im Verlauf.
+        projekte.umbenennen = { s, name in
+            if s.beendet { _ = Verlauf.umbenennen(id: s.id, cwd: s.cwd, name: name) } else { Sitzung.befehlSchreiben(sessionID: s.id, "rename", name) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { App.sofortAbfragen() }
+        }
         projekte.neueSession = { [weak self] o in self?.vorn?.neueSession(in: o) }
         projekte.ordnerWaehlen = { [weak self] in self?.ordnerHinzufuegen(nil) }
         abfragen()

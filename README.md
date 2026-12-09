@@ -18,7 +18,8 @@ Projekte als Karten, Sessions mit Status, echtes Claude Code im Terminal, danebe
 - Neue Sessions starten als Hintergrund-Session: Sie überleben einen Neustart der App.
 - Beendete Sessions der letzten 7 Tage stehen zugeklappt darunter, ein Klick setzt sie fort.
 - Sessions anpinnen, in eigene Gruppen sortieren, Gruppen einklappen, neue Session direkt in einer Gruppe starten.
-- Rechtsklick: Session-ID kopieren, anpinnen, in Gruppe hinzufügen.
+- Rechtsklick: umbenennen, Session-ID kopieren, anpinnen, in Gruppe hinzufügen.
+- Umbenennen wirkt in Claude Code selbst: laufende Sessions über `/rename`, beendete über einen Namenseintrag im Verlauf.
 
 ![Projekt-Übersicht](docs/bilder/karten.png)
 ![Projekt mit Gruppe und angepinnter Session](docs/bilder/projekt.png)
@@ -127,7 +128,7 @@ Alles hängt an der Session-ID, in `~/.claude/leitstand/`:
 | `<id>.modus` | Mod | Berechtigungsmodus |
 | `<id>.zeigt` | App | Marke: ein Fenster zeigt diese Session, Statusline und Pane halten sich zurück |
 | `<id>.rueck.json` | App | Haken und Antworten aus dem Panel, der Mod hängt sie als JSON an den Prompt |
-| `<id>.befehl.json` | App | Slash-Befehle aus den Dropdowns (`/model`, `/effort`), der Mod führt sie aus |
+| `<id>.befehl.json` | App | Slash-Befehle aus Dropdowns und Umbenennen (`/model`, `/effort`, `/rename`), der Mod führt sie aus, auch ohne offenes Fenster |
 | `<id>.befehle.json` | Mod | Alle Slash-Befehle der Session mit Beschreibung, für die Vorschläge im Eingabefeld |
 
 Die Session-Liste kommt aus `claude agents --json --all`. Neue Sessions startet die App mit `claude --bg`, beendete setzt sie mit `claude --bg --resume` fort, beide hängt sie mit `claude attach` an. Beendete Sessions liest sie aus `~/.claude/projects`.

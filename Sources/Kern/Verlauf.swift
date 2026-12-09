@@ -81,6 +81,17 @@ public enum Verlauf {
         return ergebnis
     }
 
+    // Beendete Session umbenennen: denselben Eintrag anhängen, den Claude Code bei /rename schreibt.
+    public static func umbenennen(id: String, cwd: String, name: String) -> Bool {
+        let pfad = "\(NSHomeDirectory())/.claude/projects/\(ordnerName(cwd))/\(id).jsonl"
+        guard let h = FileHandle(forWritingAtPath: pfad),
+              let zeile = try? JSONSerialization.data(withJSONObject: ["type": "custom-title", "customTitle": name, "sessionId": id]) else { return false }
+        defer { try? h.close() }
+        _ = try? h.seekToEnd()
+        h.write(zeile + Data("\n".utf8))
+        return true
+    }
+
     // Titel: letzter eigener Name (/rename), sonst der Anfang der ersten Eingabe.
     static func titelLesen(_ pfad: String) -> String? {
         guard let h = FileHandle(forReadingAtPath: pfad) else { return nil }
