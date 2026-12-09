@@ -204,11 +204,7 @@ test('Leitstand: kein Pane, Modus als Datei, Rückmeldungen aus der Fensterdatei
   expect(geoeffnet).toBe(0)
   expect(dateien.get('/h/.claude/leitstand/abc12345-77d0.modus')).toBe('plan')
   await $.prompt.submit({ text: 'weiter', wait: false } as Parameters<typeof $.prompt.submit>[0])
-  expect(JSON.parse(kontext[0]!.slice(kontext[0]!.indexOf('{'))).rueckmeldungen).toEqual([
-    { block: 'Entscheidung zu treffen', nr: 1, punkt: 'Pane automatisch öffnen?', antwort: 'ja' },
-  ])
-  expect(JSON.parse(dateien.get(RUECK) ?? '{}')).toEqual({
-    haken: { '1:pane automatisch öffnen?': 'gesendet' },
-    antworten: { '1:pane automatisch öffnen?': 'ja' },
-  })
+  // In The Orchestrator geht nichts unsichtbar mit, die Fensterdatei bleibt unverändert.
+  expect(kontext).toEqual([])
+  expect(JSON.parse(dateien.get(RUECK) ?? '{}').haken['1:pane automatisch öffnen?']).toBe('an')
 })

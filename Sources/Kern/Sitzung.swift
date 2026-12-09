@@ -220,6 +220,47 @@ public final class Sitzung: ObservableObject {
         speichern()
     }
 
+    // Rückmeldungen aus dem Panel als JSON für die Nachricht. nil = keine abgehakten Punkte.
+    public func panelJSON() -> String? {
+        struct Rueck {
+            let block: String
+            let nr: Int
+            let punkt: String
+            let details: [String]?
+            let antwort: String
+        }
+        let ohneText: [String: String] = [
+            "4": "Bestätigt.", "1": "Ja.", "6": "Bitte jetzt prüfen und klären.",
+            "2": "Ja.", "5": "Erledigt.", "3": "Bitte jetzt erledigen.",
+        ]
+        var liste: [Rueck] = []
+        for b in bloecke {
+            for (i, p) in b.punkte.enumerated() where rueck.haken[p.k] == "an" {
+                let a = (rueck.antworten[p.k] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                liste.append(Rueck(block: b.titel, nr: i + 1, punkt: p.t, details: p.d.isEmpty ? nil : p.d, antwort: a.isEmpty ? (ohneText[b.c] ?? "Abgehakt.") : a))
+            }
+        }
+        guard !liste.isEmpty else { return nil }
+        // Feste, lesbare Reihenfolge: block, nr, punkt, details, antwort.
+        func wert(_ x: Any) -> String {
+            (try? JSONSerialization.data(withJSONObject: x, options: [.fragmentsAllowed, .withoutEscapingSlashes])).map { String(decoding: $0, as: UTF8.self) } ?? "\"\""
+        }
+        let teile = liste.map { r -> String in
+            var z = ["    \"block\": \(wert(r.block))", "    \"nr\": \(r.nr)", "    \"punkt\": \(wert(r.punkt))"]
+            if let d = r.details { z.append("    \"details\": \(wert(d))") }
+            z.append("    \"antwort\": \(wert(r.antwort))")
+            return "  {\n" + z.joined(separator: ",\n") + "\n  }"
+        }
+        return "[\n" + teile.joined(separator: ",\n") + "\n]"
+    }
+
+    // Nach dem Senden: abgehakte Punkte gelten als gesendet.
+    public func alleGesendet() {
+        for (k, v) in rueck.haken where v == "an" { rueck.haken[k] = "gesendet" }
+        wahl = nil
+        speichern()
+    }
+
     public func antwort(_ k: String, _ text: String) {
         if (rueck.antworten[k] ?? "") == text { return }
         rueck.antworten[k] = text.isEmpty ? nil : text

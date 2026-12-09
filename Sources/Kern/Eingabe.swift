@@ -27,6 +27,8 @@ public final class EingabeZustand: ObservableObject {
     public var senden: ((String) -> Void)?
     public var taste: ((String) -> Void)?      // rohe Tastenfolge an das Terminal
     public var zurueck: (() -> Void)?          // Pfeil links im leeren Feld: zurück zur Projektansicht
+    public var panel: (() -> String?)?         // Rückmeldungen aus dem Panel als JSON
+    public var panelGesendet: (() -> Void)?
     weak var feld: EingabeText?
 
     var verlauf: [String] = []
@@ -91,7 +93,13 @@ public final class EingabeZustand: ObservableObject {
             if verlauf.count > 300 { verlauf.removeFirst(verlauf.count - 300) }
             if let d = try? JSONEncoder().encode(verlauf) { try? d.write(to: URL(fileURLWithPath: EingabeZustand.verlaufPfad), options: .atomic) }
         }
-        senden?(mitBildpfaden(t))
+        // Panel-Rückmeldungen stehen sichtbar als JSON in der Nachricht, nicht versteckt im Hintergrund.
+        var nachricht = mitBildpfaden(t)
+        if let json = panel?() {
+            nachricht += "\n\nRückmeldungen aus dem Panel (JSON):\n```json\n" + json + "\n```"
+            panelGesendet?()
+        }
+        senden?(nachricht)
         setzen("")
         bilderLeeren()
         verlaufPos = nil

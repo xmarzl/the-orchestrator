@@ -36,7 +36,9 @@ public enum ClaudeAufruf {
     // Neue Hintergrund-Session im Ordner starten (oder eine beendete fortsetzen). Liefert die volle Session-ID.
     // Hintergrund-Sessions überleben einen Neustart der App und stehen in `claude agents`.
     public static func hintergrund(ordner: String, fortsetzen id: String? = nil) -> (kurz: String, voll: String)? {
-        let aus = String(decoding: ausfuehren(["--bg"] + (id.map { ["--resume", $0] } ?? []), ordner: ordner), as: UTF8.self)
+        // Für Tests: LEITSTAND_TESTMODELL=1 startet mit Haiku und niedrigem Effort.
+        let test = ProcessInfo.processInfo.environment["LEITSTAND_TESTMODELL"] != nil ? ["--model", "haiku", "--effort", "low"] : []
+        let aus = String(decoding: ausfuehren(["--bg"] + test + (id.map { ["--resume", $0] } ?? []), ordner: ordner), as: UTF8.self)
         guard let r = aus.range(of: "claude attach "), let kurz = aus[r.upperBound...].split(whereSeparator: { $0 == " " || $0 == "\n" }).first else { return nil }
         let k = String(kurz)
         if let id, id.hasPrefix(k) { return (k, id) }

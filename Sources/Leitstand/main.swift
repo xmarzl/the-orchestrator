@@ -111,6 +111,8 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
         eingabe.senden = { [weak self] text in self?.senden(text) }
         eingabe.taste = { [weak self] folge in self?.terminal?.send(txt: folge) }
         eingabe.zurueck = { [weak self] in self?.zurProjekt() }
+        eingabe.panel = { [weak self] in self?.sitzung.panelJSON() }
+        eingabe.panelGesendet = { [weak self] in self?.sitzung.alleGesendet() }
         inhalt.registerForDraggedTypes([.fileURL, .png, .tiff])
         inhalt.annehmen = { [weak self] in self.map { $0.inSession && !$0.eingabeView.isHidden } ?? false }
         inhalt.ablegen = { [weak self] pb in self?.eingabe.ablegen(pb) ?? false }
@@ -585,6 +587,14 @@ final class App: NSObject, NSApplicationDelegate {
         App.laufend = self
         projekte.sessionOeffnen = { [weak self] s in self?.vorn?.oeffnen(s) }
         projekte.neueSessionInGruppe = { [weak self] o, g in self?.vorn?.neueSession(in: o, gruppe: g) }
+        // Beenden: Hintergrund-Session anhalten und aus Claudes Liste nehmen. Ein offenes Fenster dazu schließt sich von selbst.
+        projekte.beenden = { s in
+            DispatchQueue.global(qos: .userInitiated).async {
+                _ = ClaudeAufruf.ausfuehren(["stop", s.kurz])
+                _ = ClaudeAufruf.ausfuehren(["rm", s.kurz])
+                DispatchQueue.main.async { App.sofortAbfragen() }
+            }
+        }
         // Laufende Session: /rename über den Mod. Beendete: Namenseintrag im Verlauf.
         projekte.umbenennen = { s, name in
             if s.beendet { _ = Verlauf.umbenennen(id: s.id, cwd: s.cwd, name: name) } else { Sitzung.befehlSchreiben(sessionID: s.id, "rename", name) }

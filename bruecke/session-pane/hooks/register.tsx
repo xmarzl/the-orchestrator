@@ -324,7 +324,9 @@ export const register: Register = on => {
     if (e.command || e.isMeta) return next(e)
     await laden($)
     const { bloecke } = lesen(await read($, text))
-    const imFenster = await imLeitstand($)
+    // In The Orchestrator stehen die Rückmeldungen sichtbar als JSON in der Nachricht: nichts unsichtbar anhängen.
+    if (await imLeitstand($)) return next(e)
+    const imFenster = false
     // Im Leitstand kommen Haken und Antworten aus der Datei des Fensters.
     const datei = imFenster ? await json($, await bruecke($, 'rueck.json')) : null
     const h = imFenster ? stutzen((istMap(datei?.haken) ? datei.haken : {}) as Haken, bloecke) : await read($, haken)

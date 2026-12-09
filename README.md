@@ -18,7 +18,7 @@ Projekte als Karten, Sessions mit Status, echtes Claude Code im Terminal, danebe
 - Neue Sessions starten als Hintergrund-Session: Sie überleben einen Neustart der App.
 - Beendete Sessions der letzten 7 Tage stehen zugeklappt darunter, ein Klick setzt sie fort.
 - Sessions anpinnen, in eigene Gruppen sortieren, Gruppen einklappen, neue Session direkt in einer Gruppe starten.
-- Rechtsklick: umbenennen, Session-ID kopieren, anpinnen, in Gruppe hinzufügen.
+- Rechtsklick: umbenennen, Session-ID kopieren, anpinnen, in Gruppe hinzufügen, beenden, aus der Liste entfernen.
 - Umbenennen wirkt in Claude Code selbst: laufende Sessions über `/rename`, beendete über einen Namenseintrag im Verlauf.
 
 ![Projekt-Übersicht](docs/bilder/karten.png)
@@ -52,8 +52,8 @@ Projekte als Karten, Sessions mit Status, echtes Claude Code im Terminal, danebe
 **Panel rechts**
 - 6 Blöcke: Selbst entschieden, Entscheidung zu treffen, Unklarheiten / Ungeprüft, Ausstehende Fragen, ToDo, ToDo AI.
 - Klick auf einen Punkt hakt ihn ab und öffnet ein Antwortfeld.
-- Haken und Antworten gehen beim nächsten Prompt als JSON an Claude.
-- Vor dem Senden zeigt das Eingabefeld, wie viele Antworten mitgehen. Danach steht eine graue Bestätigung im Verlauf.
+- Haken und Antworten hängt das Eingabefeld beim Senden sichtbar als JSON an die Nachricht.
+- Vor dem Senden zeigt das Eingabefeld, wie viele Antworten mitgehen.
 - Unten: Start, Ende, Aktivzeit (nur solange das Fenster vorne ist), Claude-Zeit.
 
 ## Voraussetzungen
@@ -127,7 +127,7 @@ Alles hängt an der Session-ID, in `~/.claude/leitstand/`:
 | `<id>.lage.json` | `bruecke/statusline.py` | Statusline-Payload und Sessionzeiten |
 | `<id>.modus` | Mod | Berechtigungsmodus |
 | `<id>.zeigt` | App | Marke: ein Fenster zeigt diese Session, Statusline und Pane halten sich zurück |
-| `<id>.rueck.json` | App | Haken und Antworten aus dem Panel, der Mod hängt sie als JSON an den Prompt |
+| `<id>.rueck.json` | App | Haken und Antworten aus dem Panel. Die App hängt sie als JSON an die Nachricht. Im normalen Terminal hängt sie der Mod unsichtbar an |
 | `<id>.befehl.json` | App | Slash-Befehle aus Dropdowns und Umbenennen (`/model`, `/effort`, `/rename`), der Mod führt sie aus, auch ohne offenes Fenster |
 | `<id>.befehle.json` | Mod | Alle Slash-Befehle der Session mit Beschreibung, für die Vorschläge im Eingabefeld |
 

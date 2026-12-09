@@ -71,6 +71,14 @@ public final class Projekte: ObservableObject {
     @Published public var umbenennText = ""
     @Published public var namen: [String: String] = [:]
     public var umbenennen: ((AgentSession, String) -> Void)?
+    public var beenden: ((AgentSession) -> Void)?
+    // Aus der Liste entfernte Sessions. Der Verlauf bleibt, Claude Code kann sie weiter fortsetzen.
+    @Published public var ausgeblendet: Set<String> = []
+
+    public func ausblenden(_ id: String) {
+        ausgeblendet.insert(id)
+        if speichern { UserDefaults.standard.set(Array(ausgeblendet), forKey: "sessionAusgeblendet") }
+    }
 
     public func titel(_ s: AgentSession) -> String { namen[s.id] ?? s.titel }
 
@@ -92,6 +100,7 @@ public final class Projekte: ObservableObject {
         guard speichern else { return }
         sessionFolge = (d.dictionary(forKey: "sessionReihenfolge") as? [String: [String]]) ?? [:]
         angepinnt = (d.dictionary(forKey: "sessionAngepinnt") as? [String: [String]]) ?? [:]
+        ausgeblendet = Set(d.stringArray(forKey: "sessionAusgeblendet") ?? [])
         if let roh = d.data(forKey: "sessionGruppen"), let g = try? JSONDecoder().decode([String: [Gruppe]].self, from: roh) { gruppen = g }
     }
 
@@ -135,17 +144,17 @@ public final class Projekte: ObservableObject {
 
     // Laufende Sessions (Karten, Zahlen, lose Liste). Beendete stehen in einem eigenen, zugeklappten Abschnitt.
     public func alle(in pfad: String) -> [AgentSession] {
-        sessions.filter { $0.cwd == pfad && !$0.beendet }.sorted { ($0.rang, -$0.startedAt) < ($1.rang, -$1.startedAt) }
+        sessions.filter { $0.cwd == pfad && !$0.beendet && !ausgeblendet.contains($0.id) }.sorted { ($0.rang, -$0.startedAt) < ($1.rang, -$1.startedAt) }
     }
 
     func mitBeendeten(in pfad: String) -> [AgentSession] {
-        sessions.filter { $0.cwd == pfad }.sorted { ($0.beendet ? 1 : 0, $0.rang, -$0.startedAt) < ($1.beendet ? 1 : 0, $1.rang, -$1.startedAt) }
+        sessions.filter { $0.cwd == pfad && !ausgeblendet.contains($0.id) }.sorted { ($0.beendet ? 1 : 0, $0.rang, -$0.startedAt) < ($1.beendet ? 1 : 0, $1.rang, -$1.startedAt) }
     }
 
     // Beendete Sessions, die weder angepinnt noch in einer Gruppe sind. Neueste zuerst.
     public func beendete(in pfad: String) -> [AgentSession] {
         let weg = Set(angepinnt[pfad] ?? []).union((gruppen[pfad] ?? []).flatMap(\.sessions))
-        return sessions.filter { $0.cwd == pfad && $0.beendet && !weg.contains($0.id) }.sorted { $0.startedAt > $1.startedAt }
+        return sessions.filter { $0.cwd == pfad && $0.beendet && !weg.contains($0.id) && !ausgeblendet.contains($0.id) }.sorted { $0.startedAt > $1.startedAt }
     }
 
     public func gepinnt(in pfad: String) -> [AgentSession] {
@@ -256,6 +265,15 @@ public final class Projekte: ObservableObject {
                 self?.legen(s.id, inGruppe: nil, pfad: pfad)
             })
         }
+        // Beenden: Hintergrund-Session anhalten, sie steht danach unter „Beendet“.
+        if s.kind == "background" {
+            punkte.append(MenuePunkt("Beenden", symbol: "stop.circle") { [weak self] in self?.beenden?(s) })
+        }
+        // Aus der Liste entfernen: läuft sie noch, wird sie vorher beendet. Der Verlauf bleibt.
+        punkte.append(MenuePunkt("Aus der Liste entfernen", symbol: "xmark.circle", gefahr: true) { [weak self] in
+            if s.kind == "background" { self?.beenden?(s) }
+            self?.ausblenden(s.id)
+        })
         return punkte
     }
 
