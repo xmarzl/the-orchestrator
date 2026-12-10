@@ -1,0 +1,593 @@
+import AppKit
+import SwiftUI
+
+// Einstellungsmenü (Cmd+,): alle Einstellungen aus dem Katalog, gruppiert und durchsuchbar.
+// Geschrieben wird nur ~/.claude/settings.json. Ein Wert gleich dem Standard entfernt den Schlüssel:
+// in der Datei steht nur, was vom Standard abweicht. Jede Änderung speichert sofort.
+public struct Einstellung: Identifiable {
+    public let schluessel: String
+    public let typ: String
+    public let werte: [String]
+    public let freieEingabe: Bool
+    public let standard: JWert?
+    public let gruppe: String
+    public let beschreibung: String
+    public let ebene: [String]
+    public let status: String
+    public let sensibel: Bool
+    public let nurLesen: Bool
+    public let quelle: String
+    public var id: String { schluessel }
+    public var pfad: [String] { schluessel.split(separator: ".").map(String.init) }
+    public var global: Bool { ebene.contains("global") }
+    public var schreibbar: Bool { !nurLesen && !sensibel && status != "entfernt" && ebene.contains("user") }
+    // Auswahl-Werte mit Platzhalter wie custom:<slug> gehen nur über die freie Eingabe.
+    public var knoepfe: [String] { werte.filter { !$0.contains("<") } }
+}
+
+@MainActor
+public final class Einstellungen: ObservableObject {
+    public static let katalog: [Einstellung] = {
+        guard let d = try? JSONSerialization.jsonObject(with: Data(einstellungenKatalogJSON.utf8)) as? [String: Any],
+              let l = d["eintraege"] as? [[String: Any]] else { return [] }
+        return l.map { e in
+            Einstellung(
+                schluessel: e["schluessel"] as? String ?? "",
+                typ: e["typ"] as? String ?? "text",
+                werte: e["werte"] as? [String] ?? [],
+                freieEingabe: e["freie_eingabe"] as? Bool ?? false,
+                standard: JWert.aus(e["standard"]) ?? JWert.aus(e["standard_wirksam"]),
+                gruppe: e["gruppe"] as? String ?? "",
+                beschreibung: e["beschreibung"] as? String ?? "",
+                ebene: e["ebene"] as? [String] ?? [],
+                status: e["status"] as? String ?? "aktiv",
+                sensibel: e["sensibel"] as? Bool ?? false,
+                nurLesen: e["nur_lesen_im_menue"] as? Bool ?? false,
+                quelle: e["quelle"] as? String ?? "")
+        }
+    }()
+    public static let gruppen: [String] = katalog.reduce(into: []) { if !$0.contains($1.gruppe) { $0.append($1.gruppe) } }
+    public static let gesetzt = "Gesetzt"
+
+    @Published public private(set) var offen = false
+    @Published public var text = ""
+    @Published public var gruppe = Einstellungen.gesetzt
+    @Published public private(set) var wurzel: JWert = .objekt([])
+    @Published public private(set) var global: JWert = .objekt([])
+    @Published public private(set) var lesefehler: String?
+    @Published public var fehler: [String: String] = [:]
+    @Published var hover: String?
+
+    public let datei: String
+    public let globalDatei: String
+    public var anzeigen: ((Bool) -> Void)?
+    // Pfad in der Kopfzeile, sonst die Datei mit ~ abgekürzt.
+    public var pfadAnzeige: String?
+    weak var feld: NSTextField?
+
+    public init(datei: String? = nil, globalDatei: String? = nil) {
+        let env = ProcessInfo.processInfo.environment
+        let home = NSHomeDirectory()
+        self.datei = datei ?? env["LEITSTAND_EINSTELLUNGEN"] ?? home + "/.claude/settings.json"
+        self.globalDatei = globalDatei ?? env["LEITSTAND_GLOBAL"] ?? home + "/.claude.json"
+    }
+
+    // MARK: Öffnen und Schließen
+
+    public func oeffnen() {
+        Auswahl.schliessen()
+        laden()
+        text = ""
+        feld?.stringValue = ""
+        fehler = [:]
+        if gruppe == Einstellungen.gesetzt, gesetzteEintraege().isEmpty { gruppe = Einstellungen.gruppen.first ?? gruppe }
+        offen = true
+        anzeigen?(true)
+        DispatchQueue.main.async { [weak self] in self?.fokus() }
+    }
+
+    public func schliessen() {
+        guard offen else { return }
+        feld?.window?.makeFirstResponder(nil)
+        offen = false
+        anzeigen?(false)
+    }
+
+    public func umschalten() { if offen { schliessen() } else { oeffnen() } }
+
+    public func fokus() {
+        guard let f = feld, let w = f.window else { return }
+        w.makeFirstResponder(f)
+    }
+
+    // MARK: Datei
+
+    var url: URL { URL(fileURLWithPath: datei).resolvingSymlinksInPath() }
+
+    public func laden() {
+        lesefehler = nil
+        if let s = try? String(contentsOf: url, encoding: .utf8) {
+            if s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                wurzel = .objekt([])
+            } else if let w = JWert.lesen(s), case .objekt = w {
+                wurzel = w
+            } else {
+                // Kaputte Datei nie überschreiben: das Menü zeigt sie nur.
+                wurzel = .objekt([])
+                lesefehler = "Kein gültiges JSON"
+            }
+        } else {
+            wurzel = .objekt([])
+        }
+        if let s = try? String(contentsOfFile: globalDatei, encoding: .utf8), let w = JWert.lesen(s) {
+            global = w
+        } else {
+            global = .objekt([])
+        }
+    }
+
+    public func wert(_ e: Einstellung) -> JWert? {
+        e.global ? global.holen(e.pfad) : wurzel.holen(e.pfad)
+    }
+
+    // nil oder ein Wert gleich dem Standard entfernt den Schlüssel.
+    public func setzen(_ e: Einstellung, _ w: JWert?) {
+        guard e.schreibbar else { return }
+        laden()
+        guard lesefehler == nil else { return }
+        var neu = w
+        if let w, let s = e.standard, JWert.gleich(w, s) { neu = nil }
+        var r = wurzel
+        r.setzen(e.pfad, neu)
+        fehler[e.id] = nil
+        guard r != wurzel else { return }
+        do {
+            try schreiben(r)
+            wurzel = r
+        } catch {
+            fehler[e.id] = "Nicht gespeichert: \(error.localizedDescription)"
+        }
+    }
+
+    func schreiben(_ r: JWert) throws {
+        let u = url
+        let alt = try? FileManager.default.attributesOfItem(atPath: u.path)
+        try FileManager.default.createDirectory(at: u.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data((r.schreiben() + "\n").utf8).write(to: u, options: .atomic)
+        if let rechte = alt?[.posixPermissions] {
+            try? FileManager.default.setAttributes([.posixPermissions: rechte], ofItemAtPath: u.path)
+        }
+    }
+
+    // Eingabe aus einem Textfeld: leer = Standard.
+    public func eingabe(_ e: Einstellung, _ s: String) {
+        let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+        if t.isEmpty { setzen(e, nil); return }
+        switch e.typ {
+        case "zahl":
+            guard Double(t) != nil, let z = JWert.lesen(t), case .zahl = z else { fehler[e.id] = "Keine Zahl"; return }
+            setzen(e, z)
+        case "liste", "objekt", "json":
+            guard let w = JWert.lesen(t) else { fehler[e.id] = "Kein gültiges JSON"; return }
+            if e.typ == "liste", case .liste = w {} else if e.typ == "objekt", case .objekt = w {} else if e.typ == "json" {} else {
+                fehler[e.id] = e.typ == "liste" ? "Erwartet eine Liste" : "Erwartet ein Objekt"
+                return
+            }
+            setzen(e, w)
+        default:
+            setzen(e, .text(t))
+        }
+    }
+
+    // MARK: Auswahl der Zeilen
+
+    public func gesetzteEintraege() -> [Einstellung] {
+        let gesetzt = Einstellungen.katalog.filter { !$0.global && wurzel.holen($0.pfad) != nil }
+        // Ein Elternschlüssel wie permissions erscheint nicht, wenn schon ein Unterschlüssel als eigene Zeile da ist.
+        var l = gesetzt.filter { e in !gesetzt.contains { $0.schluessel.hasPrefix(e.schluessel + ".") } }
+        // Schlüssel der Datei, die der Katalog nicht kennt: nur lesen.
+        if case .objekt(let o) = wurzel {
+            for p in o where !Einstellungen.katalog.contains(where: { $0.pfad.first == p.k }) {
+                l.append(Einstellung(schluessel: p.k, typ: "json", werte: [], freieEingabe: false, standard: nil, gruppe: Einstellungen.gesetzt,
+                                     beschreibung: "", ebene: [], status: "unbekannt", sensibel: false, nurLesen: true, quelle: ""))
+            }
+        }
+        return l
+    }
+
+    public func eintraege() -> [Einstellung] {
+        let q = text.trimmingCharacters(in: .whitespaces).lowercased()
+        if !q.isEmpty {
+            return Einstellungen.katalog.filter { $0.schluessel.lowercased().contains(q) || $0.beschreibung.lowercased().contains(q) }
+        }
+        if gruppe == Einstellungen.gesetzt { return gesetzteEintraege() }
+        return Einstellungen.katalog.filter { $0.gruppe == gruppe }
+    }
+
+    public func anzahl(_ g: String) -> Int {
+        g == Einstellungen.gesetzt ? gesetzteEintraege().count : Einstellungen.katalog.filter { $0.gruppe == g }.count
+    }
+
+    // Esc schließt das Menü, auch wenn kein Feld den Fokus hat.
+    public func taste(_ e: NSEvent) -> Bool {
+        guard offen else { return false }
+        if e.keyCode == 53 { schliessen(); return true }
+        if e.modifierFlags.contains(.command), e.charactersIgnoringModifiers == "f" { fokus(); return true }
+        return false
+    }
+}
+
+// MARK: - Ansicht
+
+public struct EinstellungenAnsicht: View {
+    @ObservedObject var z: Einstellungen
+    public init(_ z: Einstellungen) { self.z = z }
+
+    public var body: some View {
+        GeometryReader { g in
+            ZStack {
+                Color.black.opacity(0.14)
+                    .contentShape(Rectangle())
+                    .onTapGesture { z.schliessen() }
+                karte
+                    .frame(width: min(1000, g.size.width - 48), height: max(300, g.size.height - 48))
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .foregroundColor(Farbe.text)
+    }
+
+    var karte: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 14) {
+                Text("Einstellungen").font(.system(size: 16, weight: .bold))
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass").font(.system(size: 13, weight: .bold)).foregroundColor(Farbe.leise)
+                    EinstellSuche(z: z).frame(height: 22)
+                }
+                .padding(.horizontal, 10).frame(width: 300, height: 32)
+                .background(Farbe.flaeche)
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+                Spacer(minLength: 8)
+                Text(z.pfadAnzeige ?? (z.datei as NSString).abbreviatingWithTildeInPath)
+                    .font(.system(size: 12, design: .monospaced)).foregroundColor(Farbe.leise).lineLimit(1)
+                Image(systemName: "xmark")
+                    .font(.system(size: 13, weight: .bold)).foregroundColor(Farbe.leise)
+                    .frame(width: 28, height: 28).contentShape(Rectangle())
+                    .onTapGesture { z.schliessen() }
+            }
+            .padding(.horizontal, 18).frame(height: 60)
+            Rectangle().fill(Farbe.linie).frame(height: 1)
+            if let f = z.lesefehler {
+                Text("\((z.datei as NSString).lastPathComponent): \(f)")
+                    .font(.system(size: 13, weight: .semibold)).foregroundColor(.white)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 18).frame(height: 34)
+                    .background(Farbe.warn)
+            }
+            HStack(spacing: 0) {
+                seitenleiste.frame(width: 290)
+                Rectangle().fill(Farbe.linie).frame(width: 1)
+                zeilen
+            }
+        }
+        .background(Farbe.karte)
+        .clipShape(RoundedRectangle(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Farbe.linie))
+        .shadow(color: .black.opacity(0.18), radius: 24, y: 10)
+    }
+
+    var seitenleiste: some View {
+        let suche = !z.text.trimmingCharacters(in: .whitespaces).isEmpty
+        return ScrollView(.vertical) {
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach([Einstellungen.gesetzt] + Einstellungen.gruppen, id: \.self) { g in
+                    let aktiv = !suche && z.gruppe == g
+                    HStack(spacing: 8) {
+                        Text(g).font(.system(size: 13, weight: aktiv ? .semibold : .regular)).lineLimit(1)
+                        Spacer(minLength: 4)
+                        Text("\(z.anzahl(g))").font(.system(size: 11, weight: .semibold)).foregroundColor(Farbe.leise)
+                    }
+                    .padding(.horizontal, 10).frame(height: 30)
+                    .background(aktiv ? Farbe.karte : (z.hover == "g:" + g ? Farbe.karte.opacity(0.6) : Color.clear))
+                    .overlay(RoundedRectangle(cornerRadius: 7).stroke(aktiv ? Farbe.linie : Color.clear))
+                    .clipShape(RoundedRectangle(cornerRadius: 7))
+                    .contentShape(Rectangle())
+                    .onHover { drin in z.hover = drin ? "g:" + g : (z.hover == "g:" + g ? nil : z.hover) }
+                    .onTapGesture {
+                        z.text = ""
+                        z.feld?.stringValue = ""
+                        z.gruppe = g
+                    }
+                    if g == Einstellungen.gesetzt { Rectangle().fill(Farbe.linie).frame(height: 1).padding(.vertical, 6) }
+                }
+            }
+            .padding(10)
+        }
+        .background(Farbe.flaeche)
+    }
+
+    var zeilen: some View {
+        let l = z.eintraege()
+        let suche = !z.text.trimmingCharacters(in: .whitespaces).isEmpty
+        return ScrollView(.vertical) {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                if l.isEmpty {
+                    Text(suche ? "Keine Treffer" : "Keine Einstellung gesetzt")
+                        .font(.system(size: 13, weight: .semibold)).foregroundColor(Farbe.leise)
+                        .frame(maxWidth: .infinity).frame(height: 80)
+                }
+                ForEach(l) { e in
+                    EinstellZeile(z: z, e: e, gruppeZeigen: suche || z.gruppe == Einstellungen.gesetzt)
+                    Rectangle().fill(Farbe.linie.opacity(0.6)).frame(height: 1)
+                }
+            }
+            .padding(.horizontal, 22)
+        }
+        .id(suche ? "suche" : z.gruppe)
+    }
+}
+
+struct EinstellZeile: View {
+    @ObservedObject var z: Einstellungen
+    let e: Einstellung
+    let gruppeZeigen: Bool
+
+    var body: some View {
+        let ist = z.wert(e)
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Text(e.schluessel).font(.system(size: 13, weight: .semibold, design: .monospaced)).textSelection(.enabled)
+                if !e.schreibbar { marke(e.status == "unbekannt" ? "unbekannt" : e.status == "entfernt" ? "entfernt" : e.sensibel ? "sensibel" : "nur lesen") }
+                if e.status == "veraltet" { marke("veraltet") }
+                if gruppeZeigen, e.gruppe != Einstellungen.gesetzt {
+                    Text(e.gruppe).font(.system(size: 11)).foregroundColor(Farbe.leise)
+                }
+            }
+            if !e.beschreibung.isEmpty {
+                Text(e.beschreibung).font(.system(size: 12.5)).foregroundColor(Farbe.leise)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            steuerung(ist)
+            if let f = z.fehler[e.id] {
+                Text(f).font(.system(size: 12, weight: .semibold)).foregroundColor(Farbe.warn)
+            }
+        }
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    func marke(_ t: String) -> some View {
+        Text(t).font(.system(size: 10.5, weight: .semibold)).foregroundColor(Farbe.leise)
+            .padding(.horizontal, 6).frame(height: 18)
+            .background(Farbe.flaeche).clipShape(Capsule())
+    }
+
+    @ViewBuilder
+    func steuerung(_ ist: JWert?) -> some View {
+        if !e.schreibbar {
+            if e.sensibel {
+                Text(ist == nil ? "nicht gesetzt" : "gesetzt").font(.system(size: 12.5, weight: .medium)).foregroundColor(Farbe.leise)
+            } else {
+                Text(ist?.schreiben() ?? e.standard.map { "Standard: " + $0.anzeige } ?? "nicht gesetzt")
+                    .font(.system(size: 12, design: .monospaced)).foregroundColor(ist == nil ? Farbe.leise : Farbe.text)
+                    .lineLimit(8).textSelection(.enabled)
+            }
+        } else if e.typ == "bool", ist == nil || { if case .bool = ist! { return true }; return false }() {
+            knoepfe([("an", .bool(true)), ("aus", .bool(false))], ist)
+        } else if e.typ == "auswahl", ist == nil || { if case .text = ist! { return true }; return false }() {
+            VStack(alignment: .leading, spacing: 8) {
+                knoepfe(e.knoepfe.map { ($0, JWert.text($0)) }, ist)
+                if e.freieEingabe {
+                    let frei: String = { if case .text(let t) = ist, !e.knoepfe.contains(t) { return t }; return "" }()
+                    EinstellFeld(text: frei, platzhalter: "eigener Wert") { z.eingabe(e, $0) }.frame(width: 320, height: 28)
+                }
+            }
+        } else if e.typ == "zahl" || e.typ == "text", ist == nil || { switch ist! { case .zahl, .text: return true; default: return false } }() {
+            EinstellFeld(text: ist?.anzeige ?? "", platzhalter: e.standard?.anzeige ?? "nicht gesetzt") { z.eingabe(e, $0) }
+                .frame(width: 420, height: 28)
+        } else {
+            // Listen, Objekte und Werte anderer Art als erwartet: als JSON.
+            let typ = (e.typ == "liste" || e.typ == "objekt") ? e : Einstellung(schluessel: e.schluessel, typ: "json", werte: [], freieEingabe: false, standard: e.standard, gruppe: e.gruppe, beschreibung: e.beschreibung, ebene: e.ebene, status: e.status, sensibel: e.sensibel, nurLesen: e.nurLesen, quelle: e.quelle)
+            let t = ist?.schreiben() ?? ""
+            JSONFeld(text: t, platzhalter: e.standard?.schreiben() ?? "nicht gesetzt") { z.eingabe(typ, $0) }
+                .padding(1)
+                .overlay(RoundedRectangle(cornerRadius: 7).stroke(Farbe.linie))
+                .frame(maxWidth: 620)
+                .frame(height: CGFloat(min(12, max(1, t.components(separatedBy: "\n").count))) * 17 + 14)
+        }
+    }
+
+    // Knöpfe je Wert. Gesetzter Wert dunkel. Nicht gesetzt: der Standard grau.
+    func knoepfe(_ l: [(String, JWert)], _ ist: JWert?) -> some View {
+        let ohneStandard = e.standard == nil || !l.contains { JWert.gleich($0.1, e.standard!) }
+        return Fluss(abstand: 6) {
+            ForEach(Array(l.enumerated()), id: \.offset) { _, p in
+                knopf(p.0, gesetzt: ist.map { JWert.gleich($0, p.1) } ?? false,
+                      standard: ist == nil && e.standard.map { JWert.gleich($0, p.1) } == true) { z.setzen(e, p.1) }
+            }
+            if ohneStandard {
+                knopf("nicht gesetzt", gesetzt: false, standard: ist == nil) { z.setzen(e, nil) }
+            }
+        }
+    }
+
+    func knopf(_ t: String, gesetzt: Bool, standard: Bool, _ aktion: @escaping () -> Void) -> some View {
+        let id = e.id + "|" + t
+        let hover = z.hover == id
+        return Text(t)
+            .font(.system(size: 12.5, weight: gesetzt ? .semibold : .medium))
+            .foregroundColor(gesetzt ? .white : standard ? Farbe.leise : Farbe.text)
+            .padding(.horizontal, 11).frame(height: 26)
+            .background(gesetzt ? Farbe.text : standard ? Farbe.flaeche : Farbe.karte)
+            .overlay(RoundedRectangle(cornerRadius: 7).stroke(gesetzt ? Farbe.text : hover ? Farbe.text : standard ? Farbe.leise.opacity(0.45) : Farbe.linie, lineWidth: hover ? 1.5 : 1))
+            .clipShape(RoundedRectangle(cornerRadius: 7))
+            .contentShape(Rectangle())
+            .onHover { drin in z.hover = drin ? id : (z.hover == id ? nil : z.hover) }
+            .onTapGesture(perform: aktion)
+    }
+}
+
+// Zeilenumbruch für Knöpfe: so viele nebeneinander, wie passen.
+struct Fluss: Layout {
+    var abstand: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let breite = proposal.width ?? 10_000
+        var x: CGFloat = 0, y: CGFloat = 0, zeile: CGFloat = 0, maxX: CGFloat = 0
+        for s in subviews {
+            let g = s.sizeThatFits(.unspecified)
+            if x > 0, x + g.width > breite { x = 0; y += zeile + abstand; zeile = 0 }
+            x += g.width + abstand
+            maxX = max(maxX, x - abstand)
+            zeile = max(zeile, g.height)
+        }
+        return CGSize(width: maxX, height: y + zeile)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX, y = bounds.minY, zeile: CGFloat = 0
+        for s in subviews {
+            let g = s.sizeThatFits(.unspecified)
+            if x > bounds.minX, x + g.width > bounds.maxX { x = bounds.minX; y += zeile + abstand; zeile = 0 }
+            s.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(g))
+            x += g.width + abstand
+            zeile = max(zeile, g.height)
+        }
+    }
+}
+
+// MARK: - Felder
+
+// Suchfeld des Menüs. Esc schließt das Menü.
+struct EinstellSuche: NSViewRepresentable {
+    @ObservedObject var z: Einstellungen
+
+    func makeCoordinator() -> Koordinator { Koordinator(z) }
+
+    func makeNSView(context: Context) -> NSTextField {
+        let t = NSTextField(frame: .zero)
+        t.isBordered = false
+        t.isBezeled = false
+        t.drawsBackground = false
+        t.focusRingType = .none
+        t.font = .systemFont(ofSize: 14)
+        t.cell?.usesSingleLineMode = true
+        t.cell?.isScrollable = true
+        t.placeholderString = "Suchen"
+        t.delegate = context.coordinator
+        z.feld = t
+        return t
+    }
+
+    func updateNSView(_ t: NSTextField, context: Context) {
+        if t.currentEditor() == nil, t.stringValue != z.text { t.stringValue = z.text }
+    }
+
+    @MainActor
+    final class Koordinator: NSObject, NSTextFieldDelegate {
+        let z: Einstellungen
+        init(_ z: Einstellungen) { self.z = z }
+        func controlTextDidChange(_ n: Notification) {
+            if let t = n.object as? NSTextField { z.text = t.stringValue }
+        }
+        func control(_ c: NSControl, textView: NSTextView, doCommandBy sel: Selector) -> Bool {
+            if sel == #selector(NSResponder.cancelOperation(_:)) { z.schliessen(); return true }
+            return false
+        }
+    }
+}
+
+// Einzeiliges Feld: speichert bei Enter und beim Verlassen.
+struct EinstellFeld: NSViewRepresentable {
+    let text: String
+    let platzhalter: String
+    let fertig: (String) -> Void
+
+    func makeCoordinator() -> Koordinator { Koordinator() }
+
+    func makeNSView(context: Context) -> NSTextField {
+        let t = NSTextField(frame: .zero)
+        t.font = .monospacedSystemFont(ofSize: 12.5, weight: .regular)
+        t.isBezeled = true
+        t.bezelStyle = .roundedBezel
+        t.focusRingType = .none
+        t.cell?.usesSingleLineMode = true
+        t.cell?.isScrollable = true
+        t.delegate = context.coordinator
+        return t
+    }
+
+    func updateNSView(_ t: NSTextField, context: Context) {
+        context.coordinator.fertig = fertig
+        context.coordinator.stand = text
+        t.placeholderString = platzhalter
+        if t.currentEditor() == nil, t.stringValue != text { t.stringValue = text }
+    }
+
+    @MainActor
+    final class Koordinator: NSObject, NSTextFieldDelegate {
+        var fertig: (String) -> Void = { _ in }
+        var stand = ""
+        func controlTextDidEndEditing(_ n: Notification) {
+            guard let t = n.object as? NSTextField, t.stringValue != stand else { return }
+            fertig(t.stringValue)
+        }
+        func control(_ c: NSControl, textView: NSTextView, doCommandBy sel: Selector) -> Bool {
+            if sel == #selector(NSResponder.cancelOperation(_:)) {
+                (c as? NSTextField)?.stringValue = stand
+                c.window?.makeFirstResponder(nil)
+                return true
+            }
+            return false
+        }
+    }
+}
+
+// Mehrzeiliges Feld für Listen und Objekte als JSON: speichert beim Verlassen.
+struct JSONFeld: NSViewRepresentable {
+    let text: String
+    let platzhalter: String
+    let fertig: (String) -> Void
+
+    func makeCoordinator() -> Koordinator { Koordinator() }
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let s = NSTextView.scrollableTextView()
+        s.borderType = .noBorder
+        s.hasVerticalScroller = true
+        s.autohidesScrollers = true
+        if let t = s.documentView as? NSTextView {
+            t.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
+            t.isRichText = false
+            t.isAutomaticQuoteSubstitutionEnabled = false
+            t.isAutomaticDashSubstitutionEnabled = false
+            t.isAutomaticTextReplacementEnabled = false
+            t.isAutomaticSpellingCorrectionEnabled = false
+            t.textContainerInset = NSSize(width: 4, height: 6)
+            t.delegate = context.coordinator
+        }
+        return s
+    }
+
+    func updateNSView(_ s: NSScrollView, context: Context) {
+        context.coordinator.fertig = fertig
+        context.coordinator.stand = text
+        guard let t = s.documentView as? NSTextView else { return }
+        t.setValue(NSAttributedString(string: platzhalter, attributes: [
+            .font: NSFont.monospacedSystemFont(ofSize: 12, weight: .regular),
+            .foregroundColor: NSColor(calibratedRed: 0.36, green: 0.39, blue: 0.44, alpha: 0.75),
+        ]), forKey: "placeholderAttributedString")
+        if t.window?.firstResponder !== t, t.string != text { t.string = text }
+    }
+
+    @MainActor
+    final class Koordinator: NSObject, NSTextViewDelegate {
+        var fertig: (String) -> Void = { _ in }
+        var stand = ""
+        func textDidEndEditing(_ n: Notification) {
+            guard let t = n.object as? NSTextView, t.string != stand else { return }
+            fertig(t.string)
+        }
+    }
+}

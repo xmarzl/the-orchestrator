@@ -99,6 +99,17 @@ Danach fehlt nur die Anweisung für die Notizdatei: [bruecke/notizdatei-anleitun
 ![Dropdowns für Modus, Modell und Effort](docs/bilder/dropdowns.png)
 ![Eigenes Rechtsklick-Menü](docs/bilder/menue.png)
 
+**Einstellungen (Cmd+,)**
+- Alle 270 Einstellungen von Claude Code in 19 Gruppen, mit Suche.
+- Gruppe „Gesetzt“ zeigt, was in `~/.claude/settings.json` steht.
+- Nicht gesetzte Werte zeigen den Standard grau.
+- Jede Änderung speichert sofort. Die Reihenfolge der Datei bleibt.
+- Ein Wert gleich dem Standard entfernt den Schlüssel: in der Datei steht nur, was abweicht.
+- Listen und Objekte als JSON. Sensible Einstellungen nur mit Zustand, ohne Wert.
+- Quelle: `werkzeuge/einstellungen/einstellungen-katalog.json`, eingebettet per `katalog_swift.py`.
+
+![Einstellungsmenü](docs/bilder/einstellungen.png)
+
 **Panel rechts**
 - 6 Blöcke: Selbst entschieden, Entscheidung zu treffen, Unklarheiten / Ungeprüft, Ausstehende Fragen, ToDo, ToDo AI.
 - Klick auf einen Punkt hakt ihn ab und öffnet ein Antwortfeld.
@@ -165,12 +176,12 @@ LEITSTAND_PROBE=/tmp/probe.png LEITSTAND_START=session .build/debug/Leitstand "<
 `LEITSTAND_START=attach:<kurz-id>` hängt eine Hintergrund-Session an.
 `LEITSTAND_SENDETEST="<text>"` schickt Texte über das Eingabefeld, mehrere mit `|||` getrennt, `vorher [BILD:<pfad>] nachher` setzt ein Bild mitten in den Text, `PANEL:<antwort>|<text>` beantwortet vorher eine Frage im Panel, `ABLAGE:<pfad>|<text>` legt eine Datei wie beim Ziehen ab, `TIPPEN:<text>` schreibt nur ins Feld.
 `LEITSTAND_PROTOKOLL=1` meldet jede Sekunde, ob das Eingabefeld Claudes Zeile abdeckt.
+`LEITSTAND_EINSTELLUNGEN=<datei>` lässt das Einstellungsmenü eine andere Datei lesen und schreiben, `LEITSTAND_EINSTELLTEST="oeffnen|||setze:effortLevel=\"high\"|||standard:effortLevel"` prüft es ohne Klick.
 
 ## Nächste Schritte
 
 - Verlaufssuche (Ctrl+R) und externer Editor (Ctrl+G) im Eingabefeld
 - Mitteilung von macOS, sobald eine Session auf Antwort wartet
-- Einstellungsmenü mit allen Einstellungen von Claude Code und ihren Standardwerten
 - Startdialog für neue Sessions mit Modell, Effort, Modus und Name
 - Diff-Ansicht je Session
 

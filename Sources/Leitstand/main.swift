@@ -59,6 +59,9 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
     // Schnellsuche (Cmd+K) als Überlagerung über allem. Hängt nur im Fenster, solange sie offen ist.
     let suche: Suche
     var sucheView: NSView!
+    // Einstellungsmenü (Cmd+,) als Überlagerung, wie die Suche.
+    let einstellungen = Einstellungen()
+    var einstellungenView: NSView!
     var sucheWaechter: Any?
     // Reiter über dem Terminal: Chat, Log, Befehle, Agents aus Claudes Verlauf, dazu das Terminal selbst.
     let reiter = ReiterZustand()
@@ -111,6 +114,8 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
         uebersicht = NSHostingView(rootView: UebersichtAnsicht(projekte))
         sucheView = NSHostingView(rootView: SucheAnsicht(suche))
         sucheView.translatesAutoresizingMaskIntoConstraints = false
+        einstellungenView = NSHostingView(rootView: EinstellungenAnsicht(einstellungen))
+        einstellungenView.translatesAutoresizingMaskIntoConstraints = false
         reiterLeiste = NSHostingView(rootView: ReiterLeiste(reiter, mitschrift))
         reiterInhalt = NSHostingView(rootView: ReiterInhalt(reiter, mitschrift))
         for v in [kopf, terminalHalter, reiterLeiste, reiterInhalt, rechts, fussDecke] as [NSView] {
@@ -213,6 +218,7 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
 
         sitzung.aktion = { [weak self] was in self?.aktion(was) }
         suche.anzeigen = { [weak self] an in self?.sucheEinhaengen(an) }
+        einstellungen.anzeigen = { [weak self] an in self?.einstellungenEinhaengen(an) }
         suche.sessionOeffnen = { [weak self] s in self?.oeffnen(s) }
         suche.projektOeffnen = { [weak self] pfad in
             self?.projekte.offen = pfad
@@ -233,7 +239,7 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
         // Ein Klick ins Terminal gibt ihm immer die Tastatur zurück, auch aus einem Antwortfeld heraus.
         klickWaechter = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown]) { [weak self] e in
             MainActor.assumeIsolated {
-                guard let s = self, e.window === s.fenster, s.inSession, !s.suche.offen, let t = s.terminal, !t.isHiddenOrHasHiddenAncestor else { return }
+                guard let s = self, e.window === s.fenster, s.inSession, !s.suche.offen, !s.einstellungen.offen, let t = s.terminal, !t.isHiddenOrHasHiddenAncestor else { return }
                 if !s.karte.isHidden, s.karte.bounds.contains(s.karte.convert(e.locationInWindow, from: nil)) { return }
                 if !s.dialogKarte.isHidden, s.dialogKarte.bounds.contains(s.dialogKarte.convert(e.locationInWindow, from: nil)) { return }
                 let ort = t.convert(e.locationInWindow, from: nil)
@@ -248,7 +254,7 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
         // So bleibt Kopieren aus dem Terminal möglich, und Claudes eigene Eingabezeile bekommt nie Tasten.
         tastenWaechter = NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { [weak self] e in
             MainActor.assumeIsolated {
-                guard let s = self, e.window === s.fenster, s.inSession, !s.eingabeView.isHidden, !s.suche.offen, let t = s.terminal else { return e }
+                guard let s = self, e.window === s.fenster, s.inSession, !s.eingabeView.isHidden, !s.suche.offen, !s.einstellungen.offen, let t = s.terminal else { return e }
                 // Ebenso, wenn in einer Liste der Reiter markiert wurde: Zeichen gehen ins Eingabefeld, Cmd-Kürzel (Kopieren) bleiben.
                 let inListe = s.reiter.aktiv != .terminal && ((s.fenster.firstResponder as? NSView)?.isDescendant(of: s.reiterInhalt) ?? false)
                 guard s.fenster.firstResponder === t || (inListe && Fenster.istZeichen(e)) else { return e }
@@ -266,6 +272,7 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
         sucheWaechter = NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { [weak self] e in
             MainActor.assumeIsolated {
                 guard let s = self, e.window === s.fenster else { return e }
+                if s.einstellungen.offen { return s.einstellungen.taste(e) ? nil : e }
                 return s.suche.taste(e) ? nil : e
             }
         }
@@ -284,7 +291,11 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
     // Die Session-Ansichten sind in der Übersicht ausgeblendet: so bekommt dort kein verdeckter Knopf den Tastaturfokus.
     func uebersichtEinhaengen(_ an: Bool) {
         if an, uebersicht.superview == nil {
-            if sucheView.superview != nil { inhalt.addSubview(uebersicht, positioned: .below, relativeTo: sucheView) } else { inhalt.addSubview(uebersicht) }
+            if let oben = inhalt.subviews.first(where: { $0 === sucheView || $0 === einstellungenView }) {
+                inhalt.addSubview(uebersicht, positioned: .below, relativeTo: oben)
+            } else {
+                inhalt.addSubview(uebersicht)
+            }
             uebersichtRand = [
                 uebersicht.topAnchor.constraint(equalTo: inhalt.topAnchor),
                 uebersicht.bottomAnchor.constraint(equalTo: inhalt.bottomAnchor),
@@ -319,6 +330,24 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
         } else if !an, sucheView.superview != nil {
             sucheView.removeFromSuperview()
             tastaturZurueck()
+        }
+    }
+
+    // Einstellungen über allem einhängen. Beim Schließen bekommt die Session ihre Tastatur zurück.
+    func einstellungenEinhaengen(_ an: Bool) {
+        if an, einstellungenView.superview == nil {
+            if suche.offen { suche.schliessen() }
+            inhalt.addSubview(einstellungenView)
+            NSLayoutConstraint.activate([
+                einstellungenView.topAnchor.constraint(equalTo: inhalt.topAnchor),
+                einstellungenView.bottomAnchor.constraint(equalTo: inhalt.bottomAnchor),
+                einstellungenView.leadingAnchor.constraint(equalTo: inhalt.leadingAnchor),
+                einstellungenView.trailingAnchor.constraint(equalTo: inhalt.trailingAnchor),
+            ])
+            inhalt.layoutSubtreeIfNeeded()
+        } else if !an, einstellungenView.superview != nil {
+            einstellungenView.removeFromSuperview()
+            if inSession { tastaturZurueck() }
         }
     }
 
@@ -833,6 +862,8 @@ final class App: NSObject, NSApplicationDelegate {
 
     @objc func suchen(_ sender: Any?) { vorn?.suche.umschalten() }
 
+    @objc func einstellungenOeffnen(_ sender: Any?) { vorn?.einstellungen.umschalten() }
+
     @objc func zurUebersicht(_ sender: Any?) {
         projekte.offen = nil
         vorn?.zeigeUebersicht()
@@ -857,6 +888,7 @@ final class App: NSObject, NSApplicationDelegate {
         let warten = Double(ProcessInfo.processInfo.environment["LEITSTAND_PROBE_SEK"] ?? "") ?? 20
         if start == "session", ProcessInfo.processInfo.environment["LEITSTAND_KLICKTEST"] != nil { klicktest(f, nach: warten - 6) }
         if let schritte = ProcessInfo.processInfo.environment["LEITSTAND_SUCHE"] { suchtest(f, schritte.components(separatedBy: "|||"), bis: warten - 1) }
+        if let schritte = ProcessInfo.processInfo.environment["LEITSTAND_EINSTELLTEST"] { einstelltest(f, schritte.components(separatedBy: "|||")) }
         if let wahl = ProcessInfo.processInfo.environment["LEITSTAND_DIALOGTEST"] {
             // Live-Test der Dialog-Karte: wartet auf einen erkannten Auswahldialog und klickt die Option mit dieser Nummer.
             var erledigt = false
@@ -1015,6 +1047,37 @@ final class App: NSObject, NSApplicationDelegate {
         }
     }
 
+    // Einstellungsmenü prüfen, ohne zu klicken: Schritte im Abstand von 1 s über die Logik des Menüs.
+    // oeffnen, esc, gruppe:<Name>, suche:<Text>, setze:<Schlüssel>=<JSON>, standard:<Schlüssel>, eingabe:<Schlüssel>=<Text>.
+    // Nach jedem Schritt: Zustand und Inhalt der Datei.
+    func einstelltest(_ f: Fenster, _ schritte: [String]) {
+        let z = f.einstellungen
+        func eintrag(_ k: String) -> Einstellung? { Einstellungen.katalog.first { $0.schluessel == k } }
+        func schritt(_ i: Int) {
+            guard i < schritte.count else { return }
+            let s = schritte[i]
+            if s == "oeffnen" { z.oeffnen() }
+            else if s == "esc", let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: f.fenster.windowNumber, context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53) { NSApp.postEvent(e, atStart: false) }
+            else if s.hasPrefix("gruppe:") { z.gruppe = String(s.dropFirst(7)) }
+            else if s.hasPrefix("suche:") { z.text = String(s.dropFirst(6)) }
+            else if s.hasPrefix("standard:"), let e = eintrag(String(s.dropFirst(9))) { z.setzen(e, nil) }
+            else if s.hasPrefix("setze:"), let gl = s.firstIndex(of: "="), let e = eintrag(String(s[s.index(s.startIndex, offsetBy: 6)..<gl])) {
+                z.setzen(e, JWert.lesen(String(s[s.index(after: gl)...])))
+            } else if s.hasPrefix("eingabe:"), let gl = s.firstIndex(of: "="), let e = eintrag(String(s[s.index(s.startIndex, offsetBy: 8)..<gl])) {
+                z.eingabe(e, String(s[s.index(after: gl)...]))
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                MainActor.assumeIsolated {
+                    let datei = (try? String(contentsOfFile: z.datei, encoding: .utf8)) ?? "-"
+                    print("einstelltest \(i) \(s): offen=\(z.offen) eingehaengt=\(f.einstellungenView.superview != nil) gruppe=\(z.gruppe) zeilen=\(z.eintraege().count) gesetzt=\(z.gesetzteEintraege().count) fehler=\(z.fehler) lesefehler=\(z.lesefehler ?? "-")")
+                    print("einstelltest datei:\n\(datei)")
+                }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { MainActor.assumeIsolated { schritt(i + 1) } }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { MainActor.assumeIsolated { schritt(0) } }
+    }
+
     // Schnellsuche prüfen: Schritte im Abstand von 1 s vor dem Bild. cmdk geht durch die Ereignisschlange (mit allen
     // Tastenwächtern). runter, hoch, esc und Text gehen als Tastendruck ans Fenster: das Probefenster ist nie Key-Fenster,
     // AppKit stellt ihm sonst keine Tasten zu. terminal gibt dem Terminal die Tastatur.
@@ -1126,6 +1189,8 @@ final class App: NSObject, NSApplicationDelegate {
             m.addItem(i)
         }
         let app = NSMenu()
+        eintrag(app, "Einstellungen …", #selector(App.einstellungenOeffnen(_:)), ",")
+        app.addItem(.separator())
         eintrag(app, "The Orchestrator ausblenden", #selector(NSApplication.hide(_:)), "h")
         app.addItem(.separator())
         eintrag(app, "The Orchestrator beenden", #selector(NSApplication.terminate(_:)), "q")

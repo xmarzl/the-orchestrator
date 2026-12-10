@@ -839,3 +839,74 @@ MainActor.assumeIsolated {
     dz.zeigen(TerminalDialog.lesen(bildschirmFreigabe))
     precondition(dz.dialog == nil, "gleicher Dialog nach dem Klick keine zweite Karte")
 }
+
+// MARK: - Einstellungsmenü: JSON mit Reihenfolge und Schreiben nur der Abweichungen (Wegwerf-Dateien)
+
+do {
+    var geprueft = 0
+    func pruef(_ ok: Bool, _ was: String) { precondition(ok, "Einstellungen: " + was); geprueft += 1 }
+    let roh = "{\n  \"model\": \"opus\",\n  \"env\": {\n    \"A\": \"1\"\n  },\n  \"permissions\": {\n    \"allow\": [\n      \"Bash(ls:*)\"\n    ],\n    \"defaultMode\": \"default\"\n  },\n  \"text\": \"Grüße \\\"zitiert\\\" \\n neu \\ud83d\\ude00\",\n  \"zahl\": 1.50\n}"
+    var w = JWert.lesen(roh)!
+    pruef(w.holen(["permissions", "defaultMode"]) == .text("default"), "Pfad lesen")
+    pruef(w.holen(["text"]) == .text("Grüße \"zitiert\" \n neu 😀"), "Escapes und Ersatzpaar")
+    pruef(JWert.lesen(w.schreiben()) == w, "Rundlauf")
+    pruef(w.schreiben().hasPrefix("{\n  \"model\": \"opus\",\n  \"env\""), "Reihenfolge bleibt")
+    pruef(w.schreiben().contains("\"zahl\": 1.50"), "Zahl im Wortlaut")
+    w.setzen(["effortLevel"], .text("high"))
+    pruef(w.schreiben().hasSuffix("\"effortLevel\": \"high\"\n}"), "neuer Schlüssel am Ende")
+    w.setzen(["sandbox", "enabled"], .bool(true))
+    pruef(w.holen(["sandbox", "enabled"]) == .bool(true), "Elternobjekt angelegt")
+    w.setzen(["sandbox", "enabled"], nil)
+    pruef(w.holen(["sandbox"]) == nil, "leeres Elternobjekt entfernt")
+    w.setzen(["permissions", "defaultMode"], nil)
+    pruef(w.holen(["permissions", "allow"]) != nil && w.holen(["permissions", "defaultMode"]) == nil, "Geschwister bleiben")
+    pruef(JWert.lesen("{\"a\": }") == nil && JWert.lesen("[1,]") == nil && JWert.lesen("{} x") == nil, "kaputtes JSON erkannt")
+    pruef(JWert.gleich(.zahl("1"), .zahl("1.0")), "Zahlen nach Wert gleich")
+
+    let ordner = NSTemporaryDirectory() + "orchestrator-einstellungen-\(getpid())"
+    try? FileManager.default.createDirectory(atPath: ordner, withIntermediateDirectories: true)
+    let datei = ordner + "/settings.json"
+    try? "{\n  \"model\": \"opus\"\n}\n".write(toFile: datei, atomically: true, encoding: .utf8)
+    try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: datei)
+    MainActor.assumeIsolated {
+        let z = Einstellungen(datei: datei, globalDatei: ordner + "/fehlt.json")
+        z.laden()
+        let kat = Einstellungen.katalog
+        pruef(kat.count == 270 && Einstellungen.gruppen.count == 19, "Katalog eingebettet: \(kat.count)")
+        guard let an = kat.first(where: { $0.typ == "bool" && $0.schreibbar && $0.standard == .bool(true) && !$0.schluessel.contains(".") }),
+              let zahl = kat.first(where: { $0.typ == "zahl" && $0.schreibbar }) else { preconditionFailure("Testeinträge fehlen") }
+        z.setzen(an, .bool(false))
+        let s1 = (try? String(contentsOfFile: datei, encoding: .utf8)) ?? ""
+        pruef(s1 == "{\n  \"model\": \"opus\",\n  \"\(an.schluessel)\": false\n}\n", "Abweichung geschrieben: \(s1)")
+        z.setzen(an, .bool(true))
+        let s2 = (try? String(contentsOfFile: datei, encoding: .utf8)) ?? ""
+        pruef(s2 == "{\n  \"model\": \"opus\"\n}\n", "Standardwert entfernt den Schlüssel: \(s2)")
+        let rechte = (try? FileManager.default.attributesOfItem(atPath: datei))?[.posixPermissions] as? Int
+        pruef(rechte == 0o600, "Dateirechte bleiben")
+        z.eingabe(zahl, "zwölf")
+        pruef(z.fehler[zahl.id] == "Keine Zahl" && z.wert(zahl) == nil, "Zahl geprüft")
+        z.eingabe(zahl, "12")
+        pruef(z.wert(zahl) == .zahl("12") && z.fehler[zahl.id] == nil, "Zahl gespeichert")
+        z.eingabe(zahl, "")
+        pruef(z.wert(zahl) == nil, "leeres Feld = Standard")
+        let perm = kat.first { $0.schluessel == "permissions.allow" }!
+        z.eingabe(perm, "[\"Bash(git status)\"]")
+        pruef(z.wert(perm) == .liste([.text("Bash(git status)")]), "Liste als JSON")
+        z.eingabe(perm, "{\"x\": 1}")
+        pruef(z.fehler[perm.id] == "Erwartet eine Liste", "Listenart geprüft")
+        pruef(z.gesetzteEintraege().map(\.schluessel).sorted() == ["model", "permissions.allow"], "Gruppe Gesetzt: \(z.gesetzteEintraege().map(\.schluessel))")
+        try? "{ kaputt".write(toFile: datei, atomically: true, encoding: .utf8)
+        z.setzen(an, .bool(false))
+        pruef(z.lesefehler != nil && (try? String(contentsOfFile: datei, encoding: .utf8)) == "{ kaputt", "kaputte Datei bleibt unberührt")
+
+        // Bild fürs README: erfundene Datei, Gruppe Modell und Denken.
+        try? "{\n  \"model\": \"opus\",\n  \"effortLevel\": \"high\",\n  \"alwaysThinkingEnabled\": true,\n  \"permissions\": {\n    \"allow\": [\n      \"Bash(npm run test:*)\"\n    ]\n  }\n}\n".write(toFile: datei, atomically: true, encoding: .utf8)
+        let b = Einstellungen(datei: datei, globalDatei: ordner + "/fehlt.json")
+        b.laden()
+        b.gruppe = "Modell und Denken"
+        b.pfadAnzeige = "~/.claude/settings.json"
+        png(EinstellungenAnsicht(b).background(Color.white), 1200, 820, "einstellungen")
+    }
+    try? FileManager.default.removeItem(atPath: ordner)
+    print("Selbsttest Einstellungen \(geprueft)/\(geprueft) grün")
+}
