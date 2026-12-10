@@ -1,11 +1,12 @@
 #!/bin/zsh
 # Baut "The Orchestrator.app" nach dist/ (Release). Braucht nur die Command Line Tools, kein Xcode.
 # Zeichnet Bilder und Logo neu nach docs/bilder/. Schreibt nur nach .build/, docs/bilder/ und dist/. Startet nichts.
+# BAUEN_OHNE_BILDER=1 lässt docs/bilder/ unverändert (Einrichtung, Release): das Icon kommt dann aus dem vorhandenen logo.png.
 set -euo pipefail
 R="${0:A:h:h}"
 cd "$R"
 swift build -c release 2>&1 | grep -v "search path" | tail -3
-.build/release/bilder docs/bilder
+[[ -n "${BAUEN_OHNE_BILDER:-}" ]] || .build/release/bilder docs/bilder
 APP="$R/dist/The Orchestrator.app"
 A="$APP/Contents"
 rm -rf "$R/dist/Leitstand.app" "$APP"

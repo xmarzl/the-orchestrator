@@ -56,6 +56,24 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
     var eingabeView: NSView!
     var eingabeMin: NSLayoutConstraint!
     var tastenWaechter: Any?
+    // Schnellsuche (Cmd+K) als Überlagerung über allem. Hängt nur im Fenster, solange sie offen ist.
+    let suche: Suche
+    var sucheView: NSView!
+    var sucheWaechter: Any?
+    // Reiter über dem Terminal: Chat, Log, Befehle, Agents aus Claudes Verlauf, dazu das Terminal selbst.
+    let reiter = ReiterZustand()
+    let mitschrift = Mitschrift()
+    var reiterLeiste: NSView!
+    var reiterInhalt: NSView!
+    var inhaltUnten: [NSLayoutConstraint] = []   // Liste endet [über dem Eingabefeld, am Fensterrand]
+    var eingabeGesehen = false
+    var angezeigtSeit = Date()
+    // Claudes Rückfragen (Freigabe, Auswahlfrage, Plan) als Karte über dem Eingabefeld.
+    let rueckfrage = RueckfrageZustand()
+    var karte: NSView!
+    // Claudes Auswahldialoge aus dem Terminal als eigene Karte.
+    let dialogZ = DialogZustand()
+    var dialogKarte: NSView!
 
     // Ein Terminal je geöffneter Session. Beim Wechsel zur Übersicht laufen sie weiter.
     var terminals: [String: LocalProcessTerminalView] = [:]
@@ -74,6 +92,7 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
 
     init(projekte: Projekte) {
         self.projekte = projekte
+        suche = Suche(projekte)
         sitzung = Sitzung(fenster: UUID().uuidString.lowercased(), ordner: "", sessionID: "")
         fenster = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1500, height: 900),
@@ -90,7 +109,11 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
         let kopf = NSHostingView(rootView: KopfLeiste(sitzung))
         let rechts = NSHostingView(rootView: RechteSpalte(sitzung, projekte))
         uebersicht = NSHostingView(rootView: UebersichtAnsicht(projekte))
-        for v in [kopf, terminalHalter, rechts, fussDecke] as [NSView] {
+        sucheView = NSHostingView(rootView: SucheAnsicht(suche))
+        sucheView.translatesAutoresizingMaskIntoConstraints = false
+        reiterLeiste = NSHostingView(rootView: ReiterLeiste(reiter, mitschrift))
+        reiterInhalt = NSHostingView(rootView: ReiterInhalt(reiter, mitschrift))
+        for v in [kopf, terminalHalter, reiterLeiste, reiterInhalt, rechts, fussDecke] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             inhalt.addSubview(v)
         }
@@ -108,15 +131,39 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
             eingabeView.topAnchor.constraint(greaterThanOrEqualTo: terminalHalter.topAnchor, constant: 60),
             eingabeMin, klein,
         ])
+        karte = rueckfrage.flaeche()
+        inhalt.addSubview(karte)
+        NSLayoutConstraint.activate([
+            karte.leadingAnchor.constraint(equalTo: inhalt.leadingAnchor),
+            karte.trailingAnchor.constraint(equalTo: rechts.leadingAnchor),
+            karte.bottomAnchor.constraint(equalTo: eingabeView.topAnchor),
+            karte.topAnchor.constraint(greaterThanOrEqualTo: terminalHalter.topAnchor),
+        ])
+        rueckfrage.modusSetzen = { [weak self] m in self?.modusSetzen(m, rest: 8) }
+        dialogKarte = dialogZ.flaeche()
+        inhalt.addSubview(dialogKarte)
+        NSLayoutConstraint.activate([
+            dialogKarte.leadingAnchor.constraint(equalTo: inhalt.leadingAnchor),
+            dialogKarte.trailingAnchor.constraint(equalTo: rechts.leadingAnchor),
+            dialogKarte.bottomAnchor.constraint(equalTo: inhalt.bottomAnchor),
+            dialogKarte.topAnchor.constraint(greaterThanOrEqualTo: terminalHalter.topAnchor),
+        ])
+        dialogZ.senden = { [weak self] tasten in self?.terminal?.send(txt: tasten) }
+        dialogZ.imTerminal = { [weak self] in self?.reiter.waehlen(.terminal) }
         eingabe.senden = { [weak self] text in self?.senden(text) }
         eingabe.taste = { [weak self] folge in self?.terminal?.send(txt: folge) }
-        eingabe.zurueck = { [weak self] in self?.zurProjekt() }
+        eingabe.zurueck = { [weak self] in
+            guard let s = self else { return }
+            // Im Detail eines Subagenten führt Pfeil links zurück zur Liste.
+            if s.reiter.aktiv == .agents, s.mitschrift.agentOffen != nil { s.mitschrift.agentOffen = nil } else { s.zurProjekt() }
+        }
+        reiter.gewechselt = { [weak self] _ in self?.reiterGewechselt() }
         eingabe.panel = { [weak self] in self?.sitzung.panelJSON() }
         eingabe.panelGesendet = { [weak self] in self?.sitzung.alleGesendet() }
         inhalt.registerForDraggedTypes([.fileURL, .png, .tiff])
         inhalt.annehmen = { [weak self] in self.map { $0.inSession && !$0.eingabeView.isHidden } ?? false }
         inhalt.ablegen = { [weak self] pb in self?.eingabe.ablegen(pb) ?? false }
-        sessionViews = [kopf, terminalHalter, rechts]
+        sessionViews = [kopf, terminalHalter, rechts, reiterLeiste, reiterInhalt]
         uebersicht.translatesAutoresizingMaskIntoConstraints = false
         // Deckt die Zeile unter der Eingabe ab (Vim-Modus, Berechtigungsmodus): das steht schon in der Kopfleiste.
         fussDecke.wantsLayer = true
@@ -139,7 +186,14 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
             kopf.leadingAnchor.constraint(equalTo: inhalt.leadingAnchor),
             kopf.trailingAnchor.constraint(equalTo: rechts.leadingAnchor),
             kopf.heightAnchor.constraint(equalToConstant: 48),
-            terminalHalter.topAnchor.constraint(equalTo: kopf.bottomAnchor, constant: 4),
+            reiterLeiste.topAnchor.constraint(equalTo: kopf.bottomAnchor),
+            reiterLeiste.leadingAnchor.constraint(equalTo: inhalt.leadingAnchor),
+            reiterLeiste.trailingAnchor.constraint(equalTo: rechts.leadingAnchor),
+            reiterLeiste.heightAnchor.constraint(equalToConstant: 34),
+            reiterInhalt.topAnchor.constraint(equalTo: reiterLeiste.bottomAnchor),
+            reiterInhalt.leadingAnchor.constraint(equalTo: inhalt.leadingAnchor),
+            reiterInhalt.trailingAnchor.constraint(equalTo: rechts.leadingAnchor),
+            terminalHalter.topAnchor.constraint(equalTo: reiterLeiste.bottomAnchor, constant: 4),
             terminalHalter.leadingAnchor.constraint(equalTo: inhalt.leadingAnchor, constant: 6),
             terminalHalter.trailingAnchor.constraint(equalTo: rechts.leadingAnchor),
             terminalHalter.bottomAnchor.constraint(equalTo: inhalt.bottomAnchor),
@@ -148,6 +202,9 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
             fussDecke.bottomAnchor.constraint(equalTo: inhalt.bottomAnchor),
             fussHoehe,
         ])
+        inhaltUnten = [reiterInhalt.bottomAnchor.constraint(equalTo: eingabeView.topAnchor),
+                       reiterInhalt.bottomAnchor.constraint(equalTo: inhalt.bottomAnchor)]
+        inhaltUnten[0].isActive = true
         uebersichtEinhaengen(true)
         inhalt.wantsLayer = true
         inhalt.layer?.backgroundColor = NSColor.white.cgColor
@@ -155,6 +212,12 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
         fenster.delegate = self
 
         sitzung.aktion = { [weak self] was in self?.aktion(was) }
+        suche.anzeigen = { [weak self] an in self?.sucheEinhaengen(an) }
+        suche.sessionOeffnen = { [weak self] s in self?.oeffnen(s) }
+        suche.projektOeffnen = { [weak self] pfad in
+            self?.projekte.offen = pfad
+            self?.zeigeUebersicht()
+        }
 
         // Enter im Antwortfeld gibt die Tastatur zurück ans Terminal.
         beobachter = NotificationCenter.default.addObserver(
@@ -170,7 +233,9 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
         // Ein Klick ins Terminal gibt ihm immer die Tastatur zurück, auch aus einem Antwortfeld heraus.
         klickWaechter = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown]) { [weak self] e in
             MainActor.assumeIsolated {
-                guard let s = self, e.window === s.fenster, s.inSession, let t = s.terminal else { return }
+                guard let s = self, e.window === s.fenster, s.inSession, !s.suche.offen, let t = s.terminal, !t.isHiddenOrHasHiddenAncestor else { return }
+                if !s.karte.isHidden, s.karte.bounds.contains(s.karte.convert(e.locationInWindow, from: nil)) { return }
+                if !s.dialogKarte.isHidden, s.dialogKarte.bounds.contains(s.dialogKarte.convert(e.locationInWindow, from: nil)) { return }
                 let ort = t.convert(e.locationInWindow, from: nil)
                 if t.bounds.contains(ort), s.fenster.firstResponder !== t {
                     s.sitzung.wahl = nil
@@ -183,8 +248,10 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
         // So bleibt Kopieren aus dem Terminal möglich, und Claudes eigene Eingabezeile bekommt nie Tasten.
         tastenWaechter = NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { [weak self] e in
             MainActor.assumeIsolated {
-                guard let s = self, e.window === s.fenster, s.inSession, !s.eingabeView.isHidden,
-                      let t = s.terminal, s.fenster.firstResponder === t else { return e }
+                guard let s = self, e.window === s.fenster, s.inSession, !s.eingabeView.isHidden, !s.suche.offen, let t = s.terminal else { return e }
+                // Ebenso, wenn in einer Liste der Reiter markiert wurde: Zeichen gehen ins Eingabefeld, Cmd-Kürzel (Kopieren) bleiben.
+                let inListe = s.reiter.aktiv != .terminal && ((s.fenster.firstResponder as? NSView)?.isDescendant(of: s.reiterInhalt) ?? false)
+                guard s.fenster.firstResponder === t || (inListe && Fenster.istZeichen(e)) else { return e }
                 let cmd = e.modifierFlags.contains(.command)
                 if cmd, e.charactersIgnoringModifiers == "v" {
                     s.eingabe.einfuegen()
@@ -193,6 +260,13 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
                 if cmd { return e }
                 s.eingabe.tasteWeiter(e)
                 return nil
+            }
+        }
+        // Cmd+K greift überall, bevor Terminal oder Eingabefeld die Taste sehen. Bei offener Suche auch Cmd+1 … 9.
+        sucheWaechter = NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { [weak self] e in
+            MainActor.assumeIsolated {
+                guard let s = self, e.window === s.fenster else { return e }
+                return s.suche.taste(e) ? nil : e
             }
         }
         takt = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
@@ -210,7 +284,7 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
     // Die Session-Ansichten sind in der Übersicht ausgeblendet: so bekommt dort kein verdeckter Knopf den Tastaturfokus.
     func uebersichtEinhaengen(_ an: Bool) {
         if an, uebersicht.superview == nil {
-            inhalt.addSubview(uebersicht)
+            if sucheView.superview != nil { inhalt.addSubview(uebersicht, positioned: .below, relativeTo: sucheView) } else { inhalt.addSubview(uebersicht) }
             uebersichtRand = [
                 uebersicht.topAnchor.constraint(equalTo: inhalt.topAnchor),
                 uebersicht.bottomAnchor.constraint(equalTo: inhalt.bottomAnchor),
@@ -226,11 +300,63 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
         if an {
             fussDecke.isHidden = true
             eingabeView.isHidden = true
+        } else {
+            anordnen()
         }
+    }
+
+    // Suche über allem einhängen. Beim Schließen bekommt die Session ihre Tastatur zurück.
+    func sucheEinhaengen(_ an: Bool) {
+        if an, sucheView.superview == nil {
+            inhalt.addSubview(sucheView)
+            NSLayoutConstraint.activate([
+                sucheView.topAnchor.constraint(equalTo: inhalt.topAnchor),
+                sucheView.bottomAnchor.constraint(equalTo: inhalt.bottomAnchor),
+                sucheView.leadingAnchor.constraint(equalTo: inhalt.leadingAnchor),
+                sucheView.trailingAnchor.constraint(equalTo: inhalt.trailingAnchor),
+            ])
+            inhalt.layoutSubtreeIfNeeded()
+        } else if !an, sucheView.superview != nil {
+            sucheView.removeFromSuperview()
+            tastaturZurueck()
+        }
+    }
+
+    // MARK: Reiter
+
+    // Reiter Terminal: Terminal sichtbar, Eingabefeld über Claudes Eingabezeile. Sonst die Liste, Eingabefeld darunter.
+    func anordnen() {
+        guard inSession else { return }
+        let term = reiter.aktiv == .terminal
+        if terminalHalter.isHidden == term { terminalHalter.isHidden = !term }
+        if reiterInhalt.isHidden != term { reiterInhalt.isHidden = term }
+        let unten = term || eingabeView.isHidden ? 1 : 0
+        if !inhaltUnten[unten].isActive {
+            NSLayoutConstraint.deactivate(inhaltUnten)
+            inhaltUnten[unten].isActive = true
+        }
+        if !term {
+            if !fussDecke.isHidden { fussDecke.isHidden = true }
+            if eingabeMin.constant != 60 { eingabeMin.constant = 60 }
+        }
+    }
+
+    func reiterGewechselt() {
+        anordnen()
+        tastaturZurueck()
+        DispatchQueue.main.async { [weak self] in self?.fussPruefen() }
+    }
+
+    // Druckbares Zeichen ohne Cmd/Ctrl (keine Pfeil- oder Funktionstaste).
+    static func istZeichen(_ e: NSEvent) -> Bool {
+        if !e.modifierFlags.intersection([.command, .control]).isEmpty { return false }
+        guard let z = e.characters, !z.isEmpty else { return false }
+        return z.unicodeScalars.allSatisfy { !CharacterSet.controlCharacters.contains($0) && !(0xF700...0xF8FF).contains($0.value) }
     }
 
     func tick() {
         sekunde += 1
+        rueckfrage.laden(inSession && aktuell != nil ? sitzung.sessionID : "")
         projekte.ziehenAufraeumen()
         guard inSession, aktuell != nil else { return }
         if sekunde % 5 == 1 {
@@ -238,6 +364,7 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
             sessionAbgleichen()
         }
         sitzung.laden()
+        mitschrift.laden(sessionID: sitzung.sessionID, ordner: aktuell.flatMap { ordner[$0] } ?? "")
         let bp = "\(Sitzung.basis)/\(sitzung.sessionID).befehle.json"
         if let m = (try? FileManager.default.attributesOfItem(atPath: bp)[.modificationDate]) as? Date, m != befehleStand,
            let l = Befehle.ausDatei(bp) {
@@ -276,10 +403,16 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
     func zeigeSession(_ key: String) {
         for (k, t) in terminals { t.isHidden = k != key }
         aktuell = key
+        Suche.merken(key)
         uebersichtEinhaengen(false)
         sitzung.wechseln(zu: key)
         sitzung.markieren()
         sitzung.laden()
+        reiter.zuruecksetzen()
+        dialogZ.zeigen(nil)
+        eingabeGesehen = false
+        angezeigtSeit = Date()
+        mitschrift.laden(sessionID: sitzung.sessionID, ordner: ordner[key] ?? "")
         eingabe.ordner = ordner[key] ?? NSHomeDirectory()
         titelSetzen()
         eingabe.befehle = Befehle.ausDatei("\(Sitzung.basis)/\(sitzung.sessionID).befehle.json") ?? Befehle.fuer(eingabe.ordner)
@@ -313,7 +446,11 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
             let neu = ClaudeAufruf.hintergrund(ordner: ordner, fortsetzen: id)
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
-                    guard let neu else { return NSSound.beep() }
+                    guard let neu else {
+                        // Neuer Ordner ohne Vertrauen: einmal sichtbar starten, Claudes Vertrauens-Dialog steht dann im Terminal.
+                        if ClaudeAufruf.nichtVertraut, id == nil { return self.sichtbarStarten(ordner: ordner, titel: name) }
+                        return NSSound.beep()
+                    }
                     if let g = gruppe { self.projekte.legen(neu.voll, inGruppe: g, pfad: ordner) }
                     if self.terminals[neu.voll] == nil {
                         self.starten(key: neu.voll, ordner: ordner, befehl: "attach \(self.q(neu.kurz))")
@@ -324,6 +461,14 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
                 }
             }
         }
+    }
+
+    func sichtbarStarten(ordner: String, titel name: String) {
+        let id = UUID().uuidString.lowercased()
+        starten(key: id, ordner: ordner, befehl: ClaudeAufruf.testArgumente + "--session-id \(q(id))")
+        titel[id] = name
+        zeigeSession(id)
+        App.sofortAbfragen()
     }
 
     func fortsetzen(_ id: String, ordner: String) {
@@ -440,6 +585,10 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
 
     // MARK: Zeile unter der Eingabe abdecken
 
+    static func zeilen(_ p: Terminal) -> [String] {
+        (0..<p.rows).map { p.getLine(row: $0)?.translateToString(trimRight: true) ?? "" }
+    }
+
     static func puffer(_ t: LocalProcessTerminalView) -> Terminal? {
         // SwiftTerm gibt den Zeichenpuffer nicht öffentlich heraus: per Spiegelung holen.
         var m: Mirror? = Mirror(reflecting: t)
@@ -473,8 +622,9 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
         let zh = Fenster.zeilenHoehe(t.font)
         if let oben = Fenster.eingabeZeile(p) {
             fehltSeit = 0
+            eingabeGesehen = true
             let h = ceil(t.bounds.height - CGFloat(oben) * zh) + 6
-            if abs(eingabeMin.constant - h) > 0.5 { eingabeMin.constant = h }
+            if reiter.aktiv == .terminal, abs(eingabeMin.constant - h) > 0.5 { eingabeMin.constant = h }
             if eingabeView.isHidden {
                 eingabeView.isHidden = false
                 if fenster.firstResponder === t || fenster.firstResponder === fenster { eingabe.fokus() }
@@ -485,8 +635,14 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
             eingabeView.isHidden = true
             if hatteFokus { fenster.makeFirstResponder(t) }
         }
+        // Dialog = Claudes Eingabezeile fehlt. Direkt nach dem Öffnen erst nach 4 s, sonst springt jeder Start kurz aufs Terminal.
+        let istDialog = eingabeView.isHidden && (eingabeGesehen || Date().timeIntervalSince(angezeigtSeit) > 4)
+        // Auswahldialog lesbar: eigene Karte, kein Sprung ins Terminal. Sonst wie bisher aufs Terminal.
+        dialogZ.zeigen(istDialog && rueckfrage.frage == nil ? TerminalDialog.lesen(Fenster.zeilen(p)) : nil)
+        reiter.dialogSetzen(istDialog && dialogZ.dialog == nil)
+        anordnen()
         let zeile = p.getLine(row: p.rows - 1)?.translateToString(trimRight: true) ?? ""
-        let decken = Fenster.istModusZeile(zeile)
+        let decken = reiter.aktiv == .terminal && Fenster.istModusZeile(zeile)
         if decken {
             // Die Zeilen stehen von oben: die letzte beginnt bei (Zeilen − 1) × Zeilenhöhe. Alles darunter abdecken.
             let hoehe = t.bounds.height
@@ -559,6 +715,7 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
         if let b = beobachter { NotificationCenter.default.removeObserver(b) }
         if let k = klickWaechter { NSEvent.removeMonitor(k) }
         if let k = tastenWaechter { NSEvent.removeMonitor(k) }
+        if let k = sucheWaechter { NSEvent.removeMonitor(k) }
         for t in terminals.values { t.terminate() }
         try? FileManager.default.removeItem(atPath: "\(Sitzung.basis)/fenster-\(sitzung.fenster).session")
         App.fenster.removeAll { $0 === self }
@@ -635,8 +792,9 @@ final class App: NSObject, NSApplicationDelegate {
         abfrageLaeuft = true
         let ordner = projekte.reihenfolge
         DispatchQueue.global(qos: .utility).async {
+            Rueckfrage.lebenszeichen()
             let daten = ClaudeAufruf.ausfuehren(["agents", "--json", "--all"])
-            let liste = AgentSession.lesen(daten)
+            let liste = Rueckfrage.wartend(AgentSession.lesen(daten))
             let ende = liste.isEmpty ? [] : Verlauf.beendet(projekte: ordner, laufend: Set(liste.map(\.id)))
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
@@ -673,6 +831,8 @@ final class App: NSObject, NSApplicationDelegate {
         }
     }
 
+    @objc func suchen(_ sender: Any?) { vorn?.suche.umschalten() }
+
     @objc func zurUebersicht(_ sender: Any?) {
         projekte.offen = nil
         vorn?.zeigeUebersicht()
@@ -687,6 +847,7 @@ final class App: NSObject, NSApplicationDelegate {
         let start = ProcessInfo.processInfo.environment["LEITSTAND_START"] ?? ""
         let ordner = startOrdner ?? NSHomeDirectory()
         if start == "session" { f.neueSession(in: ordner) }
+        if start == "sichtbar" { f.sichtbarStarten(ordner: ordner, titel: "Probe") }
         if start.hasPrefix("attach:") {
             let kurz = String(start.dropFirst(7))
             f.oeffnen(AgentSession(id: kurz, kurz: kurz, name: "", cwd: ordner, kind: "background", state: "", startedAt: 0))
@@ -695,6 +856,43 @@ final class App: NSObject, NSApplicationDelegate {
         f.fenster.contentView?.layoutSubtreeIfNeeded()
         let warten = Double(ProcessInfo.processInfo.environment["LEITSTAND_PROBE_SEK"] ?? "") ?? 20
         if start == "session", ProcessInfo.processInfo.environment["LEITSTAND_KLICKTEST"] != nil { klicktest(f, nach: warten - 6) }
+        if let schritte = ProcessInfo.processInfo.environment["LEITSTAND_SUCHE"] { suchtest(f, schritte.components(separatedBy: "|||"), bis: warten - 1) }
+        if let wahl = ProcessInfo.processInfo.environment["LEITSTAND_DIALOGTEST"] {
+            // Live-Test der Dialog-Karte: wartet auf einen erkannten Auswahldialog und klickt die Option mit dieser Nummer.
+            var erledigt = false
+            for sek in stride(from: 5.0, to: warten - 2, by: 1.0) {
+                DispatchQueue.main.asyncAfter(deadline: .now() + sek) {
+                    MainActor.assumeIsolated {
+                        guard !erledigt, let d = f.dialogZ.dialog else { return }
+                        erledigt = true
+                        print("dialogtest: titel=[\(d.titel)] frage=[\(d.frage)] zeilen=\(d.zeilen.map { ($0.code ? "code:" : "") + $0.text }) optionen=\(d.optionen.map { "\($0.nr.map(String.init) ?? "-"):\($0.text)" }) markiert=\(d.markiert) abbrechbar=\(d.abbrechbar) karteSichtbar=\(!f.dialogKarte.isHidden) reiter=\(f.reiter.aktiv)")
+                        if let o = d.optionen.first(where: { "\($0.index + 1)" == wahl }) { f.dialogZ.waehlen(o) } else if wahl == "esc" { f.dialogZ.abbrechen() }
+                        print("dialogtest: gewaehlt=\(wahl)")
+                    }
+                }
+            }
+        }
+        if let wahl = ProcessInfo.processInfo.environment["LEITSTAND_RUECKTEST"] {
+            // Live-Test der Rückfrage-Karte: wartet auf eine Frage des Mods und wählt dann die Option mit dieser ID.
+            var erledigt = false
+            for sek in stride(from: 5.0, to: warten - 2, by: 1.0) {
+                DispatchQueue.main.asyncAfter(deadline: .now() + sek) {
+                    MainActor.assumeIsolated {
+                        guard !erledigt, let fr = f.rueckfrage.frage else { return }
+                        erledigt = true
+                        print("ruecktest: art=\(fr.art) werkzeug=\(fr.werkzeug) beschreibung=[\(fr.beschreibung)] optionen=\(fr.optionen.map(\.id)) karteSichtbar=\(!f.karte.isHidden) reiter=\(f.reiter.aktiv)")
+                        if let o = fr.optionen.first(where: { $0.id == wahl }) { f.rueckfrage.waehlen(o) } else if wahl == "terminal" { f.rueckfrage.imTerminal() }
+                        // Auswahlfrage: je Teilfrage die Option mit diesem Label, sonst die erste.
+                        else if !fr.fragen.isEmpty {
+                            print("ruecktest: fragen=\(fr.fragen.map { "\($0.kopf): \($0.optionen.map(\.label))" })")
+                            for (i, t) in fr.fragen.enumerated() { f.rueckfrage.antippen(i, t.optionen.first(where: { $0.label == wahl })?.label ?? t.optionen.first?.label ?? "") }
+                            if f.rueckfrage.frage != nil { f.rueckfrage.bestaetigen() }
+                        }
+                        print("ruecktest: gewaehlt=\(wahl) karteDanach=\(f.rueckfrage.frage == nil ? "weg" : "da")")
+                    }
+                }
+            }
+        }
         if let alle = ProcessInfo.processInfo.environment["LEITSTAND_SENDETEST"] {
             // Mehrere Texte mit ||| trennen. Ein Text „BILD:<pfad>“ legt ein Bild wie beim Einfügen an.
             for (i, text) in alle.components(separatedBy: "|||").enumerated() {
@@ -722,6 +920,11 @@ final class App: NSObject, NSApplicationDelegate {
                         // „TIPPEN:text“: nur ins Eingabefeld schreiben, nicht senden (für das Bild am Ende).
                         if text.hasPrefix("TIPPEN:") {
                             f.eingabe.textWeiter(String(text.dropFirst(7)))
+                            return
+                        }
+                        // „TASTE:esc“: Esc direkt ans Terminal (schließt Claudes Auswahl), ohne Eingabefeld.
+                        if text == "TASTE:esc" {
+                            f.terminal?.send(txt: "\u{1b}")
                             return
                         }
                         // „ABLAGE:pfad|text“: Bild über eine eigene Zwischenablage ablegen, wie beim Ziehen ins Fenster.
@@ -755,7 +958,7 @@ final class App: NSObject, NSApplicationDelegate {
             Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
                 MainActor.assumeIsolated {
                     guard let t = f.terminal, let p = Fenster.puffer(t) else { return }
-                    print("protokoll: sichtbar=\(!f.eingabeView.isHidden) zeile=\(Fenster.eingabeZeile(p).map(String.init) ?? "-")")
+                    print("protokoll: sichtbar=\(!f.eingabeView.isHidden) zeile=\(Fenster.eingabeZeile(p).map(String.init) ?? "-") reiter=\(f.reiter.aktiv.rawValue) dialog=\(f.reiter.dialog)")
                 }
             }
         }
@@ -780,8 +983,75 @@ final class App: NSObject, NSApplicationDelegate {
                     let letzte = p.getLine(row: p.rows - 1)?.translateToString(trimRight: true) ?? ""
                     print("probe: letzte=[\(letzte)] decke=\(!f.fussDecke.isHidden) deckenHoehe=\(f.fussHoehe.constant) zeilen=\(p.rows) hoehe=\(t.bounds.height) zeilenHoehe=\(Fenster.zeilenHoehe(t.font))")
                 }
-                f.fenster.close()
-                NSApp.terminate(nil)
+                let m = f.mitschrift
+                print("probe: reiter=\(f.reiter.aktiv.rawValue) dialog=\(f.reiter.dialog) chat=\(m.chat.count) log=\(m.log.count) befehle=\(m.befehle.count) agents=\(m.agents.count) laeuft=\(m.laeuft)")
+                for e in m.chat { print("probe: chat \(e.vonNutzer ? "nutzer" : "claude"): \(e.text.prefix(80).replacingOccurrences(of: "\n", with: " "))") }
+                for e in m.log { print("probe: log \(e.vonNutzer ? "nutzer" : "claude"): \(e.text.prefix(80).replacingOccurrences(of: "\n", with: " "))") }
+                for e in m.befehle { print("probe: befehl \(e.werkzeug) [\(e.titel.prefix(60))] beschreibung=[\(e.beschreibung)] fehler=\(e.fehler) ergebnis=[\(e.ergebnis.map { String($0.prefix(40)) } ?? "läuft")]") }
+                // LEITSTAND_REITER=log,befehle: je Reiter ein weiteres Bild <bild>-<reiter>.png.
+                let extra = (ProcessInfo.processInfo.environment["LEITSTAND_REITER"] ?? "").split(separator: ",").compactMap { Reiter(rawValue: String($0)) }
+                self.reiterBilder(f, extra, bild) {
+                    f.fenster.close()
+                    NSApp.terminate(nil)
+                }
+            }
+        }
+    }
+
+    func reiterBilder(_ f: Fenster, _ liste: [Reiter], _ bild: String, fertig: @escaping () -> Void) {
+        guard let r = liste.first else { return fertig() }
+        f.reiter.waehlen(r)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+            MainActor.assumeIsolated {
+                f.fenster.contentView?.layoutSubtreeIfNeeded()
+                let pfad = (bild as NSString).deletingPathExtension + "-\(r.rawValue).png"
+                if let v = f.fenster.contentView, let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) {
+                    v.cacheDisplay(in: v.bounds, to: rep)
+                    try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: pfad))
+                }
+                print("probe: bild \(pfad)")
+                self.reiterBilder(f, Array(liste.dropFirst()), bild, fertig: fertig)
+            }
+        }
+    }
+
+    // Schnellsuche prüfen: Schritte im Abstand von 1 s vor dem Bild. cmdk geht durch die Ereignisschlange (mit allen
+    // Tastenwächtern). runter, hoch, esc und Text gehen als Tastendruck ans Fenster: das Probefenster ist nie Key-Fenster,
+    // AppKit stellt ihm sonst keine Tasten zu. terminal gibt dem Terminal die Tastatur.
+    // Jeder Schritt plant den nächsten: weit im Voraus geplante Timer feuern im Hintergrund bis zu 1 s später.
+    func suchtest(_ f: Fenster, _ schritte: [String], bis: Double) {
+        let tasten: [String: (String, UInt16, NSEvent.ModifierFlags)] = [
+            "cmdk": ("k", 40, .command), "runter": ("\u{F701}", 125, [.numericPad, .function]),
+            "hoch": ("\u{F700}", 126, [.numericPad, .function]), "esc": ("\u{1b}", 53, []),
+        ]
+        func taste(_ z: String, _ code: UInt16, _ mods: NSEvent.ModifierFlags) -> NSEvent? {
+            NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: mods, timestamp: ProcessInfo.processInfo.systemUptime,
+                             windowNumber: f.fenster.windowNumber, context: nil, characters: z, charactersIgnoringModifiers: z,
+                             isARepeat: false, keyCode: code)
+        }
+        func zustand(_ wo: String) {
+            let r = f.fenster.firstResponder.map { String(describing: type(of: $0)) } ?? "nil"
+            let t0 = Date()
+            let teile = f.suche.abschnitte().map { "\($0.titel) \($0.treffer.count)" }.joined(separator: ", ")
+            print("suchtest \(wo): ms=\(Int(Date().timeIntervalSince(t0) * 1000)) offen=\(f.suche.offen) text=[\(f.suche.text)] wahl=\(f.suche.wahl) fokus=\(f.suche.hatFokus) ersterAntworter=\(r) eingabe=[\(f.eingabe.text)] eingabeFokus=\(f.eingabe.hatFokus) abschnitte=[\(teile)]")
+        }
+        func schritt(_ i: Int) {
+            guard i < schritte.count else { return }
+            let s = schritte[i]
+            if s == "terminal" {
+                if let t = f.terminal { f.fenster.makeFirstResponder(t) }
+            } else if let t = tasten[s], let e = taste(t.0, t.1, t.2) {
+                if t.2.contains(.command) { NSApp.postEvent(e, atStart: false) } else { f.fenster.sendEvent(e) }
+            } else {
+                for z in s { if let e = taste(String(z), 0, []) { f.fenster.sendEvent(e) } }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { MainActor.assumeIsolated { zustand("\(i) \(s)") } }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { MainActor.assumeIsolated { schritt(i + 1) } }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(1, bis - Double(schritte.count) - 1)) {
+            MainActor.assumeIsolated {
+                zustand("start")
+                schritt(0)
             }
         }
     }
@@ -861,6 +1131,7 @@ final class App: NSObject, NSApplicationDelegate {
         eintrag(app, "The Orchestrator beenden", #selector(NSApplication.terminate(_:)), "q")
         let ablage = NSMenu(title: "Ablage")
         eintrag(ablage, "Projekte", #selector(App.zurUebersicht(_:)), "0")
+        eintrag(ablage, "Suchen …", #selector(App.suchen(_:)), "k")
         eintrag(ablage, "Neuer Tab", #selector(App.neuerTab(_:)), "t")
         eintrag(ablage, "Ordner hinzufügen …", #selector(App.ordnerHinzufuegen(_:)), "n")
         eintrag(ablage, "Schließen", #selector(NSWindow.performClose(_:)), "w")

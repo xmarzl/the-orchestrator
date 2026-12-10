@@ -2,6 +2,17 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 import type { Antworten, Haken, Zeit } from '../types'
 import { abschnitte, anhang, bestaetigung, dauer, gesendet, lesen, ohneSteuer, stutzen, wann } from './logik'
+import {
+  EIGENER_DIALOG,
+  antwortPruefen,
+  auswahlAntworten,
+  auswahlFrage,
+  entscheiden,
+  freigabeFrage,
+  planAbgelehnt,
+  planFrage,
+} from './rueckfrage'
+import type { Antwort, FrageInhalt } from './rueckfrage'
 
 // Session-Pane: zeigt die 6 Blöcke aus ~/.claude/notizen/<session-id>.md als klickbare Felder.
 // Claude schreibt die Datei (Regeln im Output-Style), der Nutzer hakt ab und antwortet im Pane.
@@ -90,6 +101,97 @@ const modusMelden = async ($: EngineInterface) => {
   if (!(await $.fs.exists(`${await home($)}/.claude/leitstand`))) return
   modusGemeldet = m
   await $.fs.write(await bruecke($, 'modus'), m)
+}
+
+// Rückfragen in The Orchestrator: Freigaben, Auswahlfragen und Plan-Freigaben beantwortet der Nutzer per Klick in der App.
+// Der Mod legt <session-id>.frage.json ab und wartet auf <session-id>.antwort.json mit derselben id.
+// Ohne Antwort (Abbruch, App weg, Zeitlimit, Fehler) gilt der normale Dialog im Terminal.
+const WARTEN_MAX = 15 * 60 * 1000 // tool.call hält $-Aufrufe höchstens 20 Minuten
+const APP_FRIST = 30000 // so lange gilt das Lebenszeichen der App
+const AUFFRISCHEN = 10000 // Frage-Datei neu schreiben: die App sieht so, dass der Mod noch wartet
+const MODUS_FRIST = 20000
+const ABGEBROCHEN = 'Abgebrochen.'
+// Modi, in denen ein „ask“ der Engine zum Dialog wird.
+const FRAGT_DIALOG = new Set(['default', 'acceptEdits', 'bypassPermissions'])
+// Wartet bis zu 2 s, kürzer, sobald die Datei da ist. $.clock.sleep zählt zum Zeitbudget des Hooks, ein Prozess nicht.
+const WARTE_SKRIPT = 'i=0; while [ $i -lt 8 ] && [ ! -e "$1" ]; do sleep 0.25; i=$((i+1)); done'
+let belegt = '' // id der Frage, die gerade in der Datei steht: eine Frage nach der anderen
+let fragenZaehler = 0
+
+const pause = async ($: EngineInterface, pfad?: string) => {
+  try {
+    await $.process.run(pfad ? ['/bin/sh', '-c', WARTE_SKRIPT, 'warten', pfad] : ['/bin/sleep', '0.5'], { cwd: '/', timeoutMs: 5000 })
+  } catch {
+    await $.clock.sleep(250)
+  }
+}
+
+// Weiter warten, solange die App die Session zeigt oder überhaupt läuft (Lebenszeichen app.lebt).
+const appDa = async ($: EngineInterface) => {
+  if (await imLeitstand($)) return true
+  const p = `${await home($)}/.claude/leitstand/app.lebt`
+  if (!(await $.fs.exists(p))) return false
+  return (await $.clock.now()) - (await $.fs.stat(p)).mtimeMs < APP_FRIST
+}
+
+const antwortLesen = async ($: EngineInterface, p: string, id: string): Promise<Antwort | null> => {
+  const a = antwortPruefen(await json($, p))
+  if (a && a.id !== id) await $.fs.remove(p).catch(() => undefined) // Antwort auf eine alte Frage
+  return a && a.id === id ? a : null
+}
+
+const fragen = async ($: EngineInterface, inhalt: FrageInhalt, signal: AbortSignal): Promise<Antwort | null> => {
+  const fp = await bruecke($, 'frage.json')
+  const ap = await bruecke($, 'antwort.json')
+  const kurz = (await $.session.id()).split('-')[0] ?? ''
+  const start = await $.clock.now()
+  const vorbei = async () => signal.aborted || (await $.clock.now()) - start > WARTEN_MAX
+  while (belegt) {
+    if (await vorbei()) return null
+    await pause($)
+  }
+  const id = `${kurz}-${start.toString(36)}-${++fragenZaehler}`
+  belegt = id
+  const text = JSON.stringify({ version: 1, id, ...inhalt, seit: start })
+  try {
+    if (await $.fs.exists(ap)) await $.fs.remove(ap)
+    await $.fs.write(fp, text)
+    let geschrieben = start
+    for (;;) {
+      const a = await antwortLesen($, ap, id)
+      if (a) return a
+      if ((await vorbei()) || !(await appDa($))) return null
+      const jetzt = await $.clock.now()
+      if (jetzt - geschrieben >= AUFFRISCHEN) {
+        await $.fs.write(fp, text)
+        geschrieben = jetzt
+      }
+      await pause($, ap)
+    }
+  } finally {
+    if (belegt === id) belegt = ''
+    await $.fs.remove(fp).catch(() => undefined)
+    if (await $.fs.exists(ap).catch(() => false)) await $.fs.remove(ap).catch(() => undefined)
+  }
+}
+
+const modus = async ($: EngineInterface) => {
+  const { value } = await $.state.get({ plugin: 'engine', key: 'mode' } as const)
+  return typeof value === 'string' ? value : ''
+}
+
+// Im Hook liest $.state.get den Modus evtl. noch vom Aufruf. Der Takt des Mods liest ihn jede Sekunde frisch.
+const modusJetzt = async ($: EngineInterface) => {
+  const m = await modus($)
+  return m === 'plan' && modusGemeldet ? modusGemeldet : m
+}
+
+// Reste einer abgestürzten Session: Fragen, die seit einer Minute niemand mehr auffrischt.
+const altesAufraeumen = async ($: EngineInterface) => {
+  for (const endung of ['frage.json', 'antwort.json']) {
+    const p = await bruecke($, endung)
+    if ((await $.fs.exists(p)) && (await $.clock.now()) - (await $.fs.stat(p)).mtimeMs > 60000) await $.fs.remove(p)
+  }
 }
 
 const pfad = async ($: EngineInterface) => {
@@ -266,6 +368,7 @@ export const register: Register = on => {
     })
     await modusMelden($).catch(() => undefined)
     await fensterMelden($).catch(() => undefined)
+    await altesAufraeumen($).catch(() => undefined)
     leit = await imLeitstand($)
     starten($)
     if (leit) {
@@ -276,6 +379,57 @@ export const register: Register = on => {
 
     return next(e)
   })
+
+  // Freigabe eines Werkzeugs: erst entscheidet die Engine (Regeln, Modus, PreToolUse). Nur ihr „ask“ geht als Karte
+  // an die App, ihr allow oder deny bleibt unverändert. Ohne Antwort aus der App bleibt das „ask“: der normale Dialog.
+  on('tool.check', async ($, e, next) => {
+    const r = await next(e)
+    // Abfragen ohne Aufruf, Dateizugriffe von Mods, Hosts mit eigener Freigabe und Werkzeuge mit eigenem Dialog nicht.
+    if (r.decision !== 'ask' || !e.tool_use_id || e.op || e.approver === 'host' || EIGENER_DIALOG.has(e.tool)) return r
+    // In auto, plan und dontAsk entscheidet der Modus selbst, dort nicht vorgreifen.
+    if (!FRAGT_DIALOG.has(await modus($)) || !(await imLeitstand($))) return r
+    const a = await fragen($, freigabeFrage(e.tool, e.input, e.agentId ? 'Subagent' : undefined), next.signal).catch(() => null)
+    return (!next.signal.aborted && entscheiden(a)) || r
+  }).catch(($, e, next) => next(e))
+
+  // Auswahlfrage: die Engine hält den Dialog für sich (ein allow beantwortet ihn nicht). Die Antwort ersetzt den Aufruf.
+  on('tool.call', { tool: 'AskUserQuestion' }, async ($, e, next) => {
+    if (Object.keys(e.answers ?? {}).length || !(await imLeitstand($))) return next(e)
+    const inhalt = auswahlFrage(e.questions)
+    if (!inhalt) return next(e)
+    const antworten = auswahlAntworten(await fragen($, inhalt, next.signal).catch(() => null), inhalt)
+    if (antworten) return { result: { questions: e.questions, answers: antworten } }
+    return next.signal.aborted ? { deny: ABGEBROCHEN } : next(e)
+  }).catch(($, e, next) => next(e))
+
+  // Plan-Freigabe: den Modus schaltet The Orchestrator per Shift+Tab, der Mod wartet, bis er steht.
+  on('tool.call', { tool: 'ExitPlanMode' }, async ($, e, next) => {
+    if (!(await imLeitstand($)) || (await modus($)) !== 'plan') return next(e)
+    // Plan und Datei setzt die Engine in die Eingabe des Aufrufs.
+    const ein = e as unknown as { plan?: unknown; planFilePath?: unknown }
+    const datei = typeof ein.planFilePath === 'string' ? ein.planFilePath : ''
+    const plan =
+      typeof ein.plan === 'string' && ein.plan
+        ? ein.plan
+        : datei && (await $.fs.exists(datei))
+          ? await $.fs.read(datei).catch(() => '')
+          : ''
+    const inhalt = planFrage(plan, datei)
+    const a = await fragen($, inhalt, next.signal).catch(() => null)
+    const o = a && !a.terminal ? inhalt.optionen.find(x => x.id === a.wahl) : undefined
+    if (next.signal.aborted) return { deny: ABGEBROCHEN }
+    if (!a || !o) return next(e)
+    if (!o.modus) return { deny: planAbgelehnt(a.text) }
+    const start = await $.clock.now()
+    let m = await modusJetzt($)
+    while (m !== o.modus && !next.signal.aborted && (await $.clock.now()) - start < MODUS_FRIST) {
+      await pause($)
+      m = await modusJetzt($)
+    }
+    if (next.signal.aborted) return { deny: ABGEBROCHEN }
+    if (m === 'plan') return next(e)
+    return { result: { plan: plan || null, isAgent: false, ...(datei && { filePath: datei }) } }
+  }).catch(($, e, next) => next(e))
 
   on('command.run', { command: 'pane' }, async $ => {
     if (await imLeitstand($)) return { text: 'Im Leitstand steht das Panel rechts neben dem Terminal.' }

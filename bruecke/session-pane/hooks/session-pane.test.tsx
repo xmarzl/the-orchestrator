@@ -1,5 +1,8 @@
 import { expect, test } from 'claude-code/testing'
+import type { On } from 'claude-code'
 import { abschnitte, anhang, bestaetigung, dauer, lesen } from './logik'
+import { ABGELEHNT, auswahlAntworten, auswahlFrage, entscheiden, freigabeFrage, kurzbeschreibung, planAbgelehnt } from './rueckfrage'
+import type { Antwort, Frage } from './rueckfrage'
 
 const PFAD = '/h/.claude/notizen/abc12345-77d0.md'
 const CACHE = '/h/.claude/statusline/sessionzeit/abc12345-77d0.json'
@@ -207,4 +210,292 @@ test('Leitstand: kein Pane, Modus als Datei, Rückmeldungen aus der Fensterdatei
   // In The Orchestrator geht nichts unsichtbar mit, die Fensterdatei bleibt unverändert.
   expect(kontext).toEqual([])
   expect(JSON.parse(dateien.get(RUECK) ?? '{}').haken['1:pane automatisch öffnen?']).toBe('an')
+})
+
+// Rückfragen: Freigaben, Auswahlfragen und Plan-Freigaben in The Orchestrator.
+const L = '/h/.claude/leitstand/abc12345-77d0'
+const FRAGEN = [
+  {
+    question: 'Welche Datenbank nehmen wir?',
+    header: 'Datenbank',
+    options: [
+      { label: 'SQLite', description: 'Eine Datei, kein Server' },
+      { label: 'Postgres', description: 'Eigener Server' },
+    ],
+    multiSelect: false,
+  },
+  {
+    question: 'Welche Sprachen zuerst?',
+    header: 'Sprachen',
+    options: [
+      { label: 'Deutsch', description: '' },
+      { label: 'Englisch', description: '' },
+      { label: 'Französisch', description: '' },
+    ],
+    multiSelect: true,
+  },
+]
+
+// Engine-Ersatz für die Rückfragen: Dateien im Speicher, Uhr, die bei jeder Pause weiterläuft,
+// und eine App, die die Frage-Datei liest und antwortet (app = null: sie antwortet nie).
+const umgebung = (
+  on: On,
+  o: { zeigt: boolean; app: ((f: Frage) => Omit<Antwort, 'id'> | null) | null; schritt?: number; lebt?: boolean; nachPause?: () => void },
+) => {
+  const dateien = new Map<string, { text: string; mtimeMs: number }>()
+  const st = { uhr: 1000, pausen: 0, fragen: [] as Frage[], modus: 'default', dateien }
+  const setzen = (p: string, text: string) => dateien.set(p, { text, mtimeMs: st.uhr })
+  setzen('/h/.claude/leitstand', '')
+  if (o.zeigt) setzen(`${L}.zeigt`, '')
+  on('env.get', (_, e) => ({ value: e.name === 'HOME' ? '/h' : undefined }))
+  on('session.id', () => ({ value: 'abc12345-77d0' }))
+  on('clock.now', () => ({ value: st.uhr }))
+  on('clock.sleep', () => ({ value: undefined }))
+  on('fs.exists', (_, e) => ({ value: dateien.has(e.path) }))
+  on('fs.read', (_, e) => ({ value: dateien.get(e.path)?.text ?? '' }))
+  on('fs.write', (_, e) => {
+    setzen(e.path, e.text)
+    if (e.path === `${L}.frage.json`) st.fragen.push(JSON.parse(e.text) as Frage)
+    return { value: undefined }
+  })
+  on('fs.remove', (_, e) => {
+    dateien.delete(e.path)
+    return { value: undefined }
+  })
+  on('fs.stat', (_, e) => ({ value: { kind: 'file', size: 0, mtimeMs: dateien.get(e.path)?.mtimeMs ?? 0, isLink: false } }))
+  on('state.get', (_, e, next) => {
+    const r = e as { plugin: string; key: string }
+    return r.plugin === 'engine' ? { value: { value: st.modus, version: 1 } } : next(e)
+  })
+  on('process.run', () => {
+    st.pausen++
+    st.uhr += o.schritt ?? 2000
+    // Lebenszeichen der App: sie läuft, zeigt die Session aber nicht (Übersicht offen).
+    if (o.lebt) setzen('/h/.claude/leitstand/app.lebt', '')
+    const f = dateien.get(`${L}.frage.json`)
+    if (f && o.app && !dateien.has(`${L}.antwort.json`)) {
+      const frage = JSON.parse(f.text) as Frage
+      const a = o.app(frage)
+      if (a) setzen(`${L}.antwort.json`, JSON.stringify({ id: frage.id, ...a }))
+    }
+    o.nachPause?.()
+    return { value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  return st
+}
+
+test('Rückfrage: Beschreibung, Optionen, Entscheidung', () => {
+  expect(kurzbeschreibung('Bash', { command: 'npm test', description: 'Tests laufen lassen' })).toEqual({
+    beschreibung: 'npm test',
+    details: 'Tests laufen lassen',
+  })
+  expect(kurzbeschreibung('Edit', { file_path: '/p/a.ts', old_string: 'x', new_string: 'y' }).beschreibung).toBe('/p/a.ts')
+  expect(kurzbeschreibung('Grep', { pattern: 'TODO', path: 'src' }).beschreibung).toBe('TODO  in  src')
+  expect(kurzbeschreibung('mcp__x__y', { a: 1 }).beschreibung).toBe('{"a":1}')
+
+  const f = freigabeFrage('Bash', { command: 'npm test' }, 'Subagent')
+  expect(f.art).toBe('freigabe')
+  expect(f.agent).toBe('Subagent')
+  expect(f.optionen).toEqual([
+    { id: 'erlauben', label: 'Erlauben' },
+    { id: 'ablehnen', label: 'Ablehnen' },
+  ])
+
+  expect(entscheiden({ id: 'a', wahl: 'erlauben' })).toEqual({ decision: 'allow' })
+  expect(entscheiden({ id: 'a', wahl: 'ablehnen' })).toEqual({ decision: 'deny', reason: ABGELEHNT })
+  expect(entscheiden({ id: 'a', wahl: 'ablehnen', text: 'lieber yarn' })).toEqual({ decision: 'deny', reason: 'Der Nutzer hat den Aufruf abgelehnt: lieber yarn' })
+  // Nie ein stilles allow: alles Unbekannte lässt das Verdikt der Engine stehen.
+  expect(entscheiden(null)).toBeNull()
+  expect(entscheiden({ id: 'a', terminal: true, wahl: 'erlauben' })).toBeNull()
+  expect(entscheiden({ id: 'a', wahl: 'immer' })).toBeNull()
+
+  const q = auswahlFrage(FRAGEN)
+  expect(q?.fragen.map(x => [x.kopf, x.mehrfach, x.optionen.length])).toEqual([
+    ['Datenbank', false, 2],
+    ['Sprachen', true, 3],
+  ])
+  expect(auswahlFrage([{ header: 'ohne Frage' }])).toBeNull()
+  expect(auswahlAntworten({ id: 'a', antworten: { 'Welche Datenbank nehmen wir?': 'SQLite', fremd: 'x', 'Welche Sprachen zuerst?': ' ' } }, q!)).toEqual({
+    'Welche Datenbank nehmen wir?': 'SQLite',
+  })
+  expect(auswahlAntworten({ id: 'a', antworten: {} }, q!)).toBeNull()
+  expect(planAbgelehnt('kleiner schneiden')).toBe('Der Nutzer hat den Plan nicht freigegeben und will weiter planen. Rückmeldung: kleiner schneiden')
+})
+
+// Engine unter dem Hook: ihr Verdikt (core fragt), der Dialog (im Test der PermissionRequest) und der Lauf des Werkzeugs.
+const engine = (on: On, decision: 'allow' | 'ask' | 'deny' = 'ask') => {
+  const e = { decision, dialog: 0, lauf: 0 }
+  on('tool.check', () => ({ decision: e.decision }))
+  on('classic.PermissionRequest', () => {
+    e.dialog++
+    return {}
+  })
+  on('tool.run', () => {
+    e.lauf++
+    return { result: 'gelaufen' } as never
+  })
+  return e
+}
+
+test('Freigabe: nur das ask der Engine wird zur Karte, Klick erlaubt', async ($, on) => {
+  const st = umgebung(on, { zeigt: true, app: () => ({ wahl: 'erlauben' }) })
+  // Eine liegengebliebene Antwort auf eine andere Frage zählt nicht.
+  st.dateien.set(`${L}.antwort.json`, { text: JSON.stringify({ id: 'alt', wahl: 'ablehnen' }), mtimeMs: 1 })
+  const en = engine(on)
+  const r = await $.tool.call({ tool: 'Bash', command: 'npm test', description: 'Tests' })
+  expect(r.result).toBe('gelaufen')
+  expect(en.lauf).toBe(1)
+  expect(en.dialog).toBe(0)
+  expect(st.fragen).toHaveLength(1)
+  const f = st.fragen[0]!
+  expect(f).toMatchObject({ version: 1, art: 'freigabe', werkzeug: 'Bash', beschreibung: 'npm test', details: 'Tests', fragen: [] })
+  expect(f.id).toMatch(/^abc12345-/)
+  expect(f.optionen.map(o => o.id)).toEqual(['erlauben', 'ablehnen'])
+  // Danach ist aufgeräumt.
+  expect(st.dateien.has(`${L}.frage.json`)).toBe(false)
+  expect(st.dateien.has(`${L}.antwort.json`)).toBe(false)
+
+  // allow und deny der Engine bleiben unverändert, ohne Karte.
+  en.decision = 'allow'
+  await $.tool.call({ tool: 'Bash', command: 'ls' })
+  expect(en.lauf).toBe(2)
+  en.decision = 'deny'
+  expect((await $.tool.call({ tool: 'Bash', command: 'rm -rf /' })).isError).toBe(true)
+  expect(en.lauf).toBe(2)
+  expect(st.fragen).toHaveLength(1)
+})
+
+test('Freigabe: Ablehnen in der App, Modus auto und plan greifen nicht vor', async ($, on) => {
+  const st = umgebung(on, { zeigt: true, app: () => ({ wahl: 'ablehnen', text: 'lieber yarn' }) })
+  const en = engine(on)
+  const r = await $.tool.call({ tool: 'Bash', command: 'npm test' })
+  expect(r.isError).toBe(true)
+  expect(r.text).toContain('Der Nutzer hat den Aufruf abgelehnt: lieber yarn')
+  expect(en.lauf).toBe(0)
+  expect(st.fragen).toHaveLength(1)
+
+  for (const m of ['auto', 'plan', 'dontAsk']) {
+    st.modus = m
+    await $.tool.call({ tool: 'Bash', command: 'npm test' })
+  }
+  expect(st.fragen).toHaveLength(1)
+  expect(en.dialog).toBe(3)
+})
+
+test('Freigabe: ohne Leitstand, im Terminal, App weg und Zeitlimit = normaler Dialog', async ($, on) => {
+  const app: { wahl: ((f: Frage) => Omit<Antwort, 'id'> | null) | null } = { wahl: null }
+  const st = umgebung(on, { zeigt: false, app: f => app.wahl?.(f) ?? null, schritt: 60000 })
+  const en = engine(on)
+  const frage = () => $.tool.call({ tool: 'Write', file_path: '/p/neu.txt', content: 'x' })
+
+  // Die App zeigt die Session nicht: keine Datei, gleich der Dialog.
+  await frage()
+  expect(en.dialog).toBe(1)
+  expect(st.fragen).toHaveLength(0)
+
+  // „Im Terminal“ in der App.
+  st.dateien.set(`${L}.zeigt`, { text: '', mtimeMs: st.uhr })
+  app.wahl = () => ({ terminal: true })
+  await frage()
+  expect(en.dialog).toBe(2)
+  expect(st.fragen).toHaveLength(1)
+
+  // Die App antwortet nicht und zeigt die Session nicht mehr: nach 2 Minuten ohne Marke der Dialog.
+  app.wahl = null
+  st.dateien.set(`${L}.zeigt`, { text: '', mtimeMs: st.uhr })
+  await frage()
+  expect(en.dialog).toBe(3)
+  expect(en.lauf).toBe(0)
+  expect(st.dateien.has(`${L}.frage.json`)).toBe(false)
+})
+
+test('Freigabe: Übersicht offen hält die Frage, Zeitlimit 15 Minuten', async ($, on) => {
+  const st = umgebung(on, { zeigt: true, app: null, schritt: 60000, lebt: true })
+  const en = engine(on)
+  await $.tool.call({ tool: 'Bash', command: 'rm -rf build' })
+  expect(en.dialog).toBe(1)
+  expect(en.lauf).toBe(0)
+  expect(st.pausen).toBeGreaterThanOrEqual(15)
+  expect(st.pausen).toBeLessThanOrEqual(17)
+  // Die Frage-Datei wurde zwischendurch aufgefrischt und am Ende entfernt.
+  expect(st.fragen.length).toBeGreaterThan(1)
+  expect(st.dateien.has(`${L}.frage.json`)).toBe(false)
+})
+
+test('Auswahlfrage: Antworten aus der App ersetzen den Dialog', async ($, on) => {
+  const st = umgebung(on, {
+    zeigt: true,
+    app: f => ({ antworten: { [f.fragen[0]!.frage]: 'Postgres', [f.fragen[1]!.frage]: 'Deutsch, Englisch' } }),
+  })
+  let engine = 0
+  on('tool.call', () => {
+    engine++
+    return { result: { questions: [], answers: {} } } as never
+  })
+  const r = await $.tool.call({ tool: 'AskUserQuestion', questions: FRAGEN })
+  expect(engine).toBe(0)
+  expect(r.result).toEqual({
+    questions: FRAGEN,
+    answers: { 'Welche Datenbank nehmen wir?': 'Postgres', 'Welche Sprachen zuerst?': 'Deutsch, Englisch' },
+  })
+  const f = st.fragen[0]!
+  expect(f.art).toBe('auswahl')
+  expect(f.fragen[1]).toEqual({
+    frage: 'Welche Sprachen zuerst?',
+    kopf: 'Sprachen',
+    optionen: [
+      { label: 'Deutsch', beschreibung: '' },
+      { label: 'Englisch', beschreibung: '' },
+      { label: 'Französisch', beschreibung: '' },
+    ],
+    mehrfach: true,
+  })
+
+  // Ohne Leitstand geht die Frage unverändert an die Engine.
+  st.dateien.delete(`${L}.zeigt`)
+  await $.tool.call({ tool: 'AskUserQuestion', questions: FRAGEN })
+  expect(engine).toBe(1)
+})
+
+test('Plan: Freigabe wartet auf den Modus, Weiter planen lehnt mit Rückmeldung ab', async ($, on) => {
+  const PLAN = '/h/.claude/plans/beispiel.md'
+  const app: { a: Omit<Antwort, 'id'>; um: number } = { a: { wahl: 'auto' }, um: 0 }
+  const st = umgebung(on, {
+    zeigt: true,
+    app: () => {
+      app.um = st.pausen
+      return app.a
+    },
+    // The Orchestrator schaltet nach der Antwort per Shift+Tab: hier zwei Pausen später.
+    nachPause: () => {
+      if (app.um && st.pausen >= app.um + 2 && st.modus === 'plan') st.modus = 'acceptEdits'
+    },
+  })
+  st.modus = 'plan'
+  st.dateien.set(PLAN, { text: '# Plan\n1. Schema anlegen\n2. Tests', mtimeMs: 1 })
+  let engine = 0
+  on('tool.call', () => {
+    engine++
+    return { deny: 'Engine' }
+  })
+  // Die Engine setzt die Plan-Datei in die Eingabe, den Text liest der Mod aus der Datei.
+  const r = await $.tool.call({ tool: 'ExitPlanMode', planFilePath: PLAN } as { tool: 'ExitPlanMode' })
+  expect(engine).toBe(0)
+  expect(st.modus).toBe('acceptEdits')
+  expect(r.result).toEqual({ plan: '# Plan\n1. Schema anlegen\n2. Tests', isAgent: false, filePath: PLAN })
+  expect(st.fragen[0]).toMatchObject({ art: 'plan', werkzeug: 'ExitPlanMode', beschreibung: PLAN, details: '# Plan\n1. Schema anlegen\n2. Tests' })
+  expect(st.fragen[0]!.optionen).toEqual([
+    { id: 'auto', label: 'Ja, Edits automatisch', modus: 'acceptEdits' },
+    { id: 'einzeln', label: 'Ja, Edits einzeln', modus: 'default' },
+    { id: 'planen', label: 'Weiter planen', text: true },
+  ])
+
+  expect(st.pausen).toBe(app.um + 2)
+
+  st.modus = 'plan'
+  app.um = 0
+  app.a = { wahl: 'planen', text: 'Erst die Tests' }
+  const r2 = await $.tool.call({ tool: 'ExitPlanMode', planFilePath: PLAN } as { tool: 'ExitPlanMode' })
+  expect(r2.deny).toBe('Der Nutzer hat den Plan nicht freigegeben und will weiter planen. Rückmeldung: Erst die Tests')
+  expect(engine).toBe(0)
 })

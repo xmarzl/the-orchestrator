@@ -1,0 +1,607 @@
+import Foundation
+import Combine
+
+// Claudes Verlauf einer Session als Listen für die Reiter über dem Terminal.
+// Quelle: ~/.claude/projects/<Verlauf.ordnerName(cwd)>/<session-id>.jsonl, Subagenten unter <session-id>/subagents/agent-<id>.jsonl.
+// Zeilen: type user/assistant/system. Claude schreibt je Inhaltsblock eine eigene Zeile (gleiche message.id).
+// Rundenende: system mit subtype turn_duration.
+
+public struct ChatEintrag: Identifiable, Equatable {
+    public let id: Int
+    public let vonNutzer: Bool
+    public let text: String
+    public let zeit: Date?
+}
+
+public struct LogEintrag: Identifiable, Equatable {
+    public let id: Int
+    public let vonNutzer: Bool   // Nachricht des Nutzers: Trenner zwischen den Runden
+    public let text: String
+    public let zeit: Date?
+}
+
+public struct BefehlEintrag: Identifiable, Equatable {
+    public let id: Int
+    public let werkzeug: String       // Bash, Read, Edit, mcp__…
+    public let titel: String          // Shell: der Befehl. Sonst Datei, Muster oder Ziel
+    public let beschreibung: String   // Shell: description
+    public var ergebnis: String? = nil   // nil = läuft noch
+    public var fehler = false
+    public let zeit: Date?
+
+    public var istShell: Bool { werkzeug == "Bash" }
+    public var name: String {
+        guard werkzeug.hasPrefix("mcp__") else { return werkzeug }
+        return werkzeug.components(separatedBy: "__").last ?? werkzeug
+    }
+}
+
+// Liest Zeilen eines Verlaufs. Rein und ohne Dateizugriff: so lässt er sich mit erfundenen Zeilen prüfen.
+public struct MitschriftLeser {
+    public private(set) var chat: [ChatEintrag] = []
+    public private(set) var log: [LogEintrag] = []
+    public private(set) var befehle: [BefehlEintrag] = []
+    public private(set) var auftrag: String? = nil      // erste Nachricht des Nutzers, beim Subagenten der Auftrag
+    public private(set) var erste: Date? = nil
+    public private(set) var letzte: Date? = nil
+    public private(set) var laeuft = false              // Runde begonnen, Rundenende fehlt noch
+    public private(set) var letzteMitWerkzeug = false   // letzte Antwort von Claude enthält einen Werkzeugaufruf
+    public private(set) var hatClaude = false
+    // Stop-Hooks liefen, das Rundenende fehlt noch. Ein blockierender Hook lässt Claude weiterschreiben,
+    // ein beendeter Prozess schreibt nie ein Rundenende: dann schließt `abschliessen()` die Runde.
+    public private(set) var nachStopHook = false
+    public private(set) var stand = 0                   // zählt jede Änderung
+    public let nebenlinie: Bool                         // Subagent: Zeilen mit isSidechain gehören dazu
+
+    var rest = Data()
+    var zaehler = 0
+    var offen: (text: String, zeit: Date?, nachricht: String)? = nil   // letzter Text der laufenden Runde
+    var werkzeugIndex: [String: Int] = [:]                            // tool_use_id → id des Eintrags
+    var nachrichtID = ""
+
+    static let grenze = (chat: 400, log: 1200, befehle: 1200)
+    static let marken = ["\"type\":\"user\"", "\"type\":\"assistant\"", "\"type\":\"system\"", "\"queued_command\""].map { Data($0.utf8) }
+
+    public init(nebenlinie: Bool = false) { self.nebenlinie = nebenlinie }
+
+    // Text, den Claude gerade schreibt, solange die Runde läuft.
+    public var zwischen: String? { laeuft ? offen?.text : nil }
+    public var offeneBefehle: Int { befehle.filter { $0.ergebnis == nil }.count }
+
+    // Neue Bytes. Eine unvollständige letzte Zeile wartet auf den Rest.
+    public mutating func hinzufuegen(_ d: Data) {
+        rest.append(d)
+        var start = rest.startIndex
+        while let nl = rest[start...].firstIndex(of: 10) {
+            if nl > start { zeile(rest[start..<nl]) }
+            start = rest.index(after: nl)
+        }
+        rest = start == rest.endIndex ? Data() : Data(rest[start...])
+    }
+
+    public mutating func hinzufuegen(_ text: String) { hinzufuegen(Data(text.utf8)) }
+
+    mutating func neu() -> Int {
+        zaehler += 1
+        return zaehler
+    }
+
+    mutating func zeile(_ z: Data) {
+        guard Self.marken.contains(where: { z.range(of: $0) != nil }),
+              let j = (try? JSONSerialization.jsonObject(with: z)) as? [String: Any] else { return }
+        if !nebenlinie, (j["isSidechain"] as? Bool) == true { return }
+        let zeit = (j["timestamp"] as? String).flatMap(Mitschrift.datum)
+        if let z = zeit {
+            if erste == nil { erste = z }
+            letzte = z
+        }
+        let typ = j["type"] as? String
+        if typ == "user" || typ == "assistant" { nachStopHook = false }
+        switch typ {
+        case "user": nutzer(j, zeit)
+        case "assistant": claude(j, zeit)
+        case "system":
+            switch j["subtype"] as? String {
+            case "turn_duration":
+                nachStopHook = false
+                rundeEnde()
+            case "stop_hook_summary": nachStopHook = true
+            case "local_command":
+                // Lokaler Befehl wie /model: steht im Chat, startet aber keine Runde.
+                if let c = j["content"] as? String, c.hasPrefix("<command-"), let t = Mitschrift.nutzerText(c) {
+                    nachricht(t, zeit, neueRunde: false, runde: false)
+                }
+            default: break
+            }
+        case "attachment":
+            // Nachricht, die während einer laufenden Runde ankam.
+            guard let a = j["attachment"] as? [String: Any], (a["type"] as? String) == "queued_command",
+                  ((a["commandMode"] as? String) ?? "prompt") == "prompt" else { return }
+            let roh = (a["prompt"] as? String) ?? Mitschrift.texte(a["prompt"])
+            if let t = Mitschrift.nutzerText(roh) { nachricht(t, zeit, neueRunde: false) }
+        default: break
+        }
+        kuerzen()
+    }
+
+    mutating func nutzer(_ j: [String: Any], _ zeit: Date?) {
+        guard let m = j["message"] as? [String: Any] else { return }
+        var roh = ""
+        if let s = m["content"] as? String {
+            roh = s
+        } else if let bl = m["content"] as? [[String: Any]] {
+            let ergebnisse = bl.filter { ($0["type"] as? String) == "tool_result" }
+            if !ergebnisse.isEmpty {
+                for b in ergebnisse { ergebnis(b) }
+                return
+            }
+            roh = Mitschrift.texte(bl)
+        } else { return }
+        if (j["isMeta"] as? Bool) == true || (j["isCompactSummary"] as? Bool) == true || (j["isVisibleInTranscriptOnly"] as? Bool) == true { return }
+        let t = roh.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Abbruch durch den Nutzer und Ausgaben lokaler Befehle (/model …) beenden die Runde.
+        if t.hasPrefix("[Request interrupted") || t.hasPrefix("<local-command-stdout>") || t.hasPrefix("<bash-stdout>") {
+            rundeEnde()
+            return
+        }
+        guard let text = Mitschrift.nutzerText(t) else { return }
+        nachricht(text, zeit, neueRunde: true)
+    }
+
+    mutating func nachricht(_ t: String, _ zeit: Date?, neueRunde: Bool, runde: Bool = true) {
+        if auftrag == nil { auftrag = t }
+        if let l = chat.last, l.vonNutzer, l.text == t { return }
+        // Neue Runde ohne Rundenende davor (Abbruch, beendeter Prozess): letzte Antwort trotzdem zeigen.
+        if neueRunde, offen != nil { rundeEnde() }
+        chat.append(ChatEintrag(id: neu(), vonNutzer: true, text: t, zeit: zeit))
+        log.append(LogEintrag(id: neu(), vonNutzer: true, text: t, zeit: zeit))
+        if runde { laeuft = true }
+        stand += 1
+    }
+
+    mutating func claude(_ j: [String: Any], _ zeit: Date?) {
+        guard let m = j["message"] as? [String: Any], let bl = m["content"] as? [[String: Any]] else { return }
+        let mid = (m["id"] as? String) ?? ""
+        if mid.isEmpty || mid != nachrichtID {
+            nachrichtID = mid
+            letzteMitWerkzeug = false
+        }
+        hatClaude = true
+        if !laeuft { laeuft = true; stand += 1 }
+        for b in bl {
+            switch b["type"] as? String {
+            case "text":
+                let t = ((b["text"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !t.isEmpty else { continue }
+                log.append(LogEintrag(id: neu(), vonNutzer: false, text: t, zeit: zeit))
+                // Mehrere Textblöcke derselben Antwort gehören zusammen.
+                if let o = offen, !mid.isEmpty, o.nachricht == mid {
+                    offen = (o.text + "\n\n" + t, o.zeit, mid)
+                } else {
+                    offen = (t, zeit, mid)
+                }
+                stand += 1
+            case "tool_use":
+                letzteMitWerkzeug = true
+                let name = (b["name"] as? String) ?? "?"
+                let (titel, beschreibung) = Mitschrift.werkzeugTitel(name, (b["input"] as? [String: Any]) ?? [:])
+                let e = BefehlEintrag(id: neu(), werkzeug: name, titel: titel, beschreibung: beschreibung, zeit: zeit)
+                befehle.append(e)
+                if let tid = b["id"] as? String { werkzeugIndex[tid] = e.id }
+                stand += 1
+            default: break
+            }
+        }
+    }
+
+    mutating func ergebnis(_ b: [String: Any]) {
+        guard let tid = b["tool_use_id"] as? String, let eid = werkzeugIndex.removeValue(forKey: tid),
+              let i = befehle.lastIndex(where: { $0.id == eid }) else { return }
+        befehle[i].ergebnis = Mitschrift.ergebnisText(b["content"])
+        befehle[i].fehler = (b["is_error"] as? Bool) == true
+        stand += 1
+    }
+
+    public mutating func abschliessen() {
+        nachStopHook = false
+        rundeEnde()
+    }
+
+    mutating func rundeEnde() {
+        if let o = offen {
+            chat.append(ChatEintrag(id: neu(), vonNutzer: false, text: o.text, zeit: o.zeit))
+            offen = nil
+            stand += 1
+        }
+        if laeuft {
+            laeuft = false
+            stand += 1
+        }
+    }
+
+    mutating func kuerzen() {
+        let g = Self.grenze
+        if chat.count > g.chat + 50 { chat.removeFirst(chat.count - g.chat) }
+        if log.count > g.log + 100 { log.removeFirst(log.count - g.log) }
+        if befehle.count > g.befehle + 100 { befehle.removeFirst(befehle.count - g.befehle) }
+    }
+}
+
+// Eine Verlaufsdatei, inkrementell gelesen: der Leser bekommt nur die neuen Bytes.
+public final class MitschriftDatei {
+    public let pfad: String
+    public private(set) var leser: MitschriftLeser
+    public private(set) var abMitte = false   // Start nach den ersten Bytes: der Anfang fehlt
+    var offset: UInt64 = 0
+    var verwerfen = false                     // Rest einer angeschnittenen Zeile überspringen
+    public static var anfang: UInt64 = 2 * 1024 * 1024
+
+    public init(pfad: String, nebenlinie: Bool = false) {
+        self.pfad = pfad
+        leser = MitschriftLeser(nebenlinie: nebenlinie)
+    }
+
+    // true = es gibt Neues.
+    @discardableResult
+    public func nachladen() -> Bool {
+        guard let h = FileHandle(forReadingAtPath: pfad) else { return false }
+        defer { try? h.close() }
+        let groesse = (try? h.seekToEnd()) ?? 0
+        if groesse < offset {
+            // Datei neu geschrieben: von vorn.
+            leser = MitschriftLeser(nebenlinie: leser.nebenlinie)
+            offset = 0
+            abMitte = false
+        }
+        if offset == 0, groesse > Self.anfang {
+            offset = groesse - Self.anfang
+            abMitte = true
+            verwerfen = true
+        }
+        guard groesse > offset else { return false }
+        try? h.seek(toOffset: offset)
+        var d = h.readData(ofLength: Int(min(groesse - offset, 16 << 20)))
+        offset += UInt64(d.count)
+        if verwerfen {
+            guard let nl = d.firstIndex(of: 10) else { return false }
+            d = Data(d[d.index(after: nl)...])
+            verwerfen = false
+        }
+        let vorher = leser.stand
+        leser.hinzufuegen(d)
+        return leser.stand != vorher
+    }
+
+    // Nach den Stop-Hooks 30 s Ruhe: die Runde ist vorbei, auch ohne Rundenende in der Datei.
+    @discardableResult
+    public func ruhePruefen(jetzt: Date = Date()) -> Bool {
+        guard leser.laeuft, leser.nachStopHook,
+              let m = (try? FileManager.default.attributesOfItem(atPath: pfad)[.modificationDate]) as? Date,
+              jetzt.timeIntervalSince(m) > 30 else { return false }
+        leser.abschliessen()
+        return true
+    }
+
+    // Anfang der Datei: Auftrag und Startzeit, wenn das Lesen erst in der Mitte begann.
+    public func kopf() -> (auftrag: String?, start: Date?) {
+        guard let h = FileHandle(forReadingAtPath: pfad) else { return (nil, nil) }
+        defer { try? h.close() }
+        var l = MitschriftLeser(nebenlinie: leser.nebenlinie)
+        l.hinzufuegen(h.readData(ofLength: 1 << 20))
+        return (l.auftrag, l.erste)
+    }
+}
+
+// Ein Subagent der Session.
+public struct AgentInfo: Identifiable, Equatable {
+    public enum Zustand: String { case arbeitet, fertig, ruht }
+    public let id: String
+    public var beschreibung: String
+    public var typ: String
+    public var modell: String
+    public var auftrag: String
+    public var zustand: Zustand
+    public var start: Date?
+    public var letzte: Date?
+    public var log: [LogEintrag]
+    public var befehle: [BefehlEintrag]
+
+    public init(id: String, beschreibung: String, typ: String, modell: String, auftrag: String, zustand: Zustand,
+                start: Date?, letzte: Date?, log: [LogEintrag], befehle: [BefehlEintrag]) {
+        self.id = id
+        self.beschreibung = beschreibung
+        self.typ = typ
+        self.modell = modell
+        self.auftrag = auftrag
+        self.zustand = zustand
+        self.start = start
+        self.letzte = letzte
+        self.log = log
+        self.befehle = befehle
+    }
+
+    // Aus einem gelesenen Verlauf. Der Auftrag steht im Kopf, nicht im Log.
+    public init(id: String, meta: [String: Any], leser l: MitschriftLeser, auftrag: String? = nil, start: Date? = nil, geaendert: Date?, jetzt: Date = Date()) {
+        let a = auftrag ?? l.auftrag ?? ""
+        let b = (meta["description"] as? String) ?? ""
+        let erste = a.split(separator: "\n").first.map(String.init) ?? ""
+        self.init(id: id, beschreibung: b.isEmpty ? (erste.count > 80 ? String(erste.prefix(80)) + "…" : erste) : b,
+                  typ: (meta["agentType"] as? String) ?? "", modell: Mitschrift.modellName((meta["model"] as? String) ?? ""),
+                  auftrag: a, zustand: AgentInfo.zustand(l, fertigMarke: (meta["finished"] as? Bool) == true, geaendert: geaendert, jetzt: jetzt),
+                  start: start ?? l.erste, letzte: l.letzte ?? geaendert,
+                  log: l.log.filter { !$0.vonNutzer || $0.text != a }, befehle: l.befehle)
+    }
+
+    // arbeitet: Datei frisch und die letzte Antwort ruft noch ein Werkzeug. fertig: letzte Antwort nur Text.
+    public static func zustand(_ l: MitschriftLeser, fertigMarke: Bool, geaendert: Date?, jetzt: Date) -> Zustand {
+        let alter = geaendert.map { jetzt.timeIntervalSince($0) } ?? .infinity
+        if l.letzteMitWerkzeug, alter < 60 || (l.offeneBefehle > 0 && alter < 1800) { return .arbeitet }
+        if l.hatClaude, !l.letzteMitWerkzeug, alter < 10, !fertigMarke { return .arbeitet }
+        if fertigMarke || (l.hatClaude && !l.letzteMitWerkzeug) { return .fertig }
+        return alter < 60 ? .arbeitet : .ruht
+    }
+}
+
+// Verlauf der offenen Session für die Oberfläche. Gelesen wird im Hintergrund, veröffentlicht auf dem Hauptthread.
+public final class Mitschrift: ObservableObject {
+    @Published public private(set) var chat: [ChatEintrag] = []
+    @Published public private(set) var log: [LogEintrag] = []
+    @Published public private(set) var befehle: [BefehlEintrag] = []
+    @Published public private(set) var laeuft = false
+    @Published public private(set) var zwischen: String? = nil
+    @Published public private(set) var agents: [AgentInfo] = []
+    @Published public private(set) var sitzungID = ""
+    @Published public var agentOffen: String? = nil   // Subagent in der Detailansicht
+
+    public var arbeitendeAgents: Int { agents.filter { $0.zustand == .arbeitet }.count }
+
+    let schlange = DispatchQueue(label: "orchestrator.mitschrift", qos: .utility)
+    var beschaeftigt = false
+    var generation = 0
+
+    // Nur auf der Schlange benutzt.
+    var fuer = ""
+    var projekt: String? = nil
+    var datei: MitschriftDatei? = nil
+    var hauptStand = -1
+    var agentDateien: [String: AgentDatei] = [:]
+    var agentSignatur = ""
+    var letzteSuche = Date.distantPast
+    var letzterScan = Date.distantPast
+
+    final class AgentDatei {
+        let datei: MitschriftDatei
+        var meta: [String: Any] = [:]
+        var kopf: (auftrag: String?, start: Date?)? = nil
+        var erstellt: Date?
+        init(_ pfad: String) {
+            datei = MitschriftDatei(pfad: pfad, nebenlinie: true)
+            erstellt = (try? FileManager.default.attributesOfItem(atPath: pfad)[.creationDate]) as? Date
+        }
+    }
+
+    struct Ergebnis {
+        var haupt: MitschriftLeser? = nil
+        var agents: [AgentInfo]? = nil
+    }
+
+    public init() {}
+
+    public static var projekteBasis: String { NSHomeDirectory() + "/.claude/projects" }
+
+    // Vom Fenster jede Sekunde gerufen. Leere ID: nichts zeigen.
+    public func laden(sessionID: String, ordner: String) {
+        if sessionID != sitzungID {
+            generation += 1
+            sitzungID = sessionID
+            chat = []; log = []; befehle = []; laeuft = false; zwischen = nil; agents = []; agentOffen = nil
+        }
+        guard !sessionID.isEmpty, !beschaeftigt else { return }
+        beschaeftigt = true
+        let gen = generation
+        schlange.async { [self] in
+            let e = arbeiten(sessionID: sessionID, ordner: ordner)
+            DispatchQueue.main.async { [self] in
+                beschaeftigt = false
+                guard gen == generation else { return }
+                uebernehmen(e)
+            }
+        }
+    }
+
+    func uebernehmen(_ e: Ergebnis) {
+        if let l = e.haupt {
+            if l.chat != chat { chat = l.chat }
+            if l.log != log { log = l.log }
+            if l.befehle != befehle { befehle = l.befehle }
+            if l.laeuft != laeuft { laeuft = l.laeuft }
+            if l.zwischen != zwischen { zwischen = l.zwischen }
+        }
+        if let a = e.agents, a != agents {
+            agents = a
+            if let o = agentOffen, !a.contains(where: { $0.id == o }) { agentOffen = nil }
+        }
+    }
+
+    // Nur für die Bildprüfung: Inhalt direkt setzen.
+    public func vorschau(_ l: MitschriftLeser, agents a: [AgentInfo] = [], sitzung: String = "vorschau") {
+        sitzungID = sitzung
+        uebernehmen(Ergebnis(haupt: l, agents: a))
+    }
+
+    func arbeiten(sessionID: String, ordner: String) -> Ergebnis {
+        let jetzt = Date()
+        if fuer != sessionID {
+            fuer = sessionID
+            projekt = nil; datei = nil; hauptStand = -1
+            agentDateien = [:]; agentSignatur = ""
+            letzteSuche = .distantPast; letzterScan = .distantPast
+        }
+        // Eine neue Session legt ihren Verlauf erst mit der ersten Nachricht an: Ordner der cwd jede Sekunde prüfen, alle Ordner nur alle 10 s.
+        if projekt == nil {
+            let alle = jetzt.timeIntervalSince(letzteSuche) > 10
+            if alle { letzteSuche = jetzt }
+            projekt = Mitschrift.projektOrdner(sessionID: sessionID, cwd: ordner, alle: alle)
+            if let p = projekt { datei = MitschriftDatei(pfad: "\(p)/\(sessionID).jsonl") }
+        }
+        var e = Ergebnis()
+        if let d = datei {
+            d.nachladen()
+            d.ruhePruefen(jetzt: jetzt)
+            if d.leser.stand != hauptStand {
+                hauptStand = d.leser.stand
+                e.haupt = d.leser
+            }
+        }
+        if let p = projekt { e.agents = agentsLesen("\(p)/\(sessionID)/subagents", jetzt: jetzt) }
+        return e
+    }
+
+    // Subagenten: Ordner alle 3 s neu einlesen, bekannte Dateien jede Sekunde nachladen. nil = unverändert.
+    func agentsLesen(_ ordner: String, jetzt: Date) -> [AgentInfo]? {
+        let fm = FileManager.default
+        if jetzt.timeIntervalSince(letzterScan) >= 3 {
+            letzterScan = jetzt
+            for n in (try? fm.contentsOfDirectory(atPath: ordner)) ?? [] where n.hasPrefix("agent-") && n.hasSuffix(".jsonl") {
+                let id = String(n.dropFirst(6).dropLast(6))
+                let a = agentDateien[id] ?? AgentDatei("\(ordner)/\(n)")
+                agentDateien[id] = a
+                if (a.meta["finished"] as? Bool) != true,
+                   let d = fm.contents(atPath: "\(ordner)/agent-\(id).meta.json"),
+                   let m = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] { a.meta = m }
+            }
+        }
+        if agentDateien.isEmpty { return nil }
+        var liste: [AgentInfo] = []
+        for (id, a) in agentDateien {
+            a.datei.nachladen()
+            if a.datei.abMitte, a.kopf == nil { a.kopf = a.datei.kopf() }
+            let geaendert = (try? fm.attributesOfItem(atPath: a.datei.pfad)[.modificationDate]) as? Date
+            liste.append(AgentInfo(id: id, meta: a.meta, leser: a.datei.leser, auftrag: a.kopf?.auftrag,
+                                   start: a.kopf?.start ?? a.datei.leser.erste ?? a.erstellt, geaendert: geaendert, jetzt: jetzt))
+        }
+        liste.sort { ($0.start ?? .distantPast) > ($1.start ?? .distantPast) }
+        let signatur = liste.map { "\($0.id)|\($0.zustand.rawValue)|\($0.beschreibung)|\($0.modell)|\(agentDateien[$0.id]?.datei.leser.stand ?? 0)" }.joined(separator: ";")
+        if signatur == agentSignatur { return nil }
+        agentSignatur = signatur
+        return liste
+    }
+
+    // Ordner unter ~/.claude/projects, in dem der Verlauf der Session liegt. Erst der Ordner der cwd, dann alle.
+    public static func projektOrdner(sessionID: String, cwd: String, alle: Bool = true) -> String? {
+        let fm = FileManager.default
+        let basis = projekteBasis
+        if !cwd.isEmpty {
+            let p = "\(basis)/\(Verlauf.ordnerName(cwd))"
+            if fm.fileExists(atPath: "\(p)/\(sessionID).jsonl") { return p }
+        }
+        guard alle else { return nil }
+        for d in (try? fm.contentsOfDirectory(atPath: basis)) ?? [] where fm.fileExists(atPath: "\(basis)/\(d)/\(sessionID).jsonl") {
+            return "\(basis)/\(d)"
+        }
+        return nil
+    }
+
+    // MARK: Hilfen für den Leser
+
+    static let isoBruch: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f
+    }()
+    static let iso = ISO8601DateFormatter()
+
+    public static func datum(_ s: String) -> Date? { isoBruch.date(from: s) ?? iso.date(from: s) }
+
+    static func texte(_ wert: Any?) -> String {
+        guard let bl = wert as? [[String: Any]] else { return (wert as? String) ?? "" }
+        return bl.compactMap { ($0["type"] as? String) == "text" ? $0["text"] as? String : nil }.joined(separator: "\n")
+    }
+
+    // Was der Nutzer geschrieben hat. nil = keine eigene Nachricht (Hinweise des Systems, Meldungen von Hintergrundaufgaben).
+    public static func nutzerText(_ roh: String) -> String? {
+        let t = roh.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { return nil }
+        if t.hasPrefix("<command-name>") || t.hasPrefix("<command-message>") {
+            let name = marke(t, "command-name") ?? ("/" + (marke(t, "command-message") ?? ""))
+            let args = marke(t, "command-args") ?? ""
+            return args.isEmpty ? name : name + " " + args
+        }
+        if t.hasPrefix("<bash-input>") { return marke(t, "bash-input").map { "! " + $0 } }
+        if t.hasPrefix("<") || t.hasPrefix("[Request interrupted") || t.hasPrefix("Caveat:") { return nil }
+        return t
+    }
+
+    static func marke(_ t: String, _ name: String) -> String? {
+        guard let a = t.range(of: "<\(name)>"), let e = t.range(of: "</\(name)>", range: a.upperBound..<t.endIndex) else { return nil }
+        let w = t[a.upperBound..<e.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
+        return w.isEmpty ? nil : w
+    }
+
+    // Ergebnis eines Werkzeugs: Text ohne Systemhinweise, gekürzt.
+    static func ergebnisText(_ wert: Any?) -> String {
+        var t: String
+        if let s = wert as? String {
+            t = s
+        } else if let bl = wert as? [[String: Any]] {
+            t = bl.map { ($0["type"] as? String) == "text" ? (($0["text"] as? String) ?? "") : "[Bild]" }.joined(separator: "\n")
+        } else { t = "" }
+        while let a = t.range(of: "<system-reminder>") {
+            if let e = t.range(of: "</system-reminder>", range: a.upperBound..<t.endIndex) {
+                t.removeSubrange(a.lowerBound..<e.upperBound)
+            } else {
+                t.removeSubrange(a.lowerBound..<t.endIndex)
+            }
+        }
+        t = t.trimmingCharacters(in: .whitespacesAndNewlines)
+        let zeilen = t.split(separator: "\n", omittingEmptySubsequences: false)
+        if zeilen.count > 40 { t = zeilen.prefix(40).joined(separator: "\n") + "\n…" }
+        if t.count > 4000 { t = String(t.prefix(4000)) + "…" }
+        return t
+    }
+
+    public static func kurzPfad(_ p: String) -> String {
+        let heim = NSHomeDirectory()
+        return p.hasPrefix(heim + "/") ? "~" + p.dropFirst(heim.count) : p
+    }
+
+    // Titel eines Werkzeugaufrufs: Shell = Befehl + Beschreibung, sonst das Ziel.
+    public static func werkzeugTitel(_ name: String, _ e: [String: Any]) -> (String, String) {
+        func s(_ k: String) -> String? { (e[k] as? String).flatMap { $0.isEmpty ? nil : $0 } }
+        func kurz(_ t: String) -> String { t.count > 600 ? String(t.prefix(600)) + "…" : t }
+        switch name {
+        case "Bash":
+            return (s("command") ?? "", s("description") ?? "")
+        case "Read", "Write", "Edit", "MultiEdit", "NotebookEdit":
+            return (kurzPfad(s("file_path") ?? s("notebook_path") ?? ""), "")
+        case "Grep", "Glob":
+            return ([s("pattern"), s("glob"), s("path").map(kurzPfad)].compactMap { $0 }.joined(separator: "  "), "")
+        case "WebFetch":
+            return (s("url") ?? "", "")
+        case "WebSearch", "ToolSearch":
+            return (s("query") ?? "", "")
+        case "Agent", "Task":
+            return (s("description") ?? kurz(s("prompt") ?? ""), s("subagent_type") ?? "")
+        case "Skill":
+            return ([s("skill"), s("args")].compactMap { $0 }.joined(separator: " "), "")
+        case "SendMessage":
+            return ([s("to"), s("message").map { kurz($0.replacingOccurrences(of: "\n", with: " ")) }].compactMap { $0 }.joined(separator: ": "), "")
+        default:
+            for k in ["description", "file_path", "path", "url", "query", "command", "pattern", "name", "title", "prompt"] {
+                if let w = s(k) { return (kurz(k.hasSuffix("path") ? kurzPfad(w) : w), "") }
+            }
+            let w = e.keys.sorted().compactMap { s($0) }.first ?? ""
+            return (kurz(w.replacingOccurrences(of: "\n", with: " ")), "")
+        }
+    }
+
+    // „claude-opus-5-5“ → „Opus 5.5“.
+    public static func modellName(_ m: String) -> String {
+        var teile = m.lowercased().replacingOccurrences(of: "[1m]", with: "").split(separator: "-").map(String.init)
+        if teile.first == "claude" { teile.removeFirst() }
+        teile.removeAll { $0.count >= 8 && Int($0) != nil }
+        guard let name = teile.first, Int(name) == nil else { return m }
+        let nummern = teile.dropFirst().filter { Int($0) != nil }
+        return name.capitalized + (nummern.isEmpty ? "" : " " + nummern.joined(separator: "."))
+    }
+}

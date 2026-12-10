@@ -5,7 +5,30 @@
 Eigenes macOS-Terminal für [Claude Code](https://claude.com/claude-code), gebaut für Menschen, die viele Sessions parallel führen.
 Projekte als Karten, Sessions mit Status, echtes Claude Code im Terminal, daneben ein Panel mit allem, was Claude entschieden hat und was noch offen ist.
 
-![Session-Fenster: Kopfleiste, Terminal, Eingabefeld, Panel mit 6 Blöcken](docs/bilder/fenster.png)
+![Session-Fenster: Kopfleiste, Reiter, Chat, Eingabefeld, Panel mit 6 Blöcken](docs/bilder/fenster-tabs.png)
+
+## Installation
+
+Repo klonen, dann im Repo-Ordner eine der beiden Varianten:
+
+- **Selbst bauen** (braucht die Command Line Tools): `zsh werkzeuge/einrichten.sh`
+- **Fertige App** aus den [Releases](../../releases), ohne Bauen: Zip entpacken, dann `zsh werkzeuge/einrichten.sh --app ~/Downloads/"The Orchestrator.app"`
+
+Das Skript fragt nichts und lässt sich beliebig oft ausführen:
+
+- App nach `~/Applications`
+- Mod `session-pane` als Kopie nach `~/.claude/the-orchestrator`, installiert über einen lokalen Marketplace (`session-pane@the-orchestrator`)
+- Statusline-Brücke in `~/.claude/settings.json`. Eine vorhandene Statusline läuft weiter: `statusline.py` ruft sie auf und zeigt ihre Ausgabe.
+- Sicherung von `settings.json` in `~/.claude/backups`, sobald sich etwas ändert
+- `zsh werkzeuge/einrichten.sh --deinstallieren` nimmt alles zurück und stellt die frühere Statusline wieder her
+
+Danach fehlt nur die Anweisung für die Notizdatei: [bruecke/notizdatei-anleitung.md](bruecke/notizdatei-anleitung.md).
+
+**Erster Start der fertigen App:** Sie ist nur ad hoc signiert, nicht von Apple notarisiert. macOS blockiert deshalb den ersten Start.
+
+- macOS 13 und 14: Rechtsklick auf die App, „Öffnen“, bestätigen.
+- Ab macOS 15: App einmal starten, dann Systemeinstellungen > Datenschutz & Sicherheit > „Dennoch öffnen“.
+- Die fertige App läuft nur auf Apple Silicon. Auf Intel-Macs selbst bauen.
 
 ## Funktionen
 
@@ -24,6 +47,14 @@ Projekte als Karten, Sessions mit Status, echtes Claude Code im Terminal, danebe
 ![Projekt-Übersicht](docs/bilder/karten.png)
 ![Projekt mit Gruppe und angepinnter Session](docs/bilder/projekt.png)
 
+**Schnellsuche**
+- Cmd+K öffnet überall eine Suchleiste für Projekte, laufende und beendete Sessions und Gruppen.
+- Ohne Suchtext: zuerst wartende, dann zuletzt geöffnete, dann arbeitende Sessions.
+- Pfeiltasten wählen, Enter öffnet, Esc schließt, Cmd+1 … 9 springt direkt.
+- Aus der Liste entfernte Sessions stehen dort unter „Ausgeblendet“ und lassen sich wieder einblenden.
+
+![Schnellsuche](docs/bilder/suche-text.png)
+
 **Glühbirne**
 - Aus: alles ruhig.
 - Leuchtet: mindestens eine Session arbeitet.
@@ -34,7 +65,14 @@ Projekte als Karten, Sessions mit Status, echtes Claude Code im Terminal, danebe
 - Titelleiste: der volle Pfad des Session-Ordners.
 - Kopfleiste: Session-ID (Klick kopiert), Berechtigungsmodus, Balken für Kontext, 5 Stunden, 7 Tage und Modell-Limit mit Reset-Zeit, Modell, Effort.
 - Modus, Modell und Effort sind Dropdowns, jeder Wert mit eigener Farbe.
-- Echtes Claude Code im Terminal.
+- Reiter über dem Terminal:
+  - Terminal: echtes Claude Code.
+  - Chat: deine Nachrichten und Claudes letzte Antwort je Runde, mit Kopierknopf.
+  - Befehle: Shell-Befehle mit Ergebnis, Fehler rot.
+  - Agents: Subagenten der Session mit Zustand. Klick zeigt den Auftrag und die Reiter Log und Befehle des Agenten.
+  - Log: alles, was Claude zwischendurch schreibt.
+- Quelle der Reiter ist Claudes Verlauf unter `~/.claude/projects`. Das Eingabefeld bleibt in jedem Reiter unten.
+- Zeigt Claude eine Rückfrage oder Auswahl, springt die Ansicht aufs Terminal und danach zurück.
 - Eigenes Eingabefeld statt Claudes Eingabezeile. Claudes eigene Zeile nimmt keinen Text mehr an, auch kein Diktat.
   - Enter sendet, Shift+Enter macht eine neue Zeile.
   - `/` schlägt alle Befehle der Session vor, auch Skills, Plugins und MCP, mit Beschreibung.
@@ -44,7 +82,19 @@ Projekte als Karten, Sessions mit Status, echtes Claude Code im Terminal, danebe
   - Pfeil hoch holt frühere Eingaben, Pfeil links im leeren Feld führt zurück zum Projekt.
   - `!befehl` läuft als Shell-Befehl wie in Claude Code.
   - Esc unterbricht Claude, Shift+Tab schaltet den Modus, Ctrl+O, Ctrl+T und Ctrl+B gehen an Claude.
-- Bei Claudes Dialogen (Freigaben, Fragen, Auswahl) geht die Tastatur nach einer Sekunde ins Terminal.
+- Rückfragen per Klick: Freigaben, Auswahlfragen und Plan-Freigaben erscheinen als Karte über dem Eingabefeld.
+  - Freigabe: Erlauben oder Ablehnen, mit optionaler Rückmeldung.
+  - Auswahlfrage: Optionen mit Haken oder eigene Antwort.
+  - Plan: Edits automatisch, Edits einzeln oder weiter planen.
+  - „Im Terminal“ gibt die Frage an Claudes eigenen Dialog zurück.
+  - Ohne App, nach 15 Minuten oder bei Abbruch zeigt Claude Code seinen eigenen Dialog. Nie ein stilles Erlauben.
+- Auswahldialoge von Claude (etwa „Do you want to proceed? 1. Yes 2. No“) erscheinen als eigene Karte. Ein Klick drückt die passende Taste im Terminal.
+  - „Im Terminal“ zeigt den Dialog im Original.
+  - Dialoge ohne erkennbare Auswahl öffnen den Reiter Terminal.
+
+![Auswahldialog als Karte](docs/bilder/dialog-karte.png)
+
+![Rückfrage als Karte](docs/bilder/rueckfrage-fenster.png)
 
 ![Dropdowns für Modus, Modell und Effort](docs/bilder/dropdowns.png)
 ![Eigenes Rechtsklick-Menü](docs/bilder/menue.png)
@@ -52,6 +102,7 @@ Projekte als Karten, Sessions mit Status, echtes Claude Code im Terminal, danebe
 **Panel rechts**
 - 6 Blöcke: Selbst entschieden, Entscheidung zu treffen, Unklarheiten / Ungeprüft, Ausstehende Fragen, ToDo, ToDo AI.
 - Klick auf einen Punkt hakt ihn ab und öffnet ein Antwortfeld.
+- Schnell-Knöpfe je Block: Optionen a, b als Knöpfe, Ja und Nein bei Ja-Nein-Fragen, Passt oder Einspruch, Jetzt prüfen, Erledigt, Jetzt erledigen. Ein zweiter Klick nimmt die Wahl zurück.
 - Haken und Antworten hängt das Eingabefeld beim Senden sichtbar als JSON an die Nachricht.
 - Vor dem Senden zeigt das Eingabefeld, wie viele Antworten mitgehen.
 - Unten: Start, Ende, Aktivzeit (nur solange das Fenster vorne ist), Claude-Zeit.
@@ -59,8 +110,8 @@ Projekte als Karten, Sessions mit Status, echtes Claude Code im Terminal, danebe
 ## Voraussetzungen
 
 - macOS 13 oder neuer
-- Swift aus den Command Line Tools (`xcode-select --install`), Xcode ist nicht nötig
-- Claude Code im `PATH`
+- Swift aus den Command Line Tools (`xcode-select --install`), Xcode ist nicht nötig. Für die fertige App entfällt das.
+- Claude Code 2.1.287 oder neuer im `PATH` (ab dieser Version laden Mods)
 
 ## Bauen und starten
 
@@ -70,53 +121,20 @@ open "dist/The Orchestrator.app"
 ```
 
 Das Skript baut die App, zeichnet die Bilder in `docs/bilder` neu und erzeugt das App-Icon.
+`zsh werkzeuge/release.sh` baut ohne neue Bilder und packt `dist/The-Orchestrator-<VERSION>.zip` für die Releases. Es zeigt Pfad und SHA-256 und lädt nichts hoch.
 
 Tasten: Cmd+0 Projekte, Cmd+N Ordner hinzufügen, Cmd+T neuer Tab, Ctrl+Tab nächster Tab.
 
 ## Einrichten
 
-The Orchestrator braucht zwei kleine Brücken in Claude Code. Beide liegen in `bruecke/`.
+The Orchestrator braucht zwei kleine Brücken in Claude Code. Beide liegen in `bruecke/`, `werkzeuge/einrichten.sh` richtet sie ein. Von Hand:
 
-**1. Statusline** liefert Modell, Effort, Kontext, Limits und Sessionzeiten.
+- **Statusline** liefert Modell, Effort, Kontext, Limits und Sessionzeiten: `"statusLine": { "type": "command", "command": "python3 -I /pfad/zu/bruecke/statusline.py" }` in `~/.claude/settings.json`.
+- **Mod `session-pane`** meldet den Berechtigungsmodus und die Befehlsliste, führt die Dropdowns aus und hängt die Panel-Antworten an den Prompt: `claude plugin marketplace add /pfad/zu/bruecke`, dann `claude plugin install session-pane@the-orchestrator`. Für eine einzelne Session: `claude --plugin-dir /pfad/zu/bruecke/session-pane`.
+- Ohne The Orchestrator zeigt der Mod dasselbe Panel als Pane im normalen Terminal.
 
-```json
-"statusLine": { "type": "command", "command": "python3 -I /pfad/zu/the-orchestrator/bruecke/statusline.py" }
-```
-
-**2. Mod `session-pane`** meldet den Berechtigungsmodus und die Befehlsliste, führt die Dropdowns aus und hängt die Panel-Antworten an den Prompt.
-
-```
-claude --plugin-dir /pfad/zu/the-orchestrator/bruecke/session-pane
-```
-
-Dauerhaft über `CLAUDE_CODE_PLUGIN_DIRS` in `~/.claude/settings.json` (Abschnitt `env`).
-Ohne The Orchestrator zeigt der Mod dasselbe Panel als Pane im normalen Terminal.
-
-**3. Notizdatei**: Claude schreibt die 6 Blöcke nach `~/.claude/notizen/<session-id>.md`.
-Am einfachsten über eine Anweisung im Output-Style oder in `CLAUDE.md`. Die Blocknamen bestimmen die Kachelfarbe, zum Beispiel:
-
-```
-Selbst entschieden:
-- Login-Formular nutzt die vorhandene Validierung
-  - Folge: kein neues Paket nötig
-
-Entscheidung zu treffen:
-- Passwort-Regeln verschärfen?
-
-Ungeprüft:
-- keine
-
-Ausstehende Fragen:
-- Welche Sprache zuerst übersetzen?
-
-ToDo:
-- Texte freigeben
-
-ToDo AI:
-- Screenshots erneuern
-```
-
-Unterpunkte mit zwei Leerzeichen erscheinen als Details. Farbcodes wie `&4` am Zeilenanfang werden ignoriert.
+**Notizdatei**: Claude schreibt die 6 Blöcke nach `~/.claude/notizen/<session-id>.md`. Dafür braucht Claude eine Anweisung in `~/.claude/CLAUDE.md` oder im Output-Style. Vorlage: [bruecke/notizdatei-anleitung.md](bruecke/notizdatei-anleitung.md).
+Die Blocknamen bestimmen die Kachelfarbe. Unterpunkte mit zwei Leerzeichen erscheinen als Details. Farbcodes wie `&4` am Zeilenanfang werden ignoriert.
 
 ## Wie die Teile zusammenspielen
 
@@ -152,7 +170,8 @@ LEITSTAND_PROBE=/tmp/probe.png LEITSTAND_START=session .build/debug/Leitstand "<
 
 - Verlaufssuche (Ctrl+R) und externer Editor (Ctrl+G) im Eingabefeld
 - Mitteilung von macOS, sobald eine Session auf Antwort wartet
-- Sessions umbenennen, stoppen und archivieren in der Projektansicht
+- Einstellungsmenü mit allen Einstellungen von Claude Code und ihren Standardwerten
+- Startdialog für neue Sessions mit Modell, Effort, Modus und Name
 - Diff-Ansicht je Session
 
 ## Lizenz

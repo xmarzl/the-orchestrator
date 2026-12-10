@@ -205,7 +205,7 @@ struct BlockAnsicht: View {
             if offen {
                 VStack(spacing: 6) {
                     ForEach(Array(b.punkte.enumerated()), id: \.element.id) { i, p in
-                        PunktKarte(s: s, p: p, nr: i + 1, farbe: farbe)
+                        PunktKarte(s: s, p: p, c: b.c, nr: i + 1, farbe: farbe)
                     }
                 }
                 .padding(8)
@@ -220,12 +220,30 @@ struct BlockAnsicht: View {
 struct PunktKarte: View {
     @ObservedObject var s: Sitzung
     let p: Punkt
+    let c: String
     let nr: Int
     let farbe: Color
 
     var stand: String? { s.rueck.haken[p.k] }
     var gewaehlt: Bool { s.wahl == p.k }
     var antwort: String { s.rueck.antworten[p.k] ?? "" }
+    var knoepfe: [Knopf] { Bloecke.knoepfe(c, p) }
+    // Optionen stehen als Knöpfe da, ihre Detailzeilen nicht noch einmal als Text.
+    var details: [String] { c == "1" && !p.optionen.isEmpty ? p.ohneOptionen : p.d }
+    // Ist die Antwort genau ein Schnell-Knopf, zeigt der Knopf sie. Das Feld kommt bei eigenem Text.
+    var feldZeigen: Bool {
+        if gewaehlt { return true }
+        let a = antwort.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !a.isEmpty && !knoepfe.contains { !$0.feld && $0.antwort == a }
+    }
+
+    func knopfDruck(_ kn: Knopf) {
+        // Ein Feld mit Tastatur gibt sie ans Terminal zurück: sonst schreibt der nächste Tastendruck den alten Text zurück.
+        if !kn.feld, let w = NSApp.keyWindow, w.firstResponder is AntwortText {
+            NotificationCenter.default.post(name: .leitstandFokusTerminal, object: w)
+        }
+        s.knopf(p.k, kn, knoepfe)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -239,7 +257,7 @@ struct PunktKarte: View {
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundColor(Farbe.text)
                             .fixedSize(horizontal: false, vertical: true)
-                        ForEach(Array(p.d.enumerated()), id: \.offset) { _, d in
+                        ForEach(Array(details.enumerated()), id: \.offset) { _, d in
                             Text(d).font(.system(size: 12)).foregroundColor(Farbe.leise)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
@@ -259,7 +277,19 @@ struct PunktKarte: View {
             .buttonStyle(.plain)
             .focusable(false)
 
-            if gewaehlt || !antwort.isEmpty {
+            if !knoepfe.isEmpty {
+                let an = s.gewaehlt(p.k, knoepfe)
+                let reihe = ForEach(knoepfe) { kn in
+                    SchnellKnopf(s: s, id: p.k + "|" + kn.titel, titel: kn.titel, an: an == kn, farbe: farbe, c: c) { knopfDruck(kn) }
+                }
+                Group {
+                    // Optionen untereinander (lange Texte), sonst nebeneinander.
+                    if c == "1" { VStack(alignment: .leading, spacing: 5) { reihe } } else { HStack(spacing: 6) { reihe } }
+                }
+                .padding(.leading, 26)
+            }
+
+            if feldZeigen {
                 AntwortFeld(text: Binding(get: { antwort }, set: { s.antwort(p.k, $0) }), fokus: gewaehlt)
                     .padding(.leading, 26)
             }
@@ -272,6 +302,41 @@ struct PunktKarte: View {
         )
         .clipShape(RoundedRectangle(cornerRadius: 8))
         .opacity(stand == "gesendet" ? 0.6 : 1)
+    }
+}
+
+// Kleiner Knopf in der Farbe des Blocks. Gewählt: voll eingefärbt mit Haken.
+struct SchnellKnopf: View {
+    @ObservedObject var s: Sitzung
+    let id: String
+    let titel: String
+    let an: Bool
+    let farbe: Color
+    let c: String
+    let aktion: () -> Void
+    var drueber: Bool { s.knopfHover == id }
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 5) {
+            if an { Image(systemName: "checkmark").font(.system(size: 9, weight: .heavy)) }
+            Text(titel)
+                .font(.system(size: 12, weight: an ? .bold : .medium))
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .foregroundColor(an && Farbe.hellAufDunkel.contains(c) ? .white : Farbe.text)
+        .padding(.horizontal, 9).padding(.vertical, 4)
+        .frame(minHeight: 24)
+        .background(an ? farbe : farbe.opacity(drueber ? 0.34 : 0.16))
+        .overlay(
+            RoundedRectangle(cornerRadius: 6)
+                .stroke(an ? Farbe.text.opacity(0.8) : farbe.opacity(0.75), lineWidth: an ? 1.2 : 1)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 6))
+        .contentShape(Rectangle())
+        .onTapGesture(perform: aktion)
+        .onHover { drin in s.knopfHover = drin ? id : (s.knopfHover == id ? nil : s.knopfHover) }
+        .focusable(false)
     }
 }
 
@@ -320,18 +385,32 @@ struct AntwortFeld: NSViewRepresentable {
         t.layer?.borderWidth = 1.5
         t.layer?.borderColor = NSColor(calibratedRed: 0.36, green: 0.55, blue: 0.94, alpha: 1).cgColor
         t.delegate = context.coordinator
-        if fokus {
-            DispatchQueue.main.async {
-                t.window?.makeFirstResponder(t)
-                t.setSelectedRange(NSRange(location: (t.string as NSString).length, length: 0))
-            }
-        }
+        context.coordinator.getippt = text
+        context.coordinator.fokusVorher = fokus
+        if fokus { fokussieren(t) }
         return t
     }
 
+    func fokussieren(_ t: AntwortText) {
+        DispatchQueue.main.async {
+            t.window?.makeFirstResponder(t)
+            t.setSelectedRange(NSRange(location: (t.string as NSString).length, length: 0))
+        }
+    }
+
     func updateNSView(_ t: AntwortText, context: Context) {
-        context.coordinator.eltern = self
-        if t.string != text, t.window?.firstResponder !== t { t.string = text }
+        let k = context.coordinator
+        k.eltern = self
+        // Änderung von außen (Schnell-Knopf) gilt auch, während das Feld die Tastatur hat. Getippter Text kommt als `getippt` zurück.
+        if t.string != text, t.window?.firstResponder !== t || text != k.getippt {
+            t.string = text
+            k.getippt = text
+            t.setSelectedRange(NSRange(location: (text as NSString).length, length: 0))
+            t.invalidateIntrinsicContentSize()
+        }
+        // Erneuter Klick auf einen Punkt mit stehendem Feld: Tastatur wieder hinein.
+        if fokus, !k.fokusVorher { fokussieren(t) }
+        k.fokusVorher = fokus
     }
 
     func sizeThatFits(_ vorschlag: ProposedViewSize, nsView t: AntwortText, context: Context) -> CGSize? {
@@ -341,10 +420,13 @@ struct AntwortFeld: NSViewRepresentable {
 
     final class Koordinator: NSObject, NSTextViewDelegate {
         var eltern: AntwortFeld
+        var getippt = ""
+        var fokusVorher = false
         init(_ e: AntwortFeld) { eltern = e }
 
         func textDidChange(_ n: Notification) {
             if let t = n.object as? NSTextView {
+                getippt = t.string
                 eltern.text = t.string
                 t.invalidateIntrinsicContentSize()
             }

@@ -35,10 +35,22 @@ public enum ClaudeAufruf {
 
     // Neue Hintergrund-Session im Ordner starten (oder eine beendete fortsetzen). Liefert die volle Session-ID.
     // Hintergrund-Sessions überleben einen Neustart der App und stehen in `claude agents`.
+    // Claude startet in einem noch nicht vertrauten Ordner keine Hintergrund-Session. Dann ist das hier wahr.
+    nonisolated(unsafe) public static var nichtVertraut = false
+
+    public static var testArgumente: String {
+        let env = ProcessInfo.processInfo.environment
+        return (env["LEITSTAND_TESTMODELL"] != nil ? "--model haiku --effort low " : "")
+            + (env["LEITSTAND_TESTMODUS"].map { "--permission-mode \($0) " } ?? "")
+    }
+
     public static func hintergrund(ordner: String, fortsetzen id: String? = nil) -> (kurz: String, voll: String)? {
         // Für Tests: LEITSTAND_TESTMODELL=1 startet mit Haiku und niedrigem Effort.
-        let test = ProcessInfo.processInfo.environment["LEITSTAND_TESTMODELL"] != nil ? ["--model", "haiku", "--effort", "low"] : []
+        let modell = ProcessInfo.processInfo.environment["LEITSTAND_TESTMODELL"] != nil ? ["--model", "haiku", "--effort", "low"] : []
+        let modus = ProcessInfo.processInfo.environment["LEITSTAND_TESTMODUS"].map { ["--permission-mode", $0] } ?? []
+        let test = modell + modus
         let aus = String(decoding: ausfuehren(["--bg"] + test + (id.map { ["--resume", $0] } ?? []), ordner: ordner), as: UTF8.self)
+        nichtVertraut = aus.contains("Workspace not trusted")
         guard let r = aus.range(of: "claude attach "), let kurz = aus[r.upperBound...].split(whereSeparator: { $0 == " " || $0 == "\n" }).first else { return nil }
         let k = String(kurz)
         if let id, id.hasPrefix(k) { return (k, id) }

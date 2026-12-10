@@ -7,7 +7,57 @@ public struct Punkt: Identifiable, Equatable {
     public let k: String      // stabiler Schlüssel: Blockcode + Text
     public let t: String      // Titelzeile
     public let d: [String]    // Detailzeilen
+    public let optionen: [Option]      // Detailzeilen der Form „a) …“ oder „a: …“
+    public let ohneOptionen: [String]  // Detailzeilen ohne die Optionen
     public var id: String { k }
+
+    public init(k: String, t: String, d: [String]) {
+        self.k = k
+        self.t = t
+        self.d = d
+        var o: [Option] = []
+        var rest: [String] = []
+        for z in d {
+            if let x = Option(zeile: z) { o.append(x) } else { rest.append(z) }
+        }
+        optionen = o
+        ohneOptionen = rest
+    }
+}
+
+public struct Option: Equatable {
+    public let marke: String   // a, b, c …
+    public let text: String
+    public var antwort: String { "\(marke)) \(text)" }
+
+    init?(zeile: String) {
+        guard let r = zeile.range(of: "^\\(?([A-Za-z])\\s*[):]\\s*(\\S.*)$", options: .regularExpression) else { return nil }
+        let z = String(zeile[r])
+        let marke = z.drop(while: { $0 == "(" }).prefix(1)
+        guard let trenner = z.firstIndex(where: { $0 == ")" || $0 == ":" }) else { return nil }
+        self.marke = String(marke)
+        text = z[z.index(after: trenner)...].trimmingCharacters(in: .whitespaces)
+    }
+}
+
+// Schnell-Knopf unter einem Punkt: eine fertige Antwort mit einem Klick.
+public struct Knopf: Equatable, Identifiable {
+    public let titel: String
+    public let antwort: String   // Antwort oder ihr Anfang, eigener Text folgt dahinter
+    public let feld: Bool        // öffnet dazu das Antwortfeld
+    public var id: String { titel }
+    public init(_ titel: String, _ antwort: String, feld: Bool = false) {
+        self.titel = titel
+        self.antwort = antwort
+        self.feld = feld
+    }
+
+    // Die Antwort beginnt mit dem Knopftext, danach höchstens Leerraum und eigener Text.
+    public static func beginnt(_ a: String, _ anfang: String) -> Bool {
+        guard a.hasPrefix(anfang) else { return false }
+        guard let n = a.dropFirst(anfang.count).first else { return true }
+        return n.isWhitespace
+    }
 }
 
 public struct Block: Identifiable, Equatable {
@@ -30,6 +80,30 @@ public enum Bloecke {
 
     // Diese Blöcke klappen von selbst auf, sobald sie Punkte haben: sie warten auf eine Antwort.
     public static let wartenAufAntwort: Set<String> = ["1", "2"]
+
+    // Schnell-Knöpfe je Block. Entscheidungen bekommen ihre Optionen, Fragen mit „?“ Ja und Nein.
+    public static func knoepfe(_ c: String, _ p: Punkt) -> [Knopf] {
+        switch c {
+        case "1": return p.optionen.map { Knopf($0.antwort, $0.antwort) }
+        case "4": return [Knopf("Passt", "Bestätigt."), Knopf("Einspruch", "Einspruch:", feld: true)]
+        case "6": return [Knopf("Jetzt prüfen", "Bitte jetzt prüfen und klären.")]
+        case "2":
+            // Optionen a)/b) haben Vorrang. Ja/Nein nur bei Ja-Nein-Fragen, nicht bei W-Fragen („Welche …?“).
+            if !p.optionen.isEmpty { return p.optionen.map { Knopf($0.antwort, $0.antwort) } }
+            return p.t.hasSuffix("?") && !istWFrage(p.t) ? [Knopf("Ja", "Ja."), Knopf("Nein", "Nein.")] : []
+        case "5": return [Knopf("Erledigt", "Erledigt.")]
+        case "3": return [Knopf("Jetzt erledigen", "Bitte jetzt erledigen.")]
+        default: return []
+        }
+    }
+
+    static let wWoerter: Set<String> = ["wer", "wen", "wem", "wessen", "was", "welche", "welcher", "welches", "welchen", "welchem",
+                                        "wie", "wann", "wo", "woher", "wohin", "warum", "wieso", "weshalb", "womit", "wofür", "worüber", "wozu"]
+
+    public static func istWFrage(_ t: String) -> Bool {
+        let erstes = t.lowercased().split(whereSeparator: { !$0.isLetter }).first.map(String.init) ?? ""
+        return wWoerter.contains(erstes)
+    }
 
     static func trifft(_ muster: String, _ text: String) -> Bool {
         text.range(of: muster, options: [.regularExpression, .caseInsensitive]) != nil
@@ -86,7 +160,15 @@ public enum Bloecke {
 public struct Rueckmeldung: Codable, Equatable {
     public var haken: [String: String] = [:]      // "an" = abgehakt, "gesendet" = ging an Claude
     public var antworten: [String: String] = [:]
+    public var gesendet: [String: String] = [:]   // schon gesendete Antwort eines wieder geöffneten Punkts
     public init() {}
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        haken = try c.decodeIfPresent([String: String].self, forKey: .haken) ?? [:]
+        antworten = try c.decodeIfPresent([String: String].self, forKey: .antworten) ?? [:]
+        gesendet = try c.decodeIfPresent([String: String].self, forKey: .gesendet) ?? [:]
+    }
 
     public static func lesen(_ pfad: String) -> Rueckmeldung {
         guard let d = FileManager.default.contents(atPath: pfad),
@@ -107,6 +189,7 @@ public struct Rueckmeldung: Codable, Equatable {
         var r = self
         r.haken = haken.filter { da.contains($0.key) }
         r.antworten = antworten.filter { da.contains($0.key) }
+        r.gesendet = gesendet.filter { da.contains($0.key) }
         return r
     }
 }

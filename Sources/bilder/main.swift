@@ -5,6 +5,39 @@ import Kern
 // Zeichnet die Ansichten offscreen als PNG (kein Fenster, kein Fokus) und prüft den Parser.
 // Alle Daten sind erfunden: keine echten Projekte, Sessions oder Pfade.
 // Aufruf: bilder <zielordner>
+//         bilder --mitschrift <verlauf.jsonl> [<subagents-ordner>]   Parser an einem echten Verlauf prüfen, nur Zählung, keine Bilder
+
+if CommandLine.arguments.count > 2, CommandLine.arguments[1] == "--mitschrift" {
+    let a = CommandLine.arguments
+    let t0 = Date()
+    let d = MitschriftDatei(pfad: a[2])
+    d.nachladen()
+    let ruhe = d.ruhePruefen()
+    let l = d.leser
+    let ms = Int(Date().timeIntervalSince(t0) * 1000)
+    let werkzeuge = Dictionary(grouping: l.befehle, by: \.werkzeug).mapValues(\.count).sorted { $0.value > $1.value }
+    print("verlauf: abMitte=\(d.abMitte) dauer=\(ms)ms laeuft=\(l.laeuft) ruheAbgeschlossen=\(ruhe)")
+    print("chat=\(l.chat.count) (nutzer=\(l.chat.filter(\.vonNutzer).count) claude=\(l.chat.filter { !$0.vonNutzer }.count))")
+    print("log=\(l.log.count) (claude=\(l.log.filter { !$0.vonNutzer }.count))")
+    print("befehle=\(l.befehle.count) shell=\(l.befehle.filter(\.istShell).count) fehler=\(l.befehle.filter(\.fehler).count) offen=\(l.offeneBefehle)")
+    print("werkzeuge=\(werkzeuge.prefix(8).map { "\($0.key):\($0.value)" }.joined(separator: " "))")
+    // Nachladen ohne neue Bytes ändert nichts.
+    precondition(!d.nachladen(), "zweites Nachladen ohne Änderung")
+    if a.count > 3 {
+        let fm = FileManager.default
+        for n in ((try? fm.contentsOfDirectory(atPath: a[3])) ?? []).sorted() where n.hasPrefix("agent-") && n.hasSuffix(".jsonl") {
+            let s = MitschriftDatei(pfad: "\(a[3])/\(n)", nebenlinie: true)
+            s.nachladen()
+            let metaPfad = "\(a[3])/\(n.dropLast(6)).meta.json"
+            let meta = fm.contents(atPath: metaPfad).flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] } ?? [:]
+            let k: (auftrag: String?, start: Date?) = s.abMitte ? s.kopf() : (nil, nil)
+            let geaendert = (try? fm.attributesOfItem(atPath: s.pfad)[.modificationDate]) as? Date
+            let info = AgentInfo(id: String(n.dropFirst(6).dropLast(6)), meta: meta, leser: s.leser, auftrag: k.auftrag, start: k.start, geaendert: geaendert)
+            print("agent \(info.id.prefix(8)): zustand=\(info.zustand.rawValue) typ=\(info.typ) modell=\(info.modell) auftrag=\(info.auftrag.count)Z log=\(info.log.count) befehle=\(info.befehle.count) meta=\(!meta.isEmpty)")
+        }
+    }
+    exit(0)
+}
 
 let ziel = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "docs/bilder"
 try? FileManager.default.createDirectory(atPath: ziel, withIntermediateDirectories: true)
@@ -20,6 +53,10 @@ let notiz = """
 &1- Passwort-Regeln verschärfen?
 &1  - a) ja: mindestens 12 Zeichen
 &1  - b) nein: bisherige Regel bleibt
+&1- Wo liegen die Sicherungen?
+&1  - Kosten: etwa gleich
+&1  - a: lokal auf dem Server
+&1  - (b) beim Hoster, verschlüsselt
 
 &2Ausstehende Fragen:
 &2- Soll „Angemeldet bleiben“ standardmäßig an sein?
@@ -40,7 +77,7 @@ let notiz = """
 // Selbsttest des Parsers.
 let b = Bloecke.lesen(notiz)
 precondition(b.map(\.titel) == ["Selbst entschieden", "Entscheidung zu treffen", "Unklarheiten / Ungeprüft", "Ausstehende Fragen", "ToDo", "ToDo AI"])
-precondition(b.map { $0.punkte.count } == [3, 1, 1, 2, 1, 1], "Punktzahl je Block: \(b.map { $0.punkte.count })")
+precondition(b.map { $0.punkte.count } == [3, 2, 1, 2, 1, 1], "Punktzahl je Block: \(b.map { $0.punkte.count })")
 precondition(b[0].punkte[0].d == ["Folge: kein neues Paket nötig"])
 precondition(b[1].punkte[0].d.count == 2)
 precondition(Zeit.dauer(sekunden: 26 * 3600 + 5 * 60) == "01:02:05")
@@ -49,7 +86,74 @@ precondition(Zeit.epoche(NSNumber(value: 12)) == 12)
 var r = Rueckmeldung()
 r.haken = ["weg": "an", b[3].punkte[0].k: "an"]
 precondition(r.gestutzt(auf: b).haken.count == 1)
-print("Selbsttest 8/8 grün")
+var geprueft = 8
+func pruefe(_ ok: Bool, _ was: String) {
+    precondition(ok, was)
+    geprueft += 1
+}
+
+// Optionen in Entscheidungen: „a) …“, „a: …“, „(a) …“. Andere Detailzeilen bleiben Text.
+let e1 = b[1].punkte[0], e2 = b[1].punkte[1]
+pruefe(e1.optionen.map(\.antwort) == ["a) ja: mindestens 12 Zeichen", "b) nein: bisherige Regel bleibt"], "Optionen a) b)")
+pruefe(e1.ohneOptionen.isEmpty && e1.d.count == 2, "Optionszeilen nicht doppelt")
+pruefe(e2.optionen.map(\.antwort) == ["a) lokal auf dem Server", "b) beim Hoster, verschlüsselt"], "Optionen a: (b)")
+pruefe(e2.ohneOptionen == ["Kosten: etwa gleich"], "Detail ohne Option bleibt")
+pruefe(b[0].punkte[0].optionen.isEmpty, "„Folge: …“ ist keine Option")
+pruefe(Bloecke.lesen("Entscheidung zu treffen:\n- Ort?\n  - Zeitplan: offen\n  - ab: Montag\n")[1].punkte[0].optionen.isEmpty, "nur ein Buchstabe ist eine Marke")
+pruefe(Bloecke.knoepfe("1", e1).map(\.titel) == ["a) ja: mindestens 12 Zeichen", "b) nein: bisherige Regel bleibt"], "Knöpfe Entscheidung")
+pruefe(Bloecke.knoepfe("2", b[3].punkte[0]).map(\.titel) == ["Ja", "Nein"], "Ja/Nein bei ?")
+pruefe(Bloecke.knoepfe("2", Bloecke.lesen("Ausstehende Fragen:\n- Farbe für den Knopf nennen\n")[3].punkte[0]).isEmpty, "kein Ja/Nein ohne ?")
+pruefe(Bloecke.knoepfe("4", b[0].punkte[0]).map(\.titel) == ["Passt", "Einspruch"], "Knöpfe Selbst entschieden")
+pruefe(Knopf.beginnt("Ja. Aber später", "Ja.") && !Knopf.beginnt("Jahre", "Ja") && Knopf.beginnt("Ja.", "Ja."), "Anfang einer Antwort")
+
+// Knöpfe und Haken ohne Datei (leere Session-ID schreibt nichts).
+let t = Sitzung(fenster: "test", ordner: "/tmp", sessionID: "")
+t.bloecke = b
+let ok = Bloecke.knoepfe("1", e1)
+t.knopf(e1.k, ok[0], ok)
+pruefe(t.rueck.haken[e1.k] == "an" && t.rueck.antworten[e1.k] == "a) ja: mindestens 12 Zeichen", "Option wählen")
+pruefe(t.panelJSON()?.contains("\"antwort\": \"a) ja: mindestens 12 Zeichen\"") == true, "Option im JSON")
+t.knopf(e1.k, ok[1], ok)
+pruefe(t.rueck.antworten[e1.k] == "b) nein: bisherige Regel bleibt" && t.gewaehlt(e1.k, ok) == ok[1], "Option wechseln")
+t.antwort(e1.k, "b) nein: bisherige Regel bleibt\nGilt erst ab Januar")
+t.knopf(e1.k, ok[0], ok)
+pruefe(t.rueck.antworten[e1.k] == "a) ja: mindestens 12 Zeichen\nGilt erst ab Januar", "eigener Text bleibt beim Wechsel")
+t.knopf(e1.k, ok[0], ok)
+pruefe(t.rueck.antworten[e1.k] == "Gilt erst ab Januar" && t.rueck.haken[e1.k] == "an", "Option zurück, Text bleibt")
+t.antwort(e1.k, "")
+t.knopf(e1.k, ok[1], ok)
+t.knopf(e1.k, ok[1], ok)
+pruefe(t.rueck.haken[e1.k] == nil && t.rueck.antworten[e1.k] == nil, "zweiter Klick nimmt die Option zurück")
+
+let s1 = b[0].punkte[1], sk = Bloecke.knoepfe("4", s1)
+t.knopf(s1.k, sk[0], sk)
+pruefe(t.panelJSON()?.contains("\"antwort\": \"Bestätigt.\"") == true, "Passt")
+t.alleGesendet()
+pruefe(t.rueck.haken[s1.k] == "gesendet" && t.panelJSON() == nil, "nach dem Senden nichts offen")
+t.klick(s1.k)
+pruefe(t.rueck.haken[s1.k] == "an" && t.wahl == s1.k, "gesendeten Punkt öffnen")
+t.klick(s1.k)
+pruefe(t.rueck.haken[s1.k] == "gesendet" && t.rueck.antworten[s1.k] == "Bestätigt." && t.wahl == nil, "zu ohne Änderung: wieder gesendet")
+t.knopf(s1.k, sk[1], sk)
+pruefe(t.rueck.antworten[s1.k] == "Einspruch: " && t.wahl == s1.k && t.gewaehlt(s1.k, sk) == sk[1], "Einspruch öffnet das Feld")
+t.knopf(s1.k, sk[1], sk)
+pruefe(t.rueck.haken[s1.k] == "gesendet" && t.rueck.antworten[s1.k] == "Bestätigt." && t.wahl == nil, "Einspruch zurück: wieder gesendet")
+t.knopf(s1.k, sk[0], sk)
+pruefe(t.rueck.haken[s1.k] == "gesendet", "gewählter Knopf am gesendeten Punkt ändert nichts")
+
+let f1 = b[3].punkte[1]
+t.klick(f1.k)
+t.klick(f1.k)
+pruefe(t.rueck.haken[f1.k] == nil, "Klick auf und zu ohne Text: offen")
+t.klick(f1.k)
+t.antwort(f1.k, "Zuerst Englisch")
+t.klick(f1.k)
+pruefe(t.rueck.haken[f1.k] == "an" && t.rueck.antworten[f1.k] == "Zuerst Englisch" && t.wahl == nil, "zu mit Text: Entwurf bleibt")
+
+let alt = try JSONDecoder().decode(Rueckmeldung.self, from: Data("{\"haken\":{\"x\":\"gesendet\"}}".utf8))
+pruefe(alt.haken == ["x": "gesendet"] && alt.antworten.isEmpty && alt.gesendet.isEmpty, "alte Datei ohne neue Felder")
+precondition(Bloecke.istWFrage("Welche Sprache zuerst übersetzen?") && !Bloecke.istWFrage("Soll der Knopf grün sein?"), "W-Frage")
+print("Selbsttest \(geprueft)/\(geprueft) grün")
 
 let s = Sitzung(fenster: "bild", ordner: "/tmp", sessionID: "3f9c2a71-5b8e-4d2c-9a1f-7e6b0c4d2e18")
 s.modus = "bypassPermissions"
@@ -61,8 +165,17 @@ s.balken = [
 ]
 s.bloecke = b
 s.aufgeklappt = ["4", "1", "2"]
-s.rueck.haken = [b[0].punkte[0].k: "gesendet", b[3].punkte[0].k: "an"]
-s.rueck.antworten = [b[3].punkte[0].k: "Ja, an. Die meisten melden sich vom eigenen Gerät an."]
+s.rueck.haken = [
+    b[0].punkte[0].k: "gesendet", b[0].punkte[1].k: "an", b[0].punkte[2].k: "an",
+    b[1].punkte[0].k: "an", b[3].punkte[0].k: "an", b[5].punkte[0].k: "an",
+]
+s.rueck.antworten = [
+    b[0].punkte[0].k: "Bestätigt.", b[0].punkte[1].k: "Bestätigt.",
+    b[0].punkte[2].k: "Einspruch: lieber nacheinander, die Tests teilen sich eine Datenbank",
+    b[1].punkte[0].k: "b) nein: bisherige Regel bleibt",
+    b[3].punkte[0].k: "Ja. Die meisten melden sich vom eigenen Gerät an.",
+    b[5].punkte[0].k: "Bitte jetzt erledigen.",
+]
 s.start = 1796727412
 s.ende = 1796735584
 s.claudeSek = 1511
@@ -155,10 +268,225 @@ png(HStack(alignment: .top, spacing: 12) {
 }.padding(12), 630, 210, "dropdowns")
 png(UebersichtAnsicht(pr), 1100, 420, "karten")
 png(RechteSpalte(s, pr), 450, 900, "rechts")
+// Alle 6 Blöcke offen: Knöpfe je Block, gewählte Option, Passt, Einspruch mit Feld, Ja mit eigenem Text.
+s.aufgeklappt = Set(b.map(\.c))
+png(PanelAnsicht(s), 450, 1330, "knoepfe")
+s.aufgeklappt = ["4", "1", "2"]
 let menue = pr.menue(fuer: pr.sessions[0], pfad: web)
 png(Menue.vorschau(menue, offen: menue[2].id).padding(12), 500, 200, "menue")
 pr.offen = web
 png(UebersichtAnsicht(pr), 1100, 420, "projekt")
+
+// Schnellsuche (Cmd+K) über der Projektansicht: leer, mit Suchtext, mit ausgeblendeten Sessions.
+let ps = Projekte(reihenfolge: ["\(basis)/website-relaunch", "\(basis)/mobile-app", "\(basis)/blog-system", "\(basis)/data-pipeline"])
+let mob = "\(basis)/mobile-app", blog = "\(basis)/blog-system"
+ps.setzen(pr.sessions + [
+    AgentSession(id: "b3", kurz: "b3e17c40", name: "Login per Face-ID", cwd: mob, kind: "background", state: "blocked", startedAt: 1796736000),
+    AgentSession(id: "e1", kurz: "e1a90d2f", name: "Kommentare moderieren", cwd: blog, kind: "background", state: "working", startedAt: 1796733000),
+    AgentSession(id: "e2", kurz: "e2c4b871", name: "Logo-Varianten testen", cwd: blog, kind: "background", state: "done", startedAt: 1796725000),
+    AgentSession(id: "f1", kurz: "f1d03a6e", name: "Login-Fehler in Safari", cwd: web, kind: "beendet", state: "beendet", startedAt: 1796650000),
+    AgentSession(id: "f2", kurz: "f27be915", name: "Logdateien aufräumen", cwd: "\(basis)/data-pipeline", kind: "beendet", state: "beendet", startedAt: 1796640000),
+])
+ps.gruppeAnlegen(web)
+ps.benennt = nil
+if let g = ps.gruppen[web]?.first {
+    ps.gruppeAendern(g.id, pfad: web) { $0.name = "Login & Konto" }
+    ps.legen("a1", inGruppe: g.id, pfad: web)
+}
+ps.offen = web
+MainActor.assumeIsolated {
+    let su = Suche(ps)
+    su.zuletzt = ["a3", "e2", "b2"]
+    func sucheBild(_ name: String) {
+        png(ZStack { UebersichtAnsicht(ps); SucheAnsicht(su) }, 1100, 640, name)
+    }
+    sucheBild("suche-leer")
+    ps.ausblenden("e2")
+    ps.ausblenden("a5")
+    su.text = "log"
+    su.wahl = 1
+    sucheBild("suche-text")
+    su.text = ""
+    su.wahl = 0
+    sucheBild("suche-ausgeblendet")
+
+    // Selbsttest der Suche: erster Treffer je Suchtext, Abschnitte, Einblenden.
+    @MainActor func erster(_ t: String) -> String {
+        su.text = t
+        switch su.flach().first?.art {
+        case .session(let s)?, .ausgeblendet(let s)?: return s.id
+        case .projekt(let pfad)?: return pfad
+        case .gruppe(let g, _)?: return g.name
+        case nil: return "-"
+        }
+    }
+    precondition(erster("lsü") == "a1", "Wortanfänge")
+    precondition(erster("uberarb") == "a1", "ohne Umlaut")
+    precondition(erster("b3e1") == "b3", "kurze ID")
+    precondition(erster("mob push") == "b1", "zwei Wörter")
+    precondition(erster("mobile") == mob, "Projekt vor seinen Sessions")
+    precondition(erster("sprint") == "-", "keine Treffer")
+    su.text = "log"
+    precondition(su.abschnitte().map(\.titel) == ["Sessions", "Gruppen", "Beendet", "Projekte", "Ausgeblendet"], "\(su.abschnitte().map(\.titel))")
+    precondition(!su.flach().contains { $0.id == "s:e1" }, "Projektname nur ab Wortanfang")
+    su.text = ""
+    precondition(su.abschnitte().map(\.titel) == ["Wartet", "Zuletzt", "Arbeitet", "Ausgeblendet"])
+    su.nehmen(su.flach().firstIndex { $0.id == "a:e2" } ?? -1)
+    precondition(!ps.ausgeblendet.contains("e2") && ps.ausgeblendet.contains("a5"), "Wieder einblenden")
+
+    // Tasten und Aktionen ohne Fenster: Cmd+K öffnet, Cmd+2 öffnet den zweiten Treffer, Gruppe klappt auf.
+    var geoeffnet = ""
+    var angezeigt: [Bool] = []
+    su.sessionOeffnen = { geoeffnet = "s:" + $0.id }
+    su.projektOeffnen = { geoeffnet = "p:" + $0 }
+    su.anzeigen = { angezeigt.append($0) }
+    @MainActor func cmd(_ z: String) -> Bool {
+        su.taste(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0, windowNumber: 0, context: nil,
+                                  characters: z, charactersIgnoringModifiers: z, isARepeat: false, keyCode: 0)!)
+    }
+    precondition(!cmd("2") && cmd("k") && su.offen && angezeigt == [true], "Cmd+K öffnet, Cmd+2 nur bei offener Suche")
+    su.zuletzt = ["a3", "e2", "b2"]
+    precondition(cmd("2") && geoeffnet == "s:a1" && !su.offen && angezeigt == [true, false], "Cmd+2 = zweiter Treffer der Leerliste")
+    if let g = ps.gruppen[web]?.first { ps.gruppeAendern(g.id, pfad: web) { $0.zu = true } }
+    su.text = "konto"
+    su.nehmen(0)
+    precondition(geoeffnet == "p:" + web && ps.gruppen[web]?.first?.zu == false, "Gruppe öffnet ihr Projekt aufgeklappt")
+    su.text = "mobile"
+    su.nehmen(0)
+    precondition(geoeffnet == "p:" + mob, "Projekt öffnen")
+    print("Suche-Selbsttest 14/14 grün")
+}
+
+// MARK: - Rückfragen: Freigabe, Auswahlfrage, Mehrfachauswahl, Plan (erfundene Daten)
+
+let rfFreigabe = Rueckfrage(
+    id: "demo-1", art: "freigabe", werkzeug: "Bash",
+    beschreibung: "npm run test -- --filter login && npm run build",
+    details: "Tests für das Login ausführen und danach bauen",
+    optionen: [
+        .init(id: "erlauben", label: "Erlauben"),
+        .init(id: "ablehnen", label: "Ablehnen"),
+    ])
+let rfAuswahl = Rueckfrage(
+    id: "demo-2", art: "auswahl", werkzeug: "AskUserQuestion",
+    fragen: [.init(frage: "Wo sollen die Fehlermeldungen stehen?", kopf: "Anzeige", optionen: [
+        .init("Unter dem Feld", "Direkt dort, wo der Fehler entsteht"),
+        .init("Oben im Formular", "Alle Meldungen gesammelt an einer Stelle"),
+        .init("Als Hinweis am Feld", "Erscheint beim Darüberfahren"),
+    ], mehrfach: false)])
+let rfMehrfach = Rueckfrage(
+    id: "demo-3", art: "auswahl", werkzeug: "AskUserQuestion",
+    fragen: [
+        .init(frage: "Welche Sprachen zuerst übersetzen?", kopf: "Sprachen", optionen: [
+            .init("Englisch"), .init("Französisch"), .init("Spanisch"), .init("Polnisch"),
+        ], mehrfach: true),
+        .init(frage: "Welche Datenbank für die Tests?", kopf: "Datenbank", optionen: [
+            .init("SQLite", "Eine Datei, kein Server"), .init("Postgres", "Wie im Betrieb"),
+        ], mehrfach: false),
+    ])
+let rfPlan = Rueckfrage(
+    id: "demo-4", art: "plan", werkzeug: "ExitPlanMode",
+    beschreibung: "/Users/demo/.claude/plans/login-fehlermeldungen.md",
+    details: """
+    # Fehlermeldungen im Login
+    1. Validierung im Formular zusammenführen (Formular.tsx)
+    2. Meldung direkt unter jedem Feld anzeigen
+    3. Texte in die Übersetzungsdatei verschieben
+    4. Tests für leere Felder und falsches Passwort ergänzen
+    """,
+    optionen: [
+        .init(id: "auto", label: "Ja, Edits automatisch", modus: "acceptEdits"),
+        .init(id: "einzeln", label: "Ja, Edits einzeln", modus: "default"),
+        .init(id: "planen", label: "Weiter planen", mitText: true),
+    ])
+
+MainActor.assumeIsolated {
+    // Selbsttest der Brückendateien mit einer erfundenen Session-ID: Frage lesen, Antwort schreiben, aufräumen.
+    let sid = "00000000-0000-4000-8000-selbsttest00"
+    let fp = Rueckfrage.pfad(sid, "frage.json"), ap = Rueckfrage.pfad(sid, "antwort.json")
+    func ablegen(_ json: String) {
+        try? FileManager.default.createDirectory(atPath: Sitzung.basis, withIntermediateDirectories: true)
+        try? json.write(toFile: fp, atomically: true, encoding: .utf8)
+    }
+    func antwort() -> [String: Any] {
+        (FileManager.default.contents(atPath: ap).flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]) ?? [:]
+    }
+    let rz = RueckfrageZustand()
+    var modusGesetzt = ""
+    rz.modusSetzen = { modusGesetzt = $0 }
+    ablegen(#"{"version":1,"id":"t1","art":"freigabe","werkzeug":"Bash","beschreibung":"npm test","details":"Tests","optionen":[{"id":"erlauben","label":"Erlauben"},{"id":"ablehnen","label":"Ablehnen"}],"fragen":[],"seit":1}"#)
+    rz.laden(sid)
+    precondition(rz.frage?.id == "t1" && rz.frage?.optionen.map(\.id) == ["erlauben", "ablehnen"], "Freigabe lesen")
+    precondition(Rueckfrage.wartend([AgentSession(id: sid, kurz: "x", name: "", cwd: "/", kind: "background", state: "working", startedAt: 0)])[0].wartet, "wartet")
+    rz.waehlen(rz.frage!.optionen[1])
+    precondition(antwort() as NSDictionary == ["id": "t1", "wahl": "ablehnen"] as NSDictionary, "Freigabe-Antwort \(antwort())")
+    precondition(rz.frage == nil, "Karte weg nach der Antwort")
+    rz.laden(sid)
+    precondition(rz.frage == nil, "beantwortete Frage bleibt weg")
+
+    ablegen(#"{"version":1,"id":"t2","art":"auswahl","werkzeug":"AskUserQuestion","beschreibung":"Datenbank","optionen":[],"fragen":[{"frage":"Welche Datenbank?","kopf":"Datenbank","optionen":[{"label":"SQLite","beschreibung":""},{"label":"Postgres","beschreibung":""}],"mehrfach":false},{"frage":"Welche Sprachen?","kopf":"Sprachen","optionen":[{"label":"Deutsch","beschreibung":""},{"label":"Englisch","beschreibung":""}],"mehrfach":true}],"seit":1}"#)
+    rz.laden(sid)
+    precondition(rz.frage?.fragen.count == 2 && !rz.sofort, "Auswahl lesen")
+    rz.antippen(0, "Postgres")
+    rz.antippen(1, "Englisch"); rz.antippen(1, "Deutsch")
+    precondition(rz.frage != nil && rz.bereit, "mehrere Fragen: erst Bestätigen")
+    rz.andersUmschalten(1); rz.anders[1] = "Polnisch"
+    rz.bestaetigen()
+    precondition((antwort()["antworten"] as? [String: String]) == ["Welche Datenbank?": "Postgres", "Welche Sprachen?": "Deutsch, Englisch, Polnisch"], "Auswahl-Antwort \(antwort())")
+
+    ablegen(#"{"version":1,"id":"t3","art":"auswahl","werkzeug":"AskUserQuestion","beschreibung":"","optionen":[],"fragen":[{"frage":"Wo?","kopf":"","optionen":[{"label":"Oben","beschreibung":""},{"label":"Unten","beschreibung":""}],"mehrfach":false}],"seit":1}"#)
+    rz.laden(sid)
+    rz.antippen(0, "Unten")
+    precondition((antwort()["antworten"] as? [String: String]) == ["Wo?": "Unten"] && rz.frage == nil, "eine Frage: Klick sendet")
+
+    ablegen(#"{"version":1,"id":"t4","art":"plan","werkzeug":"ExitPlanMode","beschreibung":"/p/plan.md","details":"1. Schema","optionen":[{"id":"auto","label":"Ja, Edits automatisch","modus":"acceptEdits"},{"id":"einzeln","label":"Ja, Edits einzeln","modus":"default"},{"id":"planen","label":"Weiter planen","text":true}],"fragen":[],"seit":1}"#)
+    rz.laden(sid)
+    rz.waehlen(rz.frage!.optionen[2])
+    precondition(rz.frage != nil && rz.textFuer == "planen", "Weiter planen öffnet das Textfeld")
+    rz.text = "Erst die Tests"
+    rz.textSenden()
+    precondition(antwort() as NSDictionary == ["id": "t4", "wahl": "planen", "text": "Erst die Tests"] as NSDictionary, "Plan-Antwort \(antwort())")
+    ablegen(#"{"version":1,"id":"t5","art":"plan","werkzeug":"ExitPlanMode","beschreibung":"","optionen":[{"id":"auto","label":"Ja, Edits automatisch","modus":"acceptEdits"},{"id":"planen","label":"Weiter planen","text":true}],"fragen":[],"seit":1}"#)
+    rz.laden(sid)
+    rz.waehlen(rz.frage!.optionen[0])
+    precondition(modusGesetzt == "acceptEdits" && (antwort()["wahl"] as? String) == "auto", "Plan frei schaltet den Modus")
+
+    ablegen(#"{"version":1,"id":"t6","art":"freigabe","werkzeug":"Bash","beschreibung":"ls","optionen":[{"id":"erlauben","label":"Erlauben"}],"fragen":[],"seit":1}"#)
+    rz.laden(sid)
+    rz.imTerminal()
+    precondition(antwort() as NSDictionary == ["id": "t6", "terminal": true] as NSDictionary, "Im Terminal")
+    try? FileManager.default.removeItem(atPath: fp)
+    rz.laden(sid)
+    precondition(rz.frage == nil && !Rueckfrage.istOffen(sid), "Datei weg = Karte weg")
+    try? FileManager.default.removeItem(atPath: ap)
+    print("Selbsttest Rückfrage 14/14 grün")
+
+    @MainActor func karte(_ f: Rueckfrage, _ name: String, hoehe: CGFloat, gewaehlt: [Int: [String]] = [:], anders: [Int: String] = [:], textFuer: String? = nil) {
+        let z = RueckfrageZustand()
+        z.zeigen(f, gewaehlt: gewaehlt, anders: anders, textFuer: textFuer)
+        png(RueckfrageKarte(z).background(Color.white), 760, hoehe, name)
+    }
+    karte(rfFreigabe, "rueckfrage-freigabe", hoehe: 220)
+    karte(rfAuswahl, "rueckfrage-auswahl", hoehe: 300)
+    karte(rfMehrfach, "rueckfrage-mehrfach", hoehe: 520, gewaehlt: [0: ["Englisch", "Spanisch"], 1: []], anders: [1: "MariaDB wie im Betrieb"])
+    karte(rfPlan, "rueckfrage-plan", hoehe: 400, textFuer: "planen")
+
+    // Im Fenster: die Karte steht über dem Eingabefeld, das Terminal bleibt darüber sichtbar.
+    let z = RueckfrageZustand()
+    z.zeigen(rfFreigabe)
+    png(
+        HStack(spacing: 0) {
+            VStack(spacing: 0) {
+                KopfLeiste(s)
+                ZStack(alignment: .bottom) {
+                    BeispielTerminal()
+                    RueckfrageKarte(z).padding(.horizontal, 2)
+                }
+                EingabeAnsicht(eingabe).frame(height: 70)
+            }
+            RechteSpalte(s, pr).frame(width: 450)
+        }, 1500, 900, "rueckfrage-fenster")
+}
 
 // MARK: - Logo: schwarze Wolke, aus der viele verschieden gekrümmte Pfeile in alle Richtungen laufen.
 
@@ -240,3 +568,274 @@ func logo(_ kante: Int, _ pfad: String) {
 }
 
 logo(1024, "\(ziel)/logo.png")
+
+// MARK: - Reiter über dem Terminal: Selbsttest des Verlauf-Lesers und Bilder. Alle Zeilen erfunden.
+
+func jz(_ o: [String: Any]) -> String {
+    String(decoding: try! JSONSerialization.data(withJSONObject: o, options: [.withoutEscapingSlashes]), as: UTF8.self) + "\n"
+}
+var uhr = 0
+func zeitpunkt() -> String {
+    uhr += 17
+    return String(format: "2026-12-09T09:%02d:%02d.000Z", 10 + uhr / 60, uhr % 60)
+}
+func nutzer(_ t: Any, meta: Bool = false, neben: Bool = false) -> String {
+    var o: [String: Any] = ["type": "user", "timestamp": zeitpunkt(), "message": ["role": "user", "content": t]]
+    if meta { o["isMeta"] = true }
+    if neben { o["isSidechain"] = true }
+    return jz(o)
+}
+var nachrichtNr = 0
+func claude(_ bloecke: [[String: Any]], neu: Bool = true, neben: Bool = false) -> String {
+    if neu { nachrichtNr += 1 }
+    var o: [String: Any] = ["type": "assistant", "timestamp": zeitpunkt(), "message": ["id": "msg_\(nachrichtNr)", "role": "assistant", "content": bloecke]]
+    if neben { o["isSidechain"] = true }
+    return jz(o)
+}
+func text(_ t: String, neben: Bool = false) -> String { claude([["type": "text", "text": t]], neben: neben) }
+var werkzeugNr = 0
+func werkzeug(_ name: String, _ eingabe: [String: Any], neben: Bool = false) -> (String, String) {
+    werkzeugNr += 1
+    return (claude([["type": "tool_use", "id": "toolu_\(werkzeugNr)", "name": name, "input": eingabe]], neben: neben), "toolu_\(werkzeugNr)")
+}
+func ergebnis(_ id: String, _ inhalt: Any, fehler: Bool = false, neben: Bool = false) -> String {
+    var o: [String: Any] = ["type": "user", "timestamp": zeitpunkt(),
+                            "message": ["role": "user", "content": [["type": "tool_result", "tool_use_id": id, "content": inhalt, "is_error": fehler]]]]
+    if neben { o["isSidechain"] = true }
+    return jz(o)
+}
+func befehl(_ name: String, _ eingabe: [String: Any], _ aus: Any?, fehler: Bool = false, neben: Bool = false) -> String {
+    let (z, id) = werkzeug(name, eingabe, neben: neben)
+    return z + (aus.map { ergebnis(id, $0, fehler: fehler, neben: neben) } ?? "")
+}
+let rundeEnde = jz(["type": "system", "subtype": "turn_duration", "durationMs": 61000, "timestamp": zeitpunkt()])
+
+let antwort = """
+## Fehlermeldungen im Login
+**Fertig: Die Meldung steht jetzt direkt unter jedem Feld.**
+&4Vorhandene Validierung genutzt.
+&4  - Folge: kein neues Paket nötig.
+&2Soll „Angemeldet bleiben“ standardmäßig an sein?
+
+- 18 Tests grün
+- Lint sauber nach einem entfernten Import
+
+| Datei | Änderung |
+|---|---|
+| `Formular.tsx` | Meldung je Feld |
+| `Feld.tsx` | ungenutzter Import entfernt |
+"""
+
+var verlauf = ""
+verlauf += nutzer("Die Fehlermeldungen im Login sollen direkt unter dem Feld stehen.")
+verlauf += nutzer([["type": "text", "text": "Base directory for this skill: /demo"]], meta: true)
+verlauf += text("Ich prüfe zuerst das Formular und die vorhandene Validierung.")
+verlauf += befehl("Read", ["file_path": "/Users/demo/Projekte/website-relaunch/src/login/Formular.tsx"], "1\timport { Feld } from './Feld'\n2\t…")
+verlauf += befehl("Grep", ["pattern": "fehlerText", "path": "/Users/demo/Projekte/website-relaunch/src"], "src/login/Feld.tsx\nsrc/login/Formular.tsx")
+verlauf += text("Die Validierung ist schon da. Ich baue die Meldung direkt unter jedes Feld.")
+verlauf += befehl("Edit", ["file_path": "/Users/demo/Projekte/website-relaunch/src/login/Formular.tsx", "old_string": "a", "new_string": "b"], "The file has been updated successfully.")
+verlauf += befehl("Bash", ["command": "npm test -- login", "description": "Login-Tests ausführen"], "> website@2.4.0 test\n> vitest run login\n\n ✓ src/login/Formular.test.tsx (18)\n\n Tests  18 passed (18)\n Duration  1.42s")
+verlauf += befehl("Bash", ["command": "npm run lint", "description": "Lint prüfen"], "Exit code 1\nsrc/login/Feld.tsx\n  12:8  error  'useMemo' is defined but never used  no-unused-vars\n\n✖ 1 problem (1 error, 0 warnings)", fehler: true)
+verlauf += text("Lint meldet einen ungenutzten Import. Ich entferne ihn und prüfe noch einmal.")
+verlauf += befehl("Edit", ["file_path": "/Users/demo/Projekte/website-relaunch/src/login/Feld.tsx", "old_string": "a", "new_string": "b"], "The file has been updated successfully.")
+verlauf += befehl("Bash", ["command": "npm run lint && git status --short", "description": "Lint und geänderte Dateien"], " M src/login/Feld.tsx\n M src/login/Formular.tsx")
+verlauf += befehl("Agent", ["description": "Tests für den Login schreiben", "subagent_type": "general-purpose", "prompt": "…"], "Agent gestartet.")
+verlauf += text(antwort)
+verlauf += rundeEnde
+verlauf += nutzer("<task-notification>\n<task-id>x</task-id>\n</task-notification>")
+verlauf += nutzer("<command-name>/model</command-name>\n<command-message>model</command-message>\n<command-args>haiku</command-args>")
+verlauf += nutzer("<local-command-stdout>Set model to Haiku</local-command-stdout>")
+verlauf += nutzer("Bitte auch die Fehlermeldung für das Passwortfeld")
+verlauf += text("Ich passe das Passwortfeld an und prüfe die Länge der Meldung.")
+verlauf += befehl("Bash", ["command": "npm test -- passwort", "description": "Passwort-Tests ausführen"], nil)
+verlauf += nutzer("Fremde Zeile", neben: true)
+
+// Selbsttest: ganze Datei auf einmal und in kleinen Stücken liefern dasselbe.
+var leser = MitschriftLeser()
+leser.hinzufuegen(verlauf)
+var stueckweise = MitschriftLeser()
+let bytes = Array(verlauf.utf8)
+var pos = 0
+while pos < bytes.count {
+    let n = min(7 + pos % 13, bytes.count - pos)
+    stueckweise.hinzufuegen(Data(bytes[pos..<(pos + n)]))
+    pos += n
+}
+precondition(leser.chat.map(\.vonNutzer) == [true, false, true, true], "Chat: \(leser.chat.map { ($0.vonNutzer, $0.text.prefix(20)) })")
+precondition(leser.chat[2].text == "/model haiku")
+precondition(leser.chat[1].text == antwort.trimmingCharacters(in: .whitespacesAndNewlines))
+precondition(leser.log.filter { !$0.vonNutzer }.count == 5 && leser.log.filter(\.vonNutzer).count == 3, "Log: \(leser.log.count)")
+precondition(leser.befehle.count == 9 && leser.befehle.filter(\.fehler).count == 1 && leser.offeneBefehle == 1, "Befehle: \(leser.befehle.count)")
+precondition(leser.befehle[0].titel == "/Users/demo/Projekte/website-relaunch/src/login/Formular.tsx")
+precondition(leser.befehle[3].beschreibung == "Login-Tests ausführen" && leser.befehle[3].titel == "npm test -- login")
+precondition(leser.laeuft && leser.zwischen == "Ich passe das Passwortfeld an und prüfe die Länge der Meldung.")
+precondition(stueckweise.chat == leser.chat && stueckweise.log == leser.log && stueckweise.befehle == leser.befehle, "stückweise")
+precondition(Mitschrift.nutzerText("<task-notification>x</task-notification>") == nil)
+precondition(Mitschrift.modellName("claude-opus-5-5") == "Opus 5.5" && Mitschrift.modellName("claude-haiku-4-5-20251001") == "Haiku 4.5")
+// Abbruch durch den Nutzer: die letzte Antwort erscheint trotzdem im Chat.
+var abbruch = MitschriftLeser()
+abbruch.hinzufuegen(nutzer("Frage") + text("Zwischenstand") + nutzer([["type": "text", "text": "[Request interrupted by user]"]]))
+precondition(abbruch.chat.map(\.text) == ["Frage", "Zwischenstand"] && !abbruch.laeuft, "Abbruch")
+// Nachricht während der Runde (queued_command) und Rundenende nach Stop-Hook.
+var mitte = MitschriftLeser()
+mitte.hinzufuegen(nutzer("Erste") + text("Arbeite") + jz(["type": "attachment", "attachment": ["type": "queued_command", "prompt": "Noch etwas", "commandMode": "prompt"]])
+                  + text("Fertig") + jz(["type": "system", "subtype": "stop_hook_summary"]))
+precondition(mitte.chat.map(\.text) == ["Erste", "Noch etwas"] && mitte.laeuft && mitte.nachStopHook, "Mitte")
+mitte.abschliessen()
+precondition(mitte.chat.map(\.text) == ["Erste", "Noch etwas", "Fertig"] && !mitte.laeuft)
+// Lokaler Befehl (/model) steht als system-Zeile im Verlauf: im Chat sichtbar, keine Runde.
+var lokal = MitschriftLeser()
+lokal.hinzufuegen(jz(["type": "system", "subtype": "local_command", "content": "<command-name>/model</command-name>\n  <command-message>model</command-message>\n  <command-args></command-args>"])
+                  + jz(["type": "system", "subtype": "local_command", "content": "<local-command-stdout>Kept model</local-command-stdout>"]))
+precondition(lokal.chat.map(\.text) == ["/model"] && !lokal.laeuft, "Lokal: \(lokal.chat.map(\.text))")
+print("Selbsttest Mitschrift 15/15 grün")
+
+// Erfundene Subagenten.
+func subagent(_ auftrag: String, _ zeilen: String) -> MitschriftLeser {
+    var l = MitschriftLeser(nebenlinie: true)
+    l.hinzufuegen(nutzer(auftrag, neben: true) + zeilen)
+    return l
+}
+let jetzt = Date()
+let sa = subagent("Schreibe Tests für das Login-Formular: leere Felder, falsche E-Mail, zu kurzes Passwort. Nutze vitest.",
+                  text("Ich lese zuerst die bestehenden Tests.", neben: true)
+                  + befehl("Glob", ["pattern": "src/login/**/*.test.tsx"], "src/login/Formular.test.tsx", neben: true)
+                  + text("Ich ergänze drei Fälle für leere Felder.", neben: true)
+                  + befehl("Edit", ["file_path": "/Users/demo/Projekte/website-relaunch/src/login/Formular.test.tsx", "old_string": "a", "new_string": "b"], "ok", neben: true)
+                  + befehl("Bash", ["command": "npx vitest run src/login", "description": "Neue Login-Tests ausführen"], nil, neben: true))
+let sb = subagent("Prüfe alle Übersetzungsdateien auf fehlende Schlüssel.",
+                  befehl("Bash", ["command": "node scripts/i18n-check.js", "description": "Fehlende Schlüssel suchen"], "de: 0 fehlend\nen: 2 fehlend (login.remember, login.hint)", neben: true)
+                  + text("Im Englischen fehlen 2 Schlüssel: `login.remember` und `login.hint`.", neben: true))
+let sc = subagent("Miss die Bildgrößen im Ordner public/img und nenne alle über 500 KB.",
+                  befehl("Bash", ["command": "find public/img -size +500k -exec ls -lh {} +", "description": "Große Bilder finden"], "-rw-r--r--  1 demo  staff   1.2M  hero.jpg\n-rw-r--r--  1 demo  staff   740K  team.png", neben: true)
+                  + text("Zwei Bilder liegen über 500 KB: hero.jpg (1,2 MB) und team.png (740 KB).", neben: true))
+let agents = [
+    AgentInfo(id: "a1", meta: ["description": "Tests für den Login schreiben", "agentType": "general-purpose", "model": "claude-opus-5-5"], leser: sa,
+              geaendert: jetzt, jetzt: jetzt),
+    AgentInfo(id: "a2", meta: ["description": "Übersetzungen prüfen", "agentType": "general-purpose", "model": "claude-sonnet-5-5", "finished": true], leser: sb,
+              geaendert: jetzt.addingTimeInterval(-600), jetzt: jetzt),
+    AgentInfo(id: "a3", meta: ["agentType": "Explore", "model": "claude-haiku-5-5"], leser: sc,
+              geaendert: jetzt.addingTimeInterval(-1300), jetzt: jetzt),
+]
+precondition(agents.map(\.zustand) == [.arbeitet, .fertig, .fertig], "Agents: \(agents.map(\.zustand))")
+precondition(agents[2].beschreibung.hasPrefix("Miss die Bildgrößen") && agents[0].log.count == 2 && agents[0].befehle.count == 3)
+
+let mitschrift = Mitschrift()
+mitschrift.vorschau(leser, agents: agents)
+let reiter = ReiterZustand()
+let feld = EingabeZustand()
+
+func reiterBild(_ r: Reiter, _ name: String, breite: CGFloat = 1050, hoehe: CGFloat = 760) {
+    reiter.waehlen(r)
+    png(VStack(spacing: 0) {
+        ReiterLeiste(reiter, mitschrift)
+        ReiterInhalt(reiter, mitschrift)
+        EingabeAnsicht(feld).frame(height: 62)
+    }, breite, hoehe, name)
+}
+
+reiter.waehlen(.chat)
+png(
+    HStack(spacing: 0) {
+        VStack(spacing: 0) {
+            KopfLeiste(s)
+            ReiterLeiste(reiter, mitschrift)
+            ReiterInhalt(reiter, mitschrift)
+            EingabeAnsicht(feld).frame(height: 62)
+        }
+        RechteSpalte(s, pr).frame(width: 450)
+    }, 1500, 900, "fenster-tabs")
+reiterBild(.log, "tabs-log")
+// Claude zeigt einen Dialog, der Nutzer hat danach selbst „Befehle“ gewählt: orangener Punkt am Terminal.
+reiter.dialogSetzen(true)
+precondition(reiter.aktiv == .terminal)
+reiterBild(.befehle, "tabs-befehle")
+reiter.dialogSetzen(false)
+precondition(reiter.aktiv == .befehle)
+reiter.waehlen(.log)
+reiter.dialogSetzen(true)
+reiter.dialogSetzen(false)
+precondition(reiter.aktiv == .log, "Dialog: zurück zum Reiter davor")
+reiterBild(.agents, "tabs-agents")
+mitschrift.agentOffen = "a1"
+reiterBild(.agents, "tabs-agent")
+mitschrift.agentOffen = nil
+
+// MARK: - Dialog-Karte: Claudes Auswahldialog aus dem Terminal (erfundene Bildschirme)
+
+let randLinie = String(repeating: "─", count: 90)
+let strichLinie = String(repeating: "╌", count: 90)
+let bildschirmFreigabe = [
+    "⏺ Ich lege die Sicherung jetzt an.",
+    "",
+    "  Running 1 shell command…",
+    "",
+    randLinie,
+    " Bash command",
+    " Run shell command",
+    strichLinie,
+    " │ npm run backup -- --ziel /tmp/sicherung",
+    strichLinie,
+    "",
+    " │ Hook PreToolUse:Bash requires confirmation for this command:",
+    " │ Sicherung nach /tmp schreiben.",
+    "",
+    " Do you want to proceed?",
+    " ❯ 1. Yes",
+    "   2. Yes, and always allow access to /tmp from this project and every",
+    "      other session",
+    "   3. No",
+    "",
+    " tab to amend · ctrl+x r to report unwanted prompt · esc to cancel",
+    String(repeating: "─", count: 70) + " login-seite ─",
+]
+let bildschirmVertrauen = [
+    randLinie,
+    " Accessing workspace:",
+    " /Users/demo/projekte/website",
+    " Quick safety check: Is this a project you created or one you trust?",
+    " ❯ No, exit",
+    "   Yes, I trust this folder",
+    " enter to confirm · esc to cancel",
+]
+let bildschirmText = [
+    "⏺ Drei Schritte fehlen noch:",
+    "  1. Tests ergänzen",
+    "  2. Texte übersetzen",
+    "  3. Bilder tauschen",
+    "",
+    randLinie,
+    "❯ ",
+    randLinie,
+]
+do {
+    var geprueft = 0
+    func pruef(_ ok: Bool, _ was: String) { precondition(ok, "Dialog: " + was); geprueft += 1 }
+    let d = TerminalDialog.lesen(bildschirmFreigabe)
+    pruef(d != nil, "Freigabe erkannt")
+    pruef(d?.titel == "Bash command", "Titel \(d?.titel ?? "-")")
+    pruef(d?.frage == "Do you want to proceed?", "Frage")
+    pruef(d?.optionen.map(\.text) == ["Yes", "Yes, and always allow access to /tmp from this project and every other session", "No"], "Optionen \(d?.optionen.map(\.text) ?? [])")
+    pruef(d?.zeilen.first(where: \.code)?.text == "npm run backup -- --ziel /tmp/sicherung", "Befehl als Code")
+    pruef(d?.abbrechbar == true && d?.markiert == 0, "abbrechbar und markiert")
+    pruef(d.map { $0.tasten($0.optionen[2]) } == "3", "Ziffer als Taste")
+    let v = TerminalDialog.lesen(bildschirmVertrauen)
+    pruef(v?.optionen.map(\.text) == ["No, exit", "Yes, I trust this folder"], "ohne Ziffern \(v?.optionen.map(\.text) ?? [])")
+    pruef(v.map { $0.tasten($0.optionen[1]) } == "\u{1b}[B\r", "Pfeil und Enter")
+    pruef(TerminalDialog.lesen(bildschirmText) == nil, "nummerierte Liste im Text ist kein Dialog")
+    let mitNull = bildschirmFreigabe.map { $0.replacingOccurrences(of: " ", with: "\u{0}") }
+    pruef(TerminalDialog.lesen(mitNull)?.optionen.first?.nr == 1, "Nullzeichen statt Leerzeichen")
+    print("Selbsttest Dialog \(geprueft)/\(geprueft) grün")
+}
+MainActor.assumeIsolated {
+    let dz = DialogZustand()
+    dz.zeigen(TerminalDialog.lesen(bildschirmFreigabe))
+    precondition(dz.dialog != nil, "Karte zeigt den Dialog")
+    png(DialogKarte(dz).background(Color.white), 760, 470, "dialog-karte")
+    var gesendet = ""
+    dz.senden = { gesendet = $0 }
+    dz.waehlen(dz.dialog!.optionen[0])
+    precondition(gesendet == "1" && dz.dialog == nil, "Klick sendet die Ziffer")
+    dz.zeigen(TerminalDialog.lesen(bildschirmFreigabe))
+    precondition(dz.dialog == nil, "gleicher Dialog nach dem Klick keine zweite Karte")
+}

@@ -1,0 +1,12 @@
+{
+  "name": "the-orchestrator",
+  "description": "Brücken zwischen Claude Code und der macOS-App The Orchestrator",
+  "owner": { "name": "The Orchestrator" },
+  "plugins": [
+    {
+      "name": "session-pane",
+      "source": "./session-pane",
+      "description": "Meldet Modus und Befehle an The Orchestrator, führt Dropdown-Befehle aus, hängt Panel-Antworten an den Prompt"
+    }
+  ]
+}

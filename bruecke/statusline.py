@@ -8,16 +8,23 @@ Daraus zeichnet The Orchestrator Kopfleiste (Modell, Effort, Kontext, Limits) un
 Zeigt ein Fenster von The Orchestrator die Session (Marke <session-id>.zeigt jünger als 120 s), gibt das Skript nichts aus:
 die Werte stehen dann in der Kopfleiste. Sonst gibt es eine kurze Zeile für ein normales Terminal aus.
 
+Frühere Statusline: steht in ~/.claude/the-orchestrator/statusline-vorher.json ein Objekt mit "command"
+(legt werkzeuge/einrichten.sh an, wenn schon eine Statusline eingerichtet war), läuft dieser Befehl mit demselben
+JSON auf stdin, und seine Ausgabe ersetzt die kurze Zeile.
+
 Einrichtung in ~/.claude/settings.json:
   "statusLine": { "type": "command", "command": "python3 -I /pfad/zu/bruecke/statusline.py" }
 """
 import json
 import os
+import subprocess
 import sys
 import time
 from datetime import datetime
 
 ORDNER = os.path.expanduser("~/.claude/leitstand")
+VORHER = os.path.expanduser("~/.claude/the-orchestrator/statusline-vorher.json")
+INNEN = "LEITSTAND_STATUSLINE_INNEN"  # Schutz gegen Selbstaufruf, falls die frühere Statusline wieder diese ist
 
 
 def zeitstempel(text):
@@ -64,22 +71,57 @@ def sessionzeit(pfad):
     return st
 
 
-def main():
-    d = json.load(sys.stdin)
-    sid = "".join(c for c in d.get("session_id", "") if c.isalnum() or c == "-")
-    if not sid:
-        return
-    os.makedirs(ORDNER, exist_ok=True)
-    tp = d.get("transcript_path")
-    if tp and os.path.exists(tp):
-        d["leitstand_zeit"] = sessionzeit(tp)
-    ziel = f"{ORDNER}/{sid}.lage.json"
-    with open(ziel + ".tmp", "w") as f:
-        json.dump(d, f)
-    os.replace(ziel + ".tmp", ziel)
+def vorher_befehl():
+    if os.environ.get(INNEN):
+        return None
+    try:
+        with open(VORHER, encoding="utf-8") as f:
+            b = json.load(f).get("command")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return b if isinstance(b, str) and b.strip() else None
 
-    marke = f"{ORDNER}/{sid}.zeigt"
-    if os.environ.get("LEITSTAND_FENSTER") or (os.path.exists(marke) and time.time() - os.path.getmtime(marke) < 120):
+
+def vorher_ausgeben(befehl, roh):
+    """Frühere Statusline mit demselben Payload. False, wenn sie nichts liefert."""
+    try:
+        r = subprocess.run(befehl, shell=True, input=roh, capture_output=True, timeout=10,
+                           env={**os.environ, INNEN: "1"})
+    except (OSError, subprocess.SubprocessError):
+        return False
+    if not r.stdout.strip():
+        return False
+    sys.stdout.buffer.write(r.stdout)
+    sys.stdout.flush()
+    return True
+
+
+def main():
+    roh = sys.stdin.buffer.read()
+    try:
+        d = json.loads(roh)
+    except ValueError:
+        d = {}
+    if not isinstance(d, dict):
+        d = {}
+    sid = "".join(c for c in str(d.get("session_id") or "") if c.isalnum() or c == "-")
+    if sid:
+        os.makedirs(ORDNER, exist_ok=True)
+        tp = d.get("transcript_path")
+        if tp and os.path.exists(tp):
+            d["leitstand_zeit"] = sessionzeit(tp)
+        ziel = f"{ORDNER}/{sid}.lage.json"
+        with open(ziel + ".tmp", "w") as f:
+            json.dump(d, f)
+        os.replace(ziel + ".tmp", ziel)
+
+        marke = f"{ORDNER}/{sid}.zeigt"
+        if os.environ.get("LEITSTAND_FENSTER") or (os.path.exists(marke) and time.time() - os.path.getmtime(marke) < 120):
+            return
+    befehl = vorher_befehl()
+    if befehl and vorher_ausgeben(befehl, roh):
+        return
+    if not sid:
         return
     modell = (d.get("model") or {}).get("display_name", "")
     kontext = (d.get("context_window") or {}).get("used_percentage")

@@ -36,6 +36,7 @@ public final class Sitzung: ObservableObject {
     @Published public var rueck = Rueckmeldung()
     @Published public var aufgeklappt: Set<String> = []
     @Published public var wahl: String? = nil       // Punkt mit offenem Antwortfeld
+    @Published public var knopfHover: String? = nil // Schnell-Knopf unter dem Mauszeiger
     @Published public var start: Double? = nil
     @Published public var ende: Double? = nil
     @Published public var laeuft = false
@@ -208,16 +209,64 @@ public final class Sitzung: ObservableObject {
         }
     }
 
-    // Klick auf einen Punkt: Haken setzen und Antwortfeld öffnen. Klick auf den offenen Punkt nimmt den Haken zurück.
+    // Klick auf einen Punkt: Haken setzen und Antwortfeld öffnen.
+    // Klick auf den offenen Punkt schließt das Feld. Steht nichts Neues darin, fällt der Punkt auf den Stand davor zurück.
     public func klick(_ k: String) {
         if wahl == k {
-            rueck.haken[k] = nil
             wahl = nil
+            let a = rueck.antworten[k] ?? ""
+            if a.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || rueck.gesendet[k] == a { zuruecknehmen(k) }
         } else {
+            merken(k)
             rueck.haken[k] = "an"
             wahl = k
         }
         speichern()
+    }
+
+    // Schnell-Knopf: setzt seine Antwort vor den eigenen Text. Zweiter Klick nimmt sie zurück, eigener Text bleibt.
+    public func knopf(_ k: String, _ kn: Knopf, _ alle: [Knopf]) {
+        let a = rueck.antworten[k] ?? ""
+        let alt = gewaehlt(k, alle)
+        let rest = String(a.dropFirst(alt?.antwort.count ?? 0)).trimmingCharacters(in: .whitespacesAndNewlines)
+        if alt == kn {
+            if rueck.haken[k] == "gesendet" { return }
+            if rest.isEmpty { zuruecknehmen(k) } else { rueck.antworten[k] = rest }
+            if wahl == k, kn.feld { wahl = nil }
+        } else {
+            merken(k)
+            rueck.haken[k] = "an"
+            if kn.feld {
+                rueck.antworten[k] = kn.antwort + " " + rest
+                wahl = k
+            } else {
+                rueck.antworten[k] = rest.isEmpty ? kn.antwort : kn.antwort + "\n" + rest
+                if wahl == k { wahl = nil }
+            }
+        }
+        speichern()
+    }
+
+    // Der Schnell-Knopf, mit dessen Text die Antwort beginnt.
+    public func gewaehlt(_ k: String, _ alle: [Knopf]) -> Knopf? {
+        let a = rueck.antworten[k] ?? ""
+        return alle.first { Knopf.beginnt(a, $0.antwort) }
+    }
+
+    // Vor einer Änderung an einem gesendeten Punkt: die gesendete Antwort aufheben.
+    private func merken(_ k: String) {
+        if rueck.haken[k] == "gesendet" { rueck.gesendet[k] = rueck.antworten[k] ?? "" }
+    }
+
+    // Zurück auf den Stand davor: gesendet mit der gesendeten Antwort, sonst offen ohne Antwort.
+    private func zuruecknehmen(_ k: String) {
+        if let g = rueck.gesendet.removeValue(forKey: k) {
+            rueck.haken[k] = "gesendet"
+            rueck.antworten[k] = g.isEmpty ? nil : g
+        } else {
+            rueck.haken[k] = nil
+            rueck.antworten[k] = nil
+        }
     }
 
     // Rückmeldungen aus dem Panel als JSON für die Nachricht. nil = keine abgehakten Punkte.
@@ -256,15 +305,19 @@ public final class Sitzung: ObservableObject {
 
     // Nach dem Senden: abgehakte Punkte gelten als gesendet.
     public func alleGesendet() {
-        for (k, v) in rueck.haken where v == "an" { rueck.haken[k] = "gesendet" }
+        for (k, v) in rueck.haken where v == "an" {
+            rueck.haken[k] = "gesendet"
+            rueck.gesendet[k] = nil
+        }
         wahl = nil
         speichern()
     }
 
     public func antwort(_ k: String, _ text: String) {
         if (rueck.antworten[k] ?? "") == text { return }
+        merken(k)
         rueck.antworten[k] = text.isEmpty ? nil : text
-        if rueck.haken[k] != "an" { rueck.haken[k] = "an" }
+        rueck.haken[k] = "an"
         speichern()
     }
 
@@ -279,6 +332,7 @@ public final class Sitzung: ObservableObject {
     }
 
     private func speichern() {
+        guard !sessionID.isEmpty else { return } // Agents-Ansicht: keine Session, keine Datei
         try? FileManager.default.createDirectory(atPath: Sitzung.basis, withIntermediateDirectories: true)
         rueck.schreiben(rueckPfad)
         _ = neu(rueckPfad)

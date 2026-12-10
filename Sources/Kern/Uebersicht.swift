@@ -80,6 +80,11 @@ public final class Projekte: ObservableObject {
         if speichern { UserDefaults.standard.set(Array(ausgeblendet), forKey: "sessionAusgeblendet") }
     }
 
+    public func einblenden(_ id: String) {
+        ausgeblendet.remove(id)
+        if speichern { UserDefaults.standard.set(Array(ausgeblendet), forKey: "sessionAusgeblendet") }
+    }
+
     public func titel(_ s: AgentSession) -> String { namen[s.id] ?? s.titel }
 
     func umbenennenFertig(_ s: AgentSession) {

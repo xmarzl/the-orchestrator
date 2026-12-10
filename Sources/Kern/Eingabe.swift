@@ -85,7 +85,9 @@ public final class EingabeZustand: ObservableObject {
 
     public func abschicken() {
         var t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if t.isEmpty, panelAntworten > 0 { t = "Rückmeldungen aus dem Panel." }
+        // Den Stand des Panels jetzt holen: panelAntworten läuft bis zu 1 s hinterher (Klick auf einen Knopf, dann Enter).
+        let json = panel?()
+        if t.isEmpty, json != nil { t = "Rückmeldungen aus dem Panel." }
         guard !t.isEmpty else { return }
         if !t.isEmpty {
             verlauf.removeAll { $0 == t }
@@ -95,9 +97,10 @@ public final class EingabeZustand: ObservableObject {
         }
         // Panel-Rückmeldungen stehen sichtbar als JSON in der Nachricht, nicht versteckt im Hintergrund.
         var nachricht = mitBildpfaden(t)
-        if let json = panel?() {
+        if let json {
             nachricht += "\n\nRückmeldungen aus dem Panel (JSON):\n```json\n" + json + "\n```"
             panelGesendet?()
+            panelAntworten = 0
         }
         senden?(nachricht)
         setzen("")
