@@ -526,8 +526,12 @@ public final class Mitschrift: ObservableObject {
     }
 
     // Was der Nutzer geschrieben hat. nil = keine eigene Nachricht (Hinweise des Systems, Meldungen von Hintergrundaufgaben).
+    // Eingefügter Text steht in <pasted_content id="…"> … </pasted_content id="…">. Die Marken fallen weg, der Text bleibt.
+    static let eingefuegt = try! NSRegularExpression(pattern: "</?pasted_content[^>]*>")
+
     public static func nutzerText(_ roh: String) -> String? {
-        let t = roh.trimmingCharacters(in: .whitespacesAndNewlines)
+        let ohne = eingefuegt.stringByReplacingMatches(in: roh, range: NSRange(roh.startIndex..., in: roh), withTemplate: "")
+        let t = ohne.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return nil }
         if t.hasPrefix("<command-name>") || t.hasPrefix("<command-message>") {
             let name = marke(t, "command-name") ?? ("/" + (marke(t, "command-message") ?? ""))

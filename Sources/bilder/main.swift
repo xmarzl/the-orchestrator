@@ -688,12 +688,17 @@ var blockiert = MitschriftLeser()
 let stopHook = jz(["type": "system", "subtype": "stop_hook_summary"])
 blockiert.hinzufuegen(nutzer("Frage") + text("Die eigentliche Antwort") + stopHook + text("Nachtrag nach dem Hook") + stopHook + rundeEnde)
 precondition(blockiert.chat.map(\.text) == ["Frage", "Die eigentliche Antwort", "Nachtrag nach dem Hook"] && !blockiert.laeuft, "Stop-Hook: \(blockiert.chat.map(\.text))")
+// Prompt mit eingefügtem Text: Claude Code legt ihn in pasted_content-Marken (Bug 10.12.: Prompt fehlte im Chat).
+var eingefuegt = MitschriftLeser()
+eingefuegt.hinzufuegen(nutzer("\n\n<pasted_content id=\"7b83\">\nEingefügter Text\nzweite Zeile\n</pasted_content id=\"7b83\">\n\nMeine Frage dazu"))
+precondition(eingefuegt.chat.map(\.text) == ["Eingefügter Text\nzweite Zeile\n\n\nMeine Frage dazu"], "Eingefügt: \(eingefuegt.chat.map(\.text))")
+precondition(Mitschrift.nutzerText("<pasted_content id=\"1\">\n<system-reminder>x</system-reminder>\n</pasted_content id=\"1\">") == nil)
 // Lokaler Befehl (/model) steht als system-Zeile im Verlauf: im Chat sichtbar, keine Runde.
 var lokal = MitschriftLeser()
 lokal.hinzufuegen(jz(["type": "system", "subtype": "local_command", "content": "<command-name>/model</command-name>\n  <command-message>model</command-message>\n  <command-args></command-args>"])
                   + jz(["type": "system", "subtype": "local_command", "content": "<local-command-stdout>Kept model</local-command-stdout>"]))
 precondition(lokal.chat.map(\.text) == ["/model"] && !lokal.laeuft, "Lokal: \(lokal.chat.map(\.text))")
-print("Selbsttest Mitschrift 16/16 grün")
+print("Selbsttest Mitschrift 18/18 grün")
 // Echten Verlauf prüfen: MITSCHRIFT=<datei> zeigt die letzten Chat-Einträge.
 if let pfad = ProcessInfo.processInfo.environment["MITSCHRIFT"] {
     let d = MitschriftDatei(pfad: pfad)
