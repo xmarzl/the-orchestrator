@@ -105,7 +105,11 @@ public struct MitschriftLeser {
             case "turn_duration":
                 nachStopHook = false
                 rundeEnde()
-            case "stop_hook_summary": nachStopHook = true
+            case "stop_hook_summary":
+                // Stop-Hooks laufen erst, wenn Claude fertig ist: der Text bis hier ist eine Antwort.
+                // Ein blockierender Hook lässt Claude danach weiterschreiben, die Antwort bleibt trotzdem im Chat.
+                nachStopHook = true
+                antwortFesthalten()
             case "local_command":
                 // Lokaler Befehl wie /model: steht im Chat, startet aber keine Runde.
                 if let c = j["content"] as? String, c.hasPrefix("<command-"), let t = Mitschrift.nutzerText(c) {
@@ -207,12 +211,15 @@ public struct MitschriftLeser {
         rundeEnde()
     }
 
+    mutating func antwortFesthalten() {
+        guard let o = offen else { return }
+        chat.append(ChatEintrag(id: neu(), vonNutzer: false, text: o.text, zeit: o.zeit))
+        offen = nil
+        stand += 1
+    }
+
     mutating func rundeEnde() {
-        if let o = offen {
-            chat.append(ChatEintrag(id: neu(), vonNutzer: false, text: o.text, zeit: o.zeit))
-            offen = nil
-            stand += 1
-        }
+        antwortFesthalten()
         if laeuft {
             laeuft = false
             stand += 1

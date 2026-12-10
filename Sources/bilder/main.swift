@@ -680,15 +680,29 @@ precondition(abbruch.chat.map(\.text) == ["Frage", "Zwischenstand"] && !abbruch.
 var mitte = MitschriftLeser()
 mitte.hinzufuegen(nutzer("Erste") + text("Arbeite") + jz(["type": "attachment", "attachment": ["type": "queued_command", "prompt": "Noch etwas", "commandMode": "prompt"]])
                   + text("Fertig") + jz(["type": "system", "subtype": "stop_hook_summary"]))
-precondition(mitte.chat.map(\.text) == ["Erste", "Noch etwas"] && mitte.laeuft && mitte.nachStopHook, "Mitte")
+precondition(mitte.chat.map(\.text) == ["Erste", "Noch etwas", "Fertig"] && mitte.laeuft && mitte.nachStopHook, "Mitte")
 mitte.abschliessen()
 precondition(mitte.chat.map(\.text) == ["Erste", "Noch etwas", "Fertig"] && !mitte.laeuft)
+// Blockierender Stop-Hook: Claude schreibt nach der Antwort weiter. Beide Texte stehen im Chat (Bug 10.12.).
+var blockiert = MitschriftLeser()
+let stopHook = jz(["type": "system", "subtype": "stop_hook_summary"])
+blockiert.hinzufuegen(nutzer("Frage") + text("Die eigentliche Antwort") + stopHook + text("Nachtrag nach dem Hook") + stopHook + rundeEnde)
+precondition(blockiert.chat.map(\.text) == ["Frage", "Die eigentliche Antwort", "Nachtrag nach dem Hook"] && !blockiert.laeuft, "Stop-Hook: \(blockiert.chat.map(\.text))")
 // Lokaler Befehl (/model) steht als system-Zeile im Verlauf: im Chat sichtbar, keine Runde.
 var lokal = MitschriftLeser()
 lokal.hinzufuegen(jz(["type": "system", "subtype": "local_command", "content": "<command-name>/model</command-name>\n  <command-message>model</command-message>\n  <command-args></command-args>"])
                   + jz(["type": "system", "subtype": "local_command", "content": "<local-command-stdout>Kept model</local-command-stdout>"]))
 precondition(lokal.chat.map(\.text) == ["/model"] && !lokal.laeuft, "Lokal: \(lokal.chat.map(\.text))")
-print("Selbsttest Mitschrift 15/15 grün")
+print("Selbsttest Mitschrift 16/16 grün")
+// Echten Verlauf prüfen: MITSCHRIFT=<datei> zeigt die letzten Chat-Einträge.
+if let pfad = ProcessInfo.processInfo.environment["MITSCHRIFT"] {
+    let d = MitschriftDatei(pfad: pfad)
+    d.nachladen()
+    for e in d.leser.chat.suffix(Int(ProcessInfo.processInfo.environment["MITSCHRIFT_ANZAHL"] ?? "4") ?? 4) {
+        print("mitschrift \(e.vonNutzer ? "nutzer" : "claude"): \(e.text.prefix(70).replacingOccurrences(of: "\n", with: " | "))")
+    }
+    exit(0)
+}
 
 // Erfundene Subagenten.
 func subagent(_ auftrag: String, _ zeilen: String) -> MitschriftLeser {
