@@ -65,6 +65,8 @@ public final class Projekte: ObservableObject {
     @Published public var ansicht: Ansicht = .projekte
     // Markierte Session: die zuletzt offene, Pfeiltasten wandern weiter, Enter öffnet.
     @Published public var markiert: String? = nil
+    // Reiter im Projekt: alle Sessions oder nur die, die warten oder arbeiten.
+    @Published public var nurAktivImProjekt = false
 
     public enum Ansicht: String { case projekte, aktiv }
 
@@ -240,9 +242,12 @@ public final class Projekte: ObservableObject {
             .sorted { ($0.rang, -$0.startedAt) < ($1.rang, -$1.startedAt) }
     }
 
+    public func aktive(in pfad: String) -> [AgentSession] { alle(in: pfad).filter { $0.wartet || $0.arbeitet } }
+
     // Sessions in der Reihenfolge, in der sie auf dem Bildschirm stehen. Pfeiltasten folgen ihr.
     public func sichtbareFolge() -> [AgentSession] {
         guard let pfad = offen else { return ansicht == .aktiv ? aktive() : [] }
+        if nurAktivImProjekt { return aktive(in: pfad) }
         var l = gepinnt(in: pfad)
         for g in gruppen[pfad] ?? [] where !g.zu { l += inGruppe(g, pfad: pfad) }
         l += lose(in: pfad)
@@ -685,6 +690,8 @@ struct ProjektAnsicht: View {
                     Text(Projekte.kurzPfad(pfad)).font(.system(size: 11, design: .monospaced)).foregroundColor(Farbe.leise)
                         .lineLimit(1).truncationMode(.head)
                 }
+                reiter("Alle", false, p.alle(in: pfad)).padding(.leading, 10)
+                reiter("Aktiv", true, p.aktive(in: pfad))
                 Spacer()
                 Gluehbirne(p)
                 knopf("folder.badge.plus", "Gruppe") { p.gruppeAnlegen(pfad) }
@@ -704,6 +711,50 @@ struct ProjektAnsicht: View {
             ScrollViewReader { leser in
             ScrollView(.vertical) {
                 VStack(spacing: 5) {
+                    if p.nurAktivImProjekt { nurAktiv } else { alleSessions }
+                }
+                .padding(.horizontal, 24).padding(.bottom, 24)
+            }
+            .onAppear { if let m = p.markiert { leser.scrollTo(m) } }
+            .onChange(of: p.markiert) { m in if let m { withAnimation(.easeInOut(duration: 0.15)) { leser.scrollTo(m) } } }
+            }
+        }
+    }
+
+    // Reiter im Projekt: fett und unterstrichen, wenn aktiv. Die Zahl zeigt die Sessions im Reiter.
+    func reiter(_ t: String, _ aktivFilter: Bool, _ liste: [AgentSession]) -> some View {
+        let an = p.nurAktivImProjekt == aktivFilter
+        let farbe = !aktivFilter || liste.isEmpty ? Farbe.leise : liste.contains { $0.wartet } ? Status.wartet : Status.arbeitet
+        return HStack(spacing: 6) {
+            Text(t).font(.system(size: 15, weight: .bold)).foregroundColor(an ? Farbe.text : Farbe.leise)
+            Text("\(liste.count)").font(.system(size: 11, weight: .bold, design: .monospaced))
+                .foregroundColor(aktivFilter && !liste.isEmpty ? .white : Farbe.leise)
+                .padding(.horizontal, 7).frame(height: 18)
+                .background(aktivFilter && !liste.isEmpty ? farbe : Farbe.karte)
+                .clipShape(Capsule())
+        }
+        .padding(.horizontal, 3).frame(height: 32)
+        .overlay(Rectangle().fill(an ? Farbe.text : Color.clear).frame(height: 2), alignment: .bottom)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            p.nurAktivImProjekt = aktivFilter
+            let folge = p.sichtbareFolge()
+            if !(p.markiert.map { m in folge.contains { $0.id == m } } ?? false) { p.markiert = folge.first?.id }
+        }
+    }
+
+    // Reiter „Aktiv“ im Projekt: nur wartende und arbeitende Sessions, wartende zuerst, ohne Gruppen.
+    @ViewBuilder var nurAktiv: some View {
+        let l = p.aktive(in: pfad)
+        if l.isEmpty {
+            Text("Keine Session wartet oder arbeitet")
+                .font(.system(size: 14, weight: .semibold)).foregroundColor(Farbe.leise)
+                .frame(maxWidth: .infinity).frame(height: 80)
+        }
+        ForEach(l) { s in SessionZeile(p: p, s: s, pfad: pfad, pin: p.istGepinnt(s.id, pfad: pfad)).id(s.id) }
+    }
+
+    @ViewBuilder var alleSessions: some View {
                     ForEach(p.gepinnt(in: pfad)) { s in zeile(s, gruppe: nil, pin: true) }
                     ForEach(p.gruppen[pfad] ?? []) { g in
                         let drin = p.inGruppe(g, pfad: pfad)
@@ -744,13 +795,6 @@ struct ProjektAnsicht: View {
                         AblageFlaeche(text: "Ohne Gruppe", aktiv: p.ablage == "lose")
                             .onDrop(of: [UTType.text], delegate: LoseAblage(pfad: pfad, p: p))
                     }
-                }
-                .padding(.horizontal, 24).padding(.bottom, 24)
-            }
-            .onAppear { if let m = p.markiert { leser.scrollTo(m) } }
-            .onChange(of: p.markiert) { m in if let m { withAnimation(.easeInOut(duration: 0.15)) { leser.scrollTo(m) } } }
-            }
-        }
     }
 
     func zeile(_ s: AgentSession, gruppe: String?, pin: Bool) -> some View {

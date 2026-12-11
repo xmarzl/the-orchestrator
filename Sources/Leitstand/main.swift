@@ -279,27 +279,29 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
                 guard let s = self, e.window === s.fenster else { return e }
                 if s.einstellungen.offen { return s.einstellungen.taste(e) ? nil : e }
                 if s.suche.taste(e) { return nil }
-                // Übersicht: Pfeiltasten wandern durch die Sessions, Enter öffnet. Nicht beim Tippen in einem Feld.
+                // Übersicht: Pfeiltasten wandern durch die Sessions, Enter öffnet, Pfeil rechts geht zurück in die Session.
+                // Nicht beim Tippen in einem Feld.
                 if !s.inSession, !s.suche.offen, s.projekte.umbenennt == nil, s.projekte.benennt == nil,
-                   !(s.fenster.firstResponder is NSText), e.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
-                   s.projekte.taste(e.keyCode) { return nil }
+                   !(s.fenster.firstResponder is NSText), e.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty {
+                    if e.keyCode == 124 { return s.sessionWieder() ? nil : e }
+                    if s.projekte.taste(e.keyCode) { return nil }
+                }
                 return e
             }
         }
         wischWaechter = NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel]) { [weak self] e in
             MainActor.assumeIsolated {
-                guard let s = self, e.window === s.fenster, s.inSession, !s.suche.offen, !s.einstellungen.offen else { return e }
+                guard let s = self, e.window === s.fenster, !s.suche.offen, !s.einstellungen.offen else { return e }
                 // Nur Gesten auf dem Trackpad: das Mausrad hat keine Phase, der Nachlauf nach dem Loslassen zählt nicht.
                 if e.phase == .began { s.wischX = 0; s.wischY = 0; s.wischFertig = false }
                 guard !e.phase.isEmpty, e.momentumPhase.isEmpty, !s.wischFertig else { return e }
                 s.wischX += e.scrollingDeltaX
                 s.wischY += e.scrollingDeltaY
-                if abs(s.wischX) > 140, abs(s.wischX) > 2.5 * abs(s.wischY) {
-                    s.wischFertig = true
-                    s.zurProjekt()
-                    return nil
-                }
-                return e
+                guard abs(s.wischX) > 140, abs(s.wischX) > 2.5 * abs(s.wischY) else { return e }
+                s.wischFertig = true
+                // Natürliches Scrollen: positives deltaX heißt Finger nach rechts. Ohne natürliches Scrollen umgekehrt.
+                let rechts = e.isDirectionInvertedFromDevice ? s.wischX > 0 : s.wischX < 0
+                return s.wischAusloesen(rechts: rechts) ? nil : e
             }
         }
         takt = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
@@ -447,6 +449,22 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
         guard let k = aktuell, let o = ordner[k] else { return }
         fenster.title = o
         fenster.representedURL = URL(fileURLWithPath: o)
+    }
+
+    // Fertige Wischgeste. In der Session: zurück zur Übersicht. In der Übersicht: nach rechts zurück in die Session.
+    func wischAusloesen(rechts: Bool) -> Bool {
+        if inSession { zurProjekt(); return true }
+        guard rechts, projekte.umbenennt == nil, projekte.benennt == nil else { return false }
+        return sessionWieder()
+    }
+
+    // Aus der Übersicht in die markierte Session, ohne Markierung in die zuletzt offene.
+    func sessionWieder() -> Bool {
+        for id in [projekte.markiert, aktuell].compactMap({ $0 }) {
+            if let s = projekte.sessions.first(where: { $0.id == id }) { projekte.sessionOeffnen?(s); return true }
+            if terminals[id] != nil { zeigeSession(id); return true }
+        }
+        return false
     }
 
     // Zurück in die Übersicht, an die Stelle der Session, die gerade offen ist: sie ist markiert.
@@ -1083,6 +1101,9 @@ final class App: NSObject, NSApplicationDelegate {
     // zurueck:<n> (so tun, als wäre die n-te sichtbare Session offen gewesen, dann zurück wie per Wischen).
     func uebersichttest(_ f: Fenster, _ schritte: [String]) {
         let p = f.projekte
+        // Der Test öffnet keine echte Session: er merkt sich nur, welche geöffnet würde.
+        var geoeffnet: String? = nil
+        p.sessionOeffnen = { s in geoeffnet = s.id }
         func taste(_ code: UInt16, _ z: String) {
             if let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.numericPad, .function], timestamp: ProcessInfo.processInfo.systemUptime,
                                         windowNumber: f.fenster.windowNumber, context: nil, characters: z, charactersIgnoringModifiers: z, isARepeat: false, keyCode: code) {
@@ -1096,6 +1117,10 @@ final class App: NSObject, NSApplicationDelegate {
             else if s == "projekte" { p.ansicht = .projekte; p.offen = nil }
             else if s.hasPrefix("projekt:"), let pfad = p.reihenfolge.first(where: { Projekte.name($0) == s.dropFirst(8) }) { p.ansicht = .projekte; p.offen = pfad }
             else if s == "runter" { taste(125, "\u{F701}") }
+            else if s == "rechts" { taste(124, "\u{F703}") }
+            else if s == "projektaktiv" { p.nurAktivImProjekt = true }
+            else if s == "projektalle" { p.nurAktivImProjekt = false }
+            else if s.hasPrefix("wisch:") { _ = f.wischAusloesen(rechts: s == "wisch:rechts") }
             else if s == "hoch" { taste(126, "\u{F700}") }
             else if s.hasPrefix("zurueck:"), let n = Int(s.dropFirst(8)) {
                 let folge = p.sichtbareFolge()
@@ -1113,7 +1138,8 @@ final class App: NSObject, NSApplicationDelegate {
                 MainActor.assumeIsolated {
                     let folge = p.sichtbareFolge()
                     let stelle = p.markiert.flatMap { m in folge.firstIndex { $0.id == m } }.map(String.init) ?? "-"
-                    print("uebersichttest \(i) \(s): ansicht=\(p.ansicht.rawValue) projekt=\(p.offen.map(Projekte.name) ?? "-") sessions=\(folge.count) markiert=\(p.markiert?.prefix(8) ?? "-") stelle=\(stelle) aktiv=\(p.aktive().count) inSession=\(f.inSession)")
+                    print("uebersichttest \(i) \(s): ansicht=\(p.ansicht.rawValue) projekt=\(p.offen.map(Projekte.name) ?? "-") nurAktiv=\(p.nurAktivImProjekt) sessions=\(folge.count) markiert=\(p.markiert?.prefix(8) ?? "-") stelle=\(stelle) aktiv=\(p.aktive().count) geoeffnet=\(geoeffnet?.prefix(8) ?? "-")")
+                    geoeffnet = nil
                 }
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { MainActor.assumeIsolated { schritt(i + 1) } }

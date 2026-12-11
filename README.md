@@ -43,8 +43,10 @@ Danach fehlt nur die Anweisung für die Notizdatei: [bruecke/notizdatei-anleitun
 - Beendete Sessions der letzten 7 Tage stehen zugeklappt darunter, ein Klick setzt sie fort.
 - Sessions anpinnen, in eigene Gruppen sortieren, Gruppen einklappen, neue Session direkt in einer Gruppe starten.
 - Gruppen per Drag and Drop anordnen.
+- Reiter „Alle“ und „Aktiv“ im Projekt: „Aktiv“ zeigt nur die wartenden und arbeitenden Sessions des Projekts.
 - Wischen mit zwei Fingern in einer Session führt zurück in die Übersicht. Die Session ist dort blau markiert.
-- Pfeil hoch und Pfeil runter wandern durch die Sessions, Enter öffnet die markierte.
+- Wischen nach rechts in der Übersicht führt zurück in die markierte Session.
+- Pfeil hoch und Pfeil runter wandern durch die Sessions, Enter und Pfeil rechts öffnen die markierte.
 - Rechtsklick: umbenennen, Session-ID kopieren, anpinnen, in Gruppe hinzufügen, beenden, aus der Liste entfernen.
 - Umbenennen wirkt in Claude Code selbst: laufende Sessions über `/rename`, beendete über einen Namenseintrag im Verlauf.
 
@@ -182,7 +184,7 @@ LEITSTAND_PROBE=/tmp/probe.png LEITSTAND_START=session .build/debug/Leitstand "<
 `LEITSTAND_SENDETEST="<text>"` schickt Texte über das Eingabefeld, mehrere mit `|||` getrennt, `vorher [BILD:<pfad>] nachher` setzt ein Bild mitten in den Text, `PANEL:<antwort>|<text>` beantwortet vorher eine Frage im Panel, `ABLAGE:<pfad>|<text>` legt eine Datei wie beim Ziehen ab, `TIPPEN:<text>` schreibt nur ins Feld.
 `LEITSTAND_PROTOKOLL=1` meldet jede Sekunde, ob das Eingabefeld Claudes Zeile abdeckt.
 `LEITSTAND_EINSTELLUNGEN=<datei>` lässt das Einstellungsmenü eine andere Datei lesen und schreiben, `LEITSTAND_EINSTELLTEST="oeffnen|||setze:effortLevel=\"high\"|||standard:effortLevel"` prüft es ohne Klick.
-`LEITSTAND_UEBERSICHTTEST="aktiv|||runter|||projekt:<name>|||hoch|||zurueck:2"` prüft Reiter, Pfeiltasten und die Rückkehr aus einer Session.
+`LEITSTAND_UEBERSICHTTEST="aktiv|||runter|||projekt:<name>|||projektaktiv|||hoch|||rechts|||wisch:rechts|||zurueck:2"` prüft Reiter, Pfeiltasten, Wischen und die Rückkehr aus einer Session. Der Test öffnet keine echte Session.
 
 ## Nächste Schritte
 
