@@ -281,7 +281,7 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
                 if s.suche.taste(e) { return nil }
                 // Übersicht: Pfeiltasten wandern durch die Sessions, Enter öffnet, Pfeil rechts geht zurück in die Session.
                 // Nicht beim Tippen in einem Feld.
-                if !s.inSession, !s.suche.offen, s.projekte.umbenennt == nil, s.projekte.benennt == nil,
+                if !s.inSession, !s.suche.offen, s.projekte.umbenennt == nil, s.projekte.benennt == nil, s.projekte.entwurfPfad == nil,
                    !(s.fenster.firstResponder is NSText), e.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty {
                     if e.keyCode == 124 { return s.sessionWieder() ? nil : e }
                     if s.projekte.taste(e.keyCode) { return nil }
@@ -470,7 +470,7 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
     // Fertige Wischgeste. In der Session: zurück zur Übersicht. In der Übersicht: nach rechts zurück in die Session.
     func wischAusloesen(rechts: Bool) -> Bool {
         if inSession { zurProjekt(); return true }
-        guard rechts, projekte.umbenennt == nil, projekte.benennt == nil else { return false }
+        guard rechts, projekte.umbenennt == nil, projekte.benennt == nil, projekte.entwurfPfad == nil else { return false }
         return sessionWieder()
     }
 
@@ -530,13 +530,14 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
     }
 
     // Neue Sessions laufen im Hintergrund: Sie überleben einen Neustart der App und stehen in der Projektansicht.
-    func neueSession(in ordner: String, gruppe: String? = nil) {
-        hintergrund(ordner: ordner, fortsetzen: nil, titel: Projekte.name(ordner), gruppe: gruppe)
+    // Mit Namen: Claude Code bekommt ihn beim Start (--name), die Liste zeigt ihn sofort.
+    func neueSession(in ordner: String, gruppe: String? = nil, name: String? = nil) {
+        hintergrund(ordner: ordner, fortsetzen: nil, titel: name ?? Projekte.name(ordner), gruppe: gruppe, name: name)
     }
 
-    func hintergrund(ordner: String, fortsetzen id: String?, titel name: String, gruppe: String? = nil) {
+    func hintergrund(ordner: String, fortsetzen id: String?, titel name: String, gruppe: String? = nil, name sessionName: String? = nil) {
         DispatchQueue.global(qos: .userInitiated).async {
-            let neu = ClaudeAufruf.hintergrund(ordner: ordner, fortsetzen: id)
+            let neu = ClaudeAufruf.hintergrund(ordner: ordner, fortsetzen: id, name: sessionName)
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     guard let neu else {
@@ -545,6 +546,7 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
                         return NSSound.beep()
                     }
                     if let g = gruppe { self.projekte.legen(neu.voll, inGruppe: g, pfad: ordner) }
+                    if let n = sessionName { self.projekte.namen[neu.voll] = n }
                     if self.terminals[neu.voll] == nil {
                         self.starten(key: neu.voll, ordner: ordner, befehl: "attach \(self.q(neu.kurz))")
                         self.titel[neu.voll] = name
@@ -837,7 +839,7 @@ final class App: NSObject, NSApplicationDelegate {
         }
         App.laufend = self
         projekte.sessionOeffnen = { [weak self] s in self?.vorn?.oeffnen(s) }
-        projekte.neueSessionInGruppe = { [weak self] o, g in self?.vorn?.neueSession(in: o, gruppe: g) }
+        projekte.neueSessionInGruppe = { [weak self] o, g, name in self?.vorn?.neueSession(in: o, gruppe: g, name: name) }
         projekte.skillStarten = { [weak self] s, name in self?.vorn?.skillStarten(s, name) }
         // Beenden: Hintergrund-Session anhalten und aus Claudes Liste nehmen. Ein offenes Fenster dazu schließt sich von selbst.
         projekte.beenden = { s in
@@ -852,7 +854,7 @@ final class App: NSObject, NSApplicationDelegate {
             if s.beendet { _ = Verlauf.umbenennen(id: s.id, cwd: s.cwd, name: name) } else { Sitzung.befehlSchreiben(sessionID: s.id, "rename", name) }
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) { App.sofortAbfragen() }
         }
-        projekte.neueSession = { [weak self] o in self?.vorn?.neueSession(in: o) }
+        projekte.neueSession = { [weak self] o, name in self?.vorn?.neueSession(in: o, name: name) }
         projekte.ordnerWaehlen = { [weak self] in self?.ordnerHinzufuegen(nil) }
         abfragen()
         abfrageTakt = Timer.scheduledTimer(withTimeInterval: 4, repeats: true) { [weak self] _ in
@@ -943,7 +945,7 @@ final class App: NSObject, NSApplicationDelegate {
         f.fenster.setFrame(NSRect(x: 0, y: 0, width: 1500, height: 900), display: false)
         let start = ProcessInfo.processInfo.environment["LEITSTAND_START"] ?? ""
         let ordner = startOrdner ?? NSHomeDirectory()
-        if start == "session" { f.neueSession(in: ordner) }
+        if start == "session" { f.neueSession(in: ordner, name: ProcessInfo.processInfo.environment["LEITSTAND_NAME"]) }
         if start == "sichtbar" { f.sichtbarStarten(ordner: ordner, titel: "Probe") }
         if start.hasPrefix("attach:") {
             let kurz = String(start.dropFirst(7))
@@ -1140,7 +1142,11 @@ final class App: NSObject, NSApplicationDelegate {
         let p = f.projekte
         // Der Test öffnet keine echte Session: er merkt sich nur, welche geöffnet würde.
         var geoeffnet: String? = nil
+        var neu: String? = nil
         p.sessionOeffnen = { s in geoeffnet = s.id }
+        p.neueSession = { _, name in neu = "Projekt:" + (name ?? "-") }
+        p.neueSessionInGruppe = { _, g, name in neu = "Gruppe \(p.offen.flatMap { o in p.gruppen[o]?.first { $0.id == g }?.name } ?? "?"):" + (name ?? "-") }
+        func feld() -> NSTextView? { f.fenster.firstResponder as? NSTextView }
         func taste(_ code: UInt16, _ z: String) {
             if let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.numericPad, .function], timestamp: ProcessInfo.processInfo.systemUptime,
                                         windowNumber: f.fenster.windowNumber, context: nil, characters: z, charactersIgnoringModifiers: z, isARepeat: false, keyCode: code) {
@@ -1158,6 +1164,22 @@ final class App: NSObject, NSApplicationDelegate {
             else if s == "projektaktiv" { p.nurAktivImProjekt = true }
             else if s == "projektalle" { p.nurAktivImProjekt = false }
             else if s.hasPrefix("wisch:") { _ = f.wischAusloesen(rechts: s == "wisch:rechts") }
+            else if s.hasPrefix("gruppe:"), let pfad = p.offen {
+                p.gruppeAnlegen(pfad)
+                if let g = p.gruppen[pfad]?.first { p.gruppeAendern(g.id, pfad: pfad) { $0.name = String(s.dropFirst(7)) } }
+                p.benennt = nil
+            }
+            else if s.hasPrefix("gruppeweg:"), let pfad = p.offen, let g = p.gruppen[pfad]?.first(where: { $0.name == s.dropFirst(10) }) { p.gruppeLoeschen(g.id, pfad: pfad) }
+            else if s == "entwurf", let pfad = p.offen { p.entwurfBeginnen(pfad, gruppe: nil) }
+            else if s.hasPrefix("entwurfgruppe:"), let pfad = p.offen, let g = p.gruppen[pfad]?.first(where: { $0.name == s.dropFirst(14) }) { p.entwurfBeginnen(pfad, gruppe: g.id) }
+            else if s.hasPrefix("umbenennen:"), let n = Int(s.dropFirst(11)), n < p.sichtbareFolge().count {
+                let z = p.sichtbareFolge()[n]
+                p.umbenennText = p.titel(z)
+                p.umbenennt = z.id
+            }
+            else if s.hasPrefix("tippen:") { feld().map { $0.insertText(String(s.dropFirst(7)), replacementRange: $0.selectedRange()) } }
+            else if s == "enter" { feld()?.doCommand(by: #selector(NSResponder.insertNewline(_:))) }
+            else if s == "esc" { feld()?.doCommand(by: #selector(NSResponder.cancelOperation(_:))) }
             else if s.hasPrefix("skills:"), let n = Int(s.dropFirst(7)), n < p.sichtbareFolge().count {
                 let z = p.sichtbareFolge()[n]
                 let l = p.skillsLesen(z)
@@ -1182,6 +1204,9 @@ final class App: NSObject, NSApplicationDelegate {
                     let stelle = p.markiert.flatMap { m in folge.firstIndex { $0.id == m } }.map(String.init) ?? "-"
                     print("uebersichttest \(i) \(s): ansicht=\(p.ansicht.rawValue) projekt=\(p.offen.map(Projekte.name) ?? "-") nurAktiv=\(p.nurAktivImProjekt) sessions=\(folge.count) markiert=\(p.markiert?.prefix(8) ?? "-") stelle=\(stelle) aktiv=\(p.aktive().count) geoeffnet=\(geoeffnet?.prefix(8) ?? "-")")
                     geoeffnet = nil
+                    let t = feld()
+                    print("uebersichttest feld: fokus=\(t != nil) text=[\(t?.string ?? "-")] markiert=\(t.map { $0.selectedRange().length } ?? 0) entwurf=\(p.entwurfPfad != nil ? "[\(p.entwurfText)]" : "-") umbenennt=\(p.umbenennt?.prefix(8) ?? "-") umbenennText=[\(p.umbenennText)] neu=\(neu ?? "-")")
+                    neu = nil
                 }
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { MainActor.assumeIsolated { schritt(i + 1) } }

@@ -285,6 +285,13 @@ pr.ansicht = .projekte
 pr.offen = web
 png(UebersichtAnsicht(pr), 1100, 420, "projekt")
 pr.markiert = nil
+// Neue Session in einer Gruppe: erst benennen, der Gruppenname steht mit Bindestrich schon im Feld.
+if let g = pr.gruppen[web]?.first {
+    pr.entwurfBeginnen(web, gruppe: g.id)
+    pr.entwurfText = pr.entwurfVorgabe + "Startseite"
+}
+png(UebersichtAnsicht(pr), 1100, 480, "neue-session")
+pr.entwurfAbbrechen()
 
 // Schnellsuche (Cmd+K) über der Projektansicht: leer, mit Suchtext, mit ausgeblendeten Sessions.
 let ps = Projekte(reihenfolge: ["\(basis)/website-relaunch", "\(basis)/mobile-app", "\(basis)/blog-system", "\(basis)/data-pipeline"])

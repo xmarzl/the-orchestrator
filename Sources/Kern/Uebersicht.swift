@@ -71,8 +71,45 @@ public final class Projekte: ObservableObject {
     public enum Ansicht: String { case projekte, aktiv }
 
     public var sessionOeffnen: ((AgentSession) -> Void)?
-    public var neueSession: ((String) -> Void)?
-    public var neueSessionInGruppe: ((String, String) -> Void)?
+    public var neueSession: ((String, String?) -> Void)?             // Ordner, Name
+    public var neueSessionInGruppe: ((String, String, String?) -> Void)?   // Ordner, Gruppe, Name
+    // Neue Session erst benennen: Platzhalter-Zeile oben im Projekt oder unter der Gruppe. Enter startet sie.
+    @Published public var entwurfPfad: String? = nil
+    @Published public var entwurfGruppe: String? = nil
+    @Published public var entwurfText = ""
+    public var entwurfVorgabe = ""
+
+    // In einer Gruppe steht der Gruppenname mit Bindestrich schon im Feld.
+    public func entwurfBeginnen(_ pfad: String, gruppe: String?) {
+        nurAktivImProjekt = false
+        if let gruppe { gruppeAendern(gruppe, pfad: pfad) { $0.zu = false } }
+        let name = gruppe.flatMap { g in gruppen[pfad]?.first { $0.id == g }?.name } ?? ""
+        entwurfVorgabe = name.isEmpty ? "" : name + "-"
+        entwurfText = entwurfVorgabe
+        entwurfGruppe = gruppe
+        entwurfPfad = pfad
+    }
+
+    // Ohne eigenen Namen startet nichts.
+    public func entwurfFertig() {
+        guard let pfad = entwurfPfad else { return }
+        let name = entwurfText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, name != entwurfVorgabe.trimmingCharacters(in: .whitespaces) else { return NSSound.beep() }
+        let g = entwurfGruppe
+        entwurfAbbrechen()
+        if let g { neueSessionInGruppe?(pfad, g, name) } else { neueSession?(pfad, name) }
+    }
+
+    public func entwurfAbbrechen() {
+        entwurfPfad = nil
+        entwurfGruppe = nil
+        entwurfText = ""
+    }
+
+    // Name der Gruppe, in der die Session liegt.
+    public func gruppenName(_ id: String, pfad: String) -> String? {
+        (gruppen[pfad] ?? []).first { $0.sessions.contains(id) }.map { $0.name.isEmpty ? "Gruppe" : $0.name }
+    }
     @Published public var beendetOffen: Set<String> = []
     // Umbenennen: Session, deren Name gerade getippt wird, der Entwurf und neue Namen bis zur nächsten Abfrage.
     @Published public var umbenennt: String? = nil
@@ -584,7 +621,7 @@ struct AktivAnsicht: View {
                             .frame(maxWidth: .infinity).frame(height: 80)
                     }
                     ForEach(l) { s in
-                        SessionZeile(p: p, s: s, pfad: s.cwd, pin: false, projekt: true).id(s.id)
+                        SessionZeile(p: p, s: s, pfad: s.cwd, pin: false, projekt: true, gruppeZeigen: true).id(s.id)
                     }
                 }
                 .padding(.horizontal, 24).padding(.bottom, 24)
@@ -715,7 +752,7 @@ struct ProjektAnsicht: View {
                 .background(Farbe.hex(0x62C466))
                 .clipShape(RoundedRectangle(cornerRadius: 8))
                 .contentShape(Rectangle())
-                .onTapGesture { p.neueSession?(pfad) }
+                .onTapGesture { p.entwurfBeginnen(pfad, gruppe: nil) }
             }
             .padding(.horizontal, 24).padding(.top, 20).padding(.bottom, 16)
 
@@ -762,10 +799,11 @@ struct ProjektAnsicht: View {
                 .font(.system(size: 14, weight: .semibold)).foregroundColor(Farbe.leise)
                 .frame(maxWidth: .infinity).frame(height: 80)
         }
-        ForEach(l) { s in SessionZeile(p: p, s: s, pfad: pfad, pin: p.istGepinnt(s.id, pfad: pfad)).id(s.id) }
+        ForEach(l) { s in SessionZeile(p: p, s: s, pfad: pfad, pin: p.istGepinnt(s.id, pfad: pfad), gruppeZeigen: true).id(s.id) }
     }
 
     @ViewBuilder var alleSessions: some View {
+                    if p.entwurfPfad == pfad, p.entwurfGruppe == nil { EntwurfZeile(p: p) }
                     ForEach(p.gepinnt(in: pfad)) { s in zeile(s, gruppe: nil, pin: true) }
                     ForEach(p.gruppen[pfad] ?? []) { g in
                         let drin = p.inGruppe(g, pfad: pfad)
@@ -776,9 +814,10 @@ struct ProjektAnsicht: View {
                             }
                             .onDrop(of: [UTType.text], delegate: GruppenAblage(gruppe: g.id, pfad: pfad, p: p))
                         if !g.zu {
+                            if p.entwurfPfad == pfad, p.entwurfGruppe == g.id { EntwurfZeile(p: p).padding(.leading, 26) }
                             ForEach(drin) { s in zeile(s, gruppe: g.id, pin: false).padding(.leading, 26) }
                             // Leere Gruppe: sichtbare Fläche zum Hineinziehen.
-                            if drin.isEmpty {
+                            if drin.isEmpty, p.entwurfGruppe != g.id {
                                 AblageFlaeche(text: "Session hierher ziehen", aktiv: p.ablage == g.id)
                                     .padding(.leading, 26)
                                     .onDrop(of: [UTType.text], delegate: GruppenAblage(gruppe: g.id, pfad: pfad, p: p))
@@ -847,12 +886,10 @@ struct GruppenKopf: View {
             Image(systemName: ziel ? "folder.fill.badge.plus" : "folder.fill").font(.system(size: 13))
                 .foregroundColor(warten > 0 ? Status.wartet : Farbe.hex(0x5B8DEF))
             if p.benennt == g.id {
-                TextField("Name der Gruppe", text: Binding(
-                    get: { g.name },
-                    set: { neu in p.gruppeAendern(g.id, pfad: pfad) { $0.name = neu } }))
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 13, weight: .bold))
-                    .onSubmit { p.benennt = nil }
+                FokusFeld(text: g.name, platzhalter: "Name der Gruppe", allesMarkieren: true,
+                          aendern: { neu in p.gruppeAendern(g.id, pfad: pfad) { $0.name = neu } },
+                          fertig: { p.benennt = nil }, abbrechen: { p.benennt = nil })
+                    .frame(height: 22)
             } else {
                 Text(g.name.isEmpty ? "Gruppe" : g.name).font(.system(size: 13, weight: .bold)).lineLimit(1)
             }
@@ -876,7 +913,7 @@ struct GruppenKopf: View {
         .opacity(p.zieht == Projekte.gruppenZug + g.id ? 0.45 : 1)
         .rechtsKlick {
             Menue.zeigen([
-                MenuePunkt("Neue Session in dieser Gruppe", symbol: "plus") { p.neueSessionInGruppe?(pfad, g.id) },
+                MenuePunkt("Neue Session in dieser Gruppe", symbol: "plus") { p.entwurfBeginnen(pfad, gruppe: g.id) },
                 MenuePunkt("Umbenennen", symbol: "pencil") { p.benennt = g.id },
                 MenuePunkt("Gruppe auflösen", symbol: "folder.badge.minus", gefahr: true) { p.gruppeLoeschen(g.id, pfad: pfad) },
             ])
@@ -903,11 +940,20 @@ struct AblageFlaeche: View {
 }
 
 struct SessionZeile: View {
+    // Projekt und Gruppe vor dem Namen. Die Gruppe entfällt, wenn der Name schon mit ihr beginnt.
+    var vorne: String? {
+        let titel = p.titel(s).lowercased()
+        let g = gruppeZeigen ? p.gruppenName(s.id, pfad: s.cwd).flatMap { titel.hasPrefix($0.lowercased()) ? nil : $0 } : nil
+        let teile = [projekt ? Projekte.name(s.cwd) : nil, g].compactMap { $0 }
+        return teile.isEmpty ? nil : teile.joined(separator: " - ")
+    }
+
     @ObservedObject var p: Projekte
     let s: AgentSession
     let pfad: String
     let pin: Bool
-    var projekt = false   // Reiter „Aktiv“: der Projektname steht mit in der Zeile
+    var projekt = false        // Reiter „Aktiv“ oben: Projektname vor dem Namen
+    var gruppeZeigen = false   // Reiter „Aktiv“: Gruppenname vor dem Namen
 
     var body: some View {
         let oben = p.hover == s.id
@@ -916,23 +962,16 @@ struct SessionZeile: View {
             RoundedRectangle(cornerRadius: 3).fill(Status.farbe(s)).frame(width: 6, height: 22)
             if pin { Image(systemName: "pin.fill").font(.system(size: 10)).foregroundColor(Farbe.leise) }
             if p.umbenennt == s.id {
-                TextField("Name der Session", text: $p.umbenennText)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 13, weight: .semibold))
+                FokusFeld(text: p.umbenennText, platzhalter: "Name der Session", allesMarkieren: true,
+                          aendern: { p.umbenennText = $0 }, fertig: { p.umbenennenFertig(s) }, abbrechen: { p.umbenennt = nil })
                     .padding(.horizontal, 6).frame(height: 24)
                     .background(Farbe.flaeche)
                     .overlay(RoundedRectangle(cornerRadius: 6).stroke(Farbe.hex(0x5B8DEF), lineWidth: 1.5))
                     .clipShape(RoundedRectangle(cornerRadius: 6))
                     .frame(maxWidth: 420)
-                    .onSubmit { p.umbenennenFertig(s) }
-                    .onExitCommand { p.umbenennt = nil }
             } else {
-                Text(p.titel(s)).font(.system(size: 13, weight: .semibold)).lineLimit(1)
-            }
-            if projekt {
-                Text(Projekte.name(s.cwd)).font(.system(size: 11, weight: .semibold)).foregroundColor(Farbe.leise)
-                    .padding(.horizontal, 7).frame(height: 18)
-                    .background(Farbe.flaeche).clipShape(Capsule()).lineLimit(1)
+                (Text(vorne.map { $0 + " - " } ?? "").foregroundColor(Farbe.leise) + Text(p.titel(s)))
+                    .font(.system(size: 13, weight: .semibold)).lineLimit(1)
             }
             Text(Zeit.wann(s.startedAt)).font(.system(size: 11)).foregroundColor(Farbe.leise).lineLimit(1)
             Spacer(minLength: 8)
@@ -1016,5 +1055,41 @@ struct LoseAblage: DropDelegate {
         p.zieht = nil
         p.ablage = nil
         return true
+    }
+}
+
+// Platzhalter für eine neue Session: erst den Namen tippen, Enter oder „Starten“ startet sie und öffnet sie.
+struct EntwurfZeile: View {
+    @ObservedObject var p: Projekte
+
+    var body: some View {
+        HStack(spacing: 10) {
+            RoundedRectangle(cornerRadius: 3).fill(Status.ruhig).frame(width: 6, height: 22)
+            FokusFeld(text: p.entwurfText, platzhalter: "Name der Session",
+                      aendern: { p.entwurfText = $0 }, fertig: { p.entwurfFertig() }, abbrechen: { p.entwurfAbbrechen() })
+                .padding(.horizontal, 6).frame(height: 24)
+                .background(Farbe.flaeche)
+                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Farbe.hex(0x5B8DEF), lineWidth: 1.5))
+                .clipShape(RoundedRectangle(cornerRadius: 6))
+                .frame(maxWidth: 420)
+            Spacer(minLength: 8)
+            HStack(spacing: 5) {
+                Image(systemName: "play.fill").font(.system(size: 10, weight: .bold))
+                Text("Starten").font(.system(size: 12, weight: .bold))
+            }
+            .foregroundColor(Farbe.hex(0x0F4A1C))
+            .padding(.horizontal, 10).frame(height: 24)
+            .background(Farbe.hex(0x62C466))
+            .clipShape(RoundedRectangle(cornerRadius: 6))
+            .contentShape(Rectangle())
+            .onTapGesture { p.entwurfFertig() }
+            Image(systemName: "xmark").font(.system(size: 11, weight: .bold)).foregroundColor(Farbe.leise)
+                .frame(width: 24, height: 24).contentShape(Rectangle())
+                .onTapGesture { p.entwurfAbbrechen() }
+        }
+        .padding(.horizontal, 10).padding(.vertical, 6)
+        .background(Farbe.karte)
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Farbe.hex(0x5B8DEF), style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])))
+        .clipShape(RoundedRectangle(cornerRadius: 10))
     }
 }

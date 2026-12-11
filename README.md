@@ -36,14 +36,17 @@ Danach fehlt nur die Anweisung für die Notizdatei: [bruecke/notizdatei-anleitun
 - Start in der Projekt-Übersicht: ein Projekt je Ordner, als Karte.
 - Der Pfad erscheint unter dem Mauszeiger.
 - Karten per Drag and Drop anordnen.
-- Reiter „Aktiv“ oben: nur die Sessions, die warten oder arbeiten, aus allen Projekten.
+- Reiter „Aktiv“ oben: nur die Sessions, die warten oder arbeiten, aus allen Projekten. Vor dem Namen stehen Projekt und Gruppe.
 - Orange Zahl = Sessions warten auf Antwort, grüne Zahl = Sessions arbeiten, grau = alle.
 - Im Projekt stehen die Sessions untereinander: wartet auf dich, arbeitet, fertig.
 - Neue Sessions starten als Hintergrund-Session: Sie überleben einen Neustart der App.
+- „Neue Session“ legt erst eine Zeile zum Benennen an. Enter oder „Starten“ startet die Session mit diesem Namen und öffnet sie.
+- In einer Gruppe steht der Gruppenname mit Bindestrich schon im Feld, zum Beispiel `Sprint 12-`.
 - Beendete Sessions der letzten 7 Tage stehen zugeklappt darunter, ein Klick setzt sie fort.
 - Sessions anpinnen, in eigene Gruppen sortieren, Gruppen einklappen, neue Session direkt in einer Gruppe starten.
 - Gruppen per Drag and Drop anordnen.
-- Reiter „Alle“ und „Aktiv“ im Projekt: „Aktiv“ zeigt nur die wartenden und arbeitenden Sessions des Projekts.
+- Reiter „Alle“ und „Aktiv“ im Projekt: „Aktiv“ zeigt nur die wartenden und arbeitenden Sessions des Projekts, mit der Gruppe vor dem Namen.
+- Umbenennen setzt den Cursor sofort ins Feld, der alte Name ist markiert.
 - Wischen mit zwei Fingern in einer Session führt zurück in die Übersicht. Die Session ist dort blau markiert.
 - Wischen nach rechts in der Übersicht führt zurück in die markierte Session.
 - Pfeil hoch und Pfeil runter wandern durch die Sessions, Enter und Pfeil rechts öffnen die markierte.
@@ -54,6 +57,7 @@ Danach fehlt nur die Anweisung für die Notizdatei: [bruecke/notizdatei-anleitun
 ![Projekt-Übersicht](docs/bilder/karten.png)
 ![Reiter Aktiv mit markierter Session](docs/bilder/aktiv.png)
 ![Projekt mit Gruppe und angepinnter Session](docs/bilder/projekt.png)
+![Neue Session in einer Gruppe benennen](docs/bilder/neue-session.png)
 
 **Schnellsuche**
 - Cmd+K öffnet überall eine Suchleiste für Projekte, laufende und beendete Sessions und Gruppen.
@@ -186,7 +190,8 @@ LEITSTAND_PROBE=/tmp/probe.png LEITSTAND_START=session .build/debug/Leitstand "<
 `LEITSTAND_SENDETEST="<text>"` schickt Texte über das Eingabefeld, mehrere mit `|||` getrennt, `vorher [BILD:<pfad>] nachher` setzt ein Bild mitten in den Text, `PANEL:<antwort>|<text>` beantwortet vorher eine Frage im Panel, `ABLAGE:<pfad>|<text>` legt eine Datei wie beim Ziehen ab, `TIPPEN:<text>` schreibt nur ins Feld.
 `LEITSTAND_PROTOKOLL=1` meldet jede Sekunde, ob das Eingabefeld Claudes Zeile abdeckt.
 `LEITSTAND_EINSTELLUNGEN=<datei>` lässt das Einstellungsmenü eine andere Datei lesen und schreiben, `LEITSTAND_EINSTELLTEST="oeffnen|||setze:effortLevel=\"high\"|||standard:effortLevel"` prüft es ohne Klick.
-`LEITSTAND_UEBERSICHTTEST="aktiv|||runter|||projekt:<name>|||projektaktiv|||hoch|||rechts|||wisch:rechts|||zurueck:2"` prüft Reiter, Pfeiltasten, Wischen und die Rückkehr aus einer Session. Der Test öffnet keine echte Session. `skills:<n>` listet die Skills der n-ten sichtbaren Session.
+`LEITSTAND_UEBERSICHTTEST="aktiv|||runter|||projekt:<name>|||projektaktiv|||hoch|||rechts|||wisch:rechts|||zurueck:2"` prüft Reiter, Pfeiltasten, Wischen und die Rückkehr aus einer Session. Der Test öffnet keine echte Session. `skills:<n>` listet die Skills der n-ten sichtbaren Session. `gruppe:<name>`, `entwurf`, `entwurfgruppe:<name>`, `umbenennen:<n>`, `tippen:<text>`, `enter` und `esc` prüfen Benennen und Umbenennen. Neue Sessions startet der Test dabei nicht.
+`LEITSTAND_START=session LEITSTAND_NAME=<name>` startet eine Probe-Session mit Namen.
 `LEITSTAND_SKILLTEST=<skill>` schickt in einer Probe-Session `/<skill>` wie aus dem Rechtsklick-Menü. `LEITSTAND_DIALOGTEST` wählt eine Option per Nummer oder Textanfang.
 
 ## Nächste Schritte

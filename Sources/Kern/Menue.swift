@@ -151,3 +151,70 @@ struct RechtsKlick: NSViewRepresentable {
 public extension View {
     func rechtsKlick(_ aktion: @escaping () -> Void) -> some View { overlay(RechtsKlick(aktion: aktion)) }
 }
+
+// Textfeld, das beim Erscheinen sofort den Cursor hat (Umbenennen, neue Session benennen).
+// Enter = fertig, Esc = abbrechen. Optional ist der ganze Text markiert, sonst steht der Cursor am Ende.
+struct FokusFeld: NSViewRepresentable {
+    let text: String
+    let platzhalter: String
+    var allesMarkieren = false
+    let aendern: (String) -> Void
+    let fertig: () -> Void
+    let abbrechen: () -> Void
+
+    final class Feld: NSTextField {
+        var allesMarkieren = false
+        var gefokusst = false
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard window != nil, !gefokusst else { return }
+            gefokusst = true
+            DispatchQueue.main.async { [weak self] in
+                guard let self, let w = self.window else { return }
+                w.makeFirstResponder(self)
+                let n = (self.stringValue as NSString).length
+                self.currentEditor()?.selectedRange = self.allesMarkieren ? NSRange(location: 0, length: n) : NSRange(location: n, length: 0)
+            }
+        }
+    }
+
+    func makeCoordinator() -> Koordinator { Koordinator() }
+
+    func makeNSView(context: Context) -> Feld {
+        let t = Feld(frame: .zero)
+        t.allesMarkieren = allesMarkieren
+        t.font = .systemFont(ofSize: 13, weight: .semibold)
+        t.isBordered = false
+        t.isBezeled = false
+        t.drawsBackground = false
+        t.focusRingType = .none
+        t.cell?.usesSingleLineMode = true
+        t.cell?.isScrollable = true
+        t.stringValue = text
+        t.delegate = context.coordinator
+        return t
+    }
+
+    func updateNSView(_ t: Feld, context: Context) {
+        context.coordinator.aendern = aendern
+        context.coordinator.fertig = fertig
+        context.coordinator.abbrechen = abbrechen
+        t.placeholderString = platzhalter
+        if t.currentEditor() == nil, t.stringValue != text { t.stringValue = text }
+    }
+
+    @MainActor
+    final class Koordinator: NSObject, NSTextFieldDelegate {
+        var aendern: (String) -> Void = { _ in }
+        var fertig: () -> Void = {}
+        var abbrechen: () -> Void = {}
+        func controlTextDidChange(_ n: Notification) {
+            if let t = n.object as? NSTextField { aendern(t.stringValue) }
+        }
+        func control(_ c: NSControl, textView: NSTextView, doCommandBy sel: Selector) -> Bool {
+            if sel == #selector(NSResponder.insertNewline(_:)) { fertig(); return true }
+            if sel == #selector(NSResponder.cancelOperation(_:)) { abbrechen(); return true }
+            return false
+        }
+    }
+}
