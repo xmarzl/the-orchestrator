@@ -272,8 +272,11 @@ png(RechteSpalte(s, pr), 450, 900, "rechts")
 s.aufgeklappt = Set(b.map(\.c))
 png(PanelAnsicht(s), 450, 1330, "knoepfe")
 s.aufgeklappt = ["4", "1", "2"]
+// Demo-Skills statt der Skills auf diesem Rechner: das Bild ist öffentlich.
+pr.skillsLesen = { _ in ["commit", "review-pr", "release-notes", "team:finish", "team:summary", "team:kimai", "docs:pdf", "code-review", "simplify"] }
 let menue = pr.menue(fuer: pr.sessions[0], pfad: web)
-png(Menue.vorschau(menue, offen: menue[2].id).padding(12), 500, 200, "menue")
+png(Menue.vorschau(menue, offen: menue.first { $0.titel == "In Gruppe hinzufügen" }?.id).padding(12), 500, 300, "menue")
+png(Menue.vorschau(menue, offen: menue.first { $0.titel == "Skills" }?.id, nachOben: true).padding(12), 500, 300, "menue-skills")
 // Reiter „Aktiv“: wartende und arbeitende Sessions aller Projekte, die zuletzt offene ist markiert.
 pr.ansicht = .aktiv
 pr.markiert = pr.aktive().dropFirst().first?.id
@@ -851,6 +854,30 @@ do {
     let mitNull = bildschirmFreigabe.map { $0.replacingOccurrences(of: " ", with: "\u{0}") }
     pruef(TerminalDialog.lesen(mitNull)?.optionen.first?.nr == 1, "Nullzeichen statt Leerzeichen")
     print("Selbsttest Dialog \(geprueft)/\(geprueft) grün")
+}
+do {
+    var geprueft = 0
+    func pruef(_ ok: Bool, _ was: String) { precondition(ok, "Skills: " + was); geprueft += 1 }
+    let befehle = ["harness", "team:finish", "clear", "code-review", "docs", "pane", "exit", "lage"]
+    let verlauf = ["harness", "code-review", "anthropic-skills:docs"]
+    let platte = ["harness", "lage"]
+    pruef(SkillListe.auswaehlen(befehle: befehle, verlauf: verlauf, platte: platte) == ["harness", "team:finish", "code-review", "docs", "lage"],
+          "Auswahl \(SkillListe.auswaehlen(befehle: befehle, verlauf: verlauf, platte: platte))")
+    pruef(SkillListe.auswaehlen(befehle: nil, verlauf: verlauf, platte: platte) == ["harness", "lage", "code-review", "anthropic-skills:docs"], "ohne Befehlsliste")
+    pruef(SkillListe.auswaehlen(befehle: [], verlauf: verlauf, platte: platte).isEmpty, "leere Befehlsliste")
+    let zeilen = [
+        #"{"type":"user","message":{"content":"skill_listing ist hier nur Text"}}"#,
+        #"{"type":"attachment","attachment":{"type":"skill_listing","names":["a","team:b"],"isInitial":true}}"#,
+        #"{"type":"assistant","message":{"content":"x"}}"#,
+        #"{"type":"attachment","attachment":{"type":"skill_listing","names":["team:b","c"],"isInitial":false}}"#,
+    ]
+    pruef(SkillListe.ausVerlauf(Data(zeilen.joined(separator: "\n").utf8)) == ["a", "team:b", "c"], "aus dem Verlauf \(SkillListe.ausVerlauf(Data(zeilen.joined(separator: "\n").utf8)))")
+    let schirm = NSRect(x: 0, y: 25, width: 1440, height: 875)
+    pruef(Auswahl.einpassen(NSRect(x: 100, y: -200, width: 230, height: 300), in: schirm).minY == 25, "unten abgeschnitten wird hochgeschoben")
+    pruef(Auswahl.einpassen(NSRect(x: 1400, y: 300, width: 466, height: 300), in: schirm).maxX == 1440, "rechts abgeschnitten wird nach links geschoben")
+    pruef(Auswahl.einpassen(NSRect(x: 10, y: 10, width: 230, height: 2000), in: schirm).height == 875, "höchstens so hoch wie der Bildschirm")
+    pruef(Auswahl.einpassen(NSRect(x: 10, y: 100, width: 230, height: 300), in: schirm) == NSRect(x: 10, y: 100, width: 230, height: 300), "passt schon")
+    print("Selbsttest Skills \(geprueft)/\(geprueft) grün")
 }
 MainActor.assumeIsolated {
     let dz = DialogZustand()

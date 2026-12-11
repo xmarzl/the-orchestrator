@@ -3,6 +3,7 @@ import AppKit
 
 // Eigenes Rechtsklick-Menü im Design der App (keine Mac-eigenen Menüs).
 // Ein Punkt mit Unterliste zeigt rechts daneben eine scrollbare Liste mit höchstens 6 sichtbaren Zeilen.
+// In der unteren Bildschirmhälfte geht das Menü über dem Mauszeiger auf und wächst nach oben.
 
 public struct MenuePunkt: Identifiable {
     public let id: String
@@ -30,12 +31,19 @@ final class MenueZustand: ObservableObject {
 struct MenueAnsicht: View {
     let punkte: [MenuePunkt]
     @ObservedObject var z: MenueZustand
+    var nachOben = false
     static let zeile: CGFloat = 32
     static let breite: CGFloat = 230
+    static let maxHaupt = 12
 
     var body: some View {
-        HStack(alignment: .top, spacing: 6) {
-            liste(punkte, haupt: true)
+        HStack(alignment: nachOben ? .bottom : .top, spacing: 6) {
+            if punkte.count > MenueAnsicht.maxHaupt {
+                ScrollView(.vertical) { liste(punkte, haupt: true) }
+                    .frame(width: MenueAnsicht.breite, height: MenueAnsicht.hoehe(MenueAnsicht.maxHaupt))
+            } else {
+                liste(punkte, haupt: true)
+            }
             if let o = z.offen, let p = punkte.first(where: { $0.id == o }), let unter = p.unter {
                 ScrollView(.vertical) { liste(unter, haupt: false) }
                     .frame(width: MenueAnsicht.breite, height: MenueAnsicht.hoehe(min(6, unter.count)))
@@ -45,7 +53,7 @@ struct MenueAnsicht: View {
             }
             Spacer(minLength: 0)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: nachOben ? .bottomLeading : .topLeading)
         .foregroundColor(Farbe.text)
     }
 
@@ -95,22 +103,24 @@ struct MenueAnsicht: View {
         let n = p.unter.map { min(6, $0.count) } ?? 0
         Auswahl.groesse(
             breite: p.unter == nil ? MenueAnsicht.breite : 2 * MenueAnsicht.breite + 6,
-            hoehe: max(MenueAnsicht.hoehe(punkte.count), p.unter == nil ? 0 : MenueAnsicht.hoehe(n)))
+            hoehe: max(MenueAnsicht.hauptHoehe(punkte.count), p.unter == nil ? 0 : MenueAnsicht.hoehe(n)))
     }
+
+    static func hauptHoehe(_ n: Int) -> CGFloat { hoehe(min(n, maxHaupt)) }
 }
 
 public enum Menue {
     public static func zeigen(_ punkte: [MenuePunkt]) {
         Auswahl.panelZeigen(
-            AnyView(MenueAnsicht(punkte: punkte, z: MenueZustand())),
-            breite: MenueAnsicht.breite, hoehe: MenueAnsicht.hoehe(punkte.count), amZeiger: true)
+            AnyView(MenueAnsicht(punkte: punkte, z: MenueZustand(), nachOben: Auswahl.zeigerUnten())),
+            breite: MenueAnsicht.breite, hoehe: MenueAnsicht.hauptHoehe(punkte.count), amZeiger: true)
     }
 
     // Nur für die Bildprüfung.
-    public static func vorschau(_ punkte: [MenuePunkt], offen: String?) -> AnyView {
+    public static func vorschau(_ punkte: [MenuePunkt], offen: String?, nachOben: Bool = false) -> AnyView {
         let z = MenueZustand()
         z.offen = offen
-        return AnyView(MenueAnsicht(punkte: punkte, z: z))
+        return AnyView(MenueAnsicht(punkte: punkte, z: z, nachOben: nachOben))
     }
 }
 

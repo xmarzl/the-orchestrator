@@ -47,7 +47,8 @@ Danach fehlt nur die Anweisung für die Notizdatei: [bruecke/notizdatei-anleitun
 - Wischen mit zwei Fingern in einer Session führt zurück in die Übersicht. Die Session ist dort blau markiert.
 - Wischen nach rechts in der Übersicht führt zurück in die markierte Session.
 - Pfeil hoch und Pfeil runter wandern durch die Sessions, Enter und Pfeil rechts öffnen die markierte.
-- Rechtsklick: umbenennen, Session-ID kopieren, anpinnen, in Gruppe hinzufügen, beenden, aus der Liste entfernen.
+- Rechtsklick: Skills, umbenennen, Session-ID kopieren, anpinnen, in Gruppe hinzufügen, beenden, aus der Liste entfernen.
+- Rechtsklick „Skills“: alle Skills der Session, auch aus Plugins. Ein Klick öffnet die Session und startet den Skill.
 - Umbenennen wirkt in Claude Code selbst: laufende Sessions über `/rename`, beendete über einen Namenseintrag im Verlauf.
 
 ![Projekt-Übersicht](docs/bilder/karten.png)
@@ -105,6 +106,7 @@ Danach fehlt nur die Anweisung für die Notizdatei: [bruecke/notizdatei-anleitun
 
 ![Dropdowns für Modus, Modell und Effort](docs/bilder/dropdowns.png)
 ![Eigenes Rechtsklick-Menü](docs/bilder/menue.png)
+![Rechtsklick-Menü mit Skills, über dem Mauszeiger](docs/bilder/menue-skills.png)
 
 **Einstellungen (Cmd+,)**
 - Alle 270 Einstellungen von Claude Code in 19 Gruppen, mit Suche.
@@ -184,7 +186,8 @@ LEITSTAND_PROBE=/tmp/probe.png LEITSTAND_START=session .build/debug/Leitstand "<
 `LEITSTAND_SENDETEST="<text>"` schickt Texte über das Eingabefeld, mehrere mit `|||` getrennt, `vorher [BILD:<pfad>] nachher` setzt ein Bild mitten in den Text, `PANEL:<antwort>|<text>` beantwortet vorher eine Frage im Panel, `ABLAGE:<pfad>|<text>` legt eine Datei wie beim Ziehen ab, `TIPPEN:<text>` schreibt nur ins Feld.
 `LEITSTAND_PROTOKOLL=1` meldet jede Sekunde, ob das Eingabefeld Claudes Zeile abdeckt.
 `LEITSTAND_EINSTELLUNGEN=<datei>` lässt das Einstellungsmenü eine andere Datei lesen und schreiben, `LEITSTAND_EINSTELLTEST="oeffnen|||setze:effortLevel=\"high\"|||standard:effortLevel"` prüft es ohne Klick.
-`LEITSTAND_UEBERSICHTTEST="aktiv|||runter|||projekt:<name>|||projektaktiv|||hoch|||rechts|||wisch:rechts|||zurueck:2"` prüft Reiter, Pfeiltasten, Wischen und die Rückkehr aus einer Session. Der Test öffnet keine echte Session.
+`LEITSTAND_UEBERSICHTTEST="aktiv|||runter|||projekt:<name>|||projektaktiv|||hoch|||rechts|||wisch:rechts|||zurueck:2"` prüft Reiter, Pfeiltasten, Wischen und die Rückkehr aus einer Session. Der Test öffnet keine echte Session. `skills:<n>` listet die Skills der n-ten sichtbaren Session.
+`LEITSTAND_SKILLTEST=<skill>` schickt in einer Probe-Session `/<skill>` wie aus dem Rechtsklick-Menü. `LEITSTAND_DIALOGTEST` wählt eine Option per Nummer oder Textanfang.
 
 ## Nächste Schritte
 

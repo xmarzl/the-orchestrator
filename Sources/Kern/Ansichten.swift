@@ -574,6 +574,7 @@ public final class Auswahl: NSObject {
     }
 
     static var panel: NSPanel?
+    static var nachOben = false
     static var waechter: Any?
     static var beobachter: NSObjectProtocol?
 
@@ -600,7 +601,10 @@ public final class Auswahl: NSObject {
         h.autoresizingMask = [.width, .height]
         p.contentView = h
         let m = NSEvent.mouseLocation
-        p.setFrameOrigin(amZeiger ? NSPoint(x: m.x, y: m.y - hoehe) : NSPoint(x: nachLinks ? m.x - breite + 28 : m.x - 28, y: m.y - hoehe - 16))
+        // Menü am Zeiger: in der unteren Bildschirmhälfte über dem Zeiger, sonst darunter. Immer ganz auf dem Bildschirm.
+        nachOben = amZeiger && zeigerUnten()
+        let o = amZeiger ? NSPoint(x: m.x, y: nachOben ? m.y : m.y - hoehe) : NSPoint(x: nachLinks ? m.x - breite + 28 : m.x - 28, y: m.y - hoehe - 16)
+        p.setFrame(einpassen(NSRect(origin: o, size: NSSize(width: breite, height: hoehe))), display: false)
         p.orderFront(nil)
         panel = p
         waechter = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .keyDown]) { e in
@@ -615,12 +619,39 @@ public final class Auswahl: NSObject {
             forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { _ in schliessen() }
     }
 
-    // Fenstergröße ändern, die linke obere Ecke bleibt stehen (Untermenü klappt nach rechts auf).
+    // Fenstergröße ändern (Untermenü klappt nach rechts auf). Über dem Zeiger bleibt die untere Kante stehen, sonst die obere.
     public static func groesse(breite: CGFloat, hoehe: CGFloat) {
         guard let p = panel else { return }
         let f = p.frame
-        p.setFrame(NSRect(x: f.minX, y: f.maxY - hoehe, width: breite, height: hoehe), display: true)
-        if let v = p.contentView as? NSHostingView<AnyView> { v.frame = NSRect(x: 0, y: 0, width: breite, height: hoehe) }
+        let neu = einpassen(NSRect(x: f.minX, y: nachOben ? f.minY : f.maxY - hoehe, width: breite, height: hoehe))
+        p.setFrame(neu, display: true)
+        if let v = p.contentView as? NSHostingView<AnyView> { v.frame = NSRect(x: 0, y: 0, width: neu.width, height: neu.height) }
+    }
+
+    // Steht der Mauszeiger in der unteren Hälfte seines Bildschirms?
+    public static func zeigerUnten() -> Bool {
+        let m = NSEvent.mouseLocation
+        guard let s = bildschirm(m) else { return false }
+        return m.y < s.visibleFrame.midY
+    }
+
+    static func bildschirm(_ m: NSPoint) -> NSScreen? {
+        NSScreen.screens.first { NSMouseInRect(m, $0.frame, false) } ?? NSScreen.main
+    }
+
+    // Rechteck vollständig auf den sichtbaren Bereich des Bildschirms schieben, höchstens so groß wie dieser.
+    static func einpassen(_ r: NSRect) -> NSRect {
+        guard let s = bildschirm(NSEvent.mouseLocation)?.visibleFrame else { return r }
+        return einpassen(r, in: s)
+    }
+
+    public static func einpassen(_ r: NSRect, in s: NSRect) -> NSRect {
+        var n = r
+        n.size.width = min(n.width, s.width)
+        n.size.height = min(n.height, s.height)
+        n.origin.x = min(max(n.minX, s.minX), s.maxX - n.width)
+        n.origin.y = min(max(n.minY, s.minY), s.maxY - n.height)
+        return n
     }
 
     // Nur für die Bildprüfung: die Liste ohne Fenster.

@@ -80,6 +80,9 @@ public final class Projekte: ObservableObject {
     @Published public var namen: [String: String] = [:]
     public var umbenennen: ((AgentSession, String) -> Void)?
     public var beenden: ((AgentSession) -> Void)?
+    // Skill in einer Session starten: Session öffnen, dann „/<skill>“ an Claude schicken.
+    public var skillStarten: ((AgentSession, String) -> Void)?
+    public var skillsLesen: (AgentSession) -> [String] = { SkillListe.lesen(id: $0.id, cwd: $0.cwd) }
     // Aus der Liste entfernte Sessions. Der Verlauf bleibt, Claude Code kann sie weiter fortsetzen.
     @Published public var ausgeblendet: Set<String> = []
 
@@ -310,7 +313,15 @@ public final class Projekte: ObservableObject {
                 self?.legen(s.id, inGruppe: g.id, pfad: pfad)
             })
         }
-        var punkte = [
+        var punkte: [MenuePunkt] = []
+        // Skills der Session, auch aus Plugins. Klick startet den Skill in dieser Session.
+        let skills = skillsLesen(s)
+        if !skills.isEmpty {
+            punkte.append(MenuePunkt("Skills", symbol: "sparkles", unter: skills.map { n in
+                MenuePunkt(n, symbol: "") { [weak self] in self?.skillStarten?(s, n) }
+            }))
+        }
+        punkte += [
             MenuePunkt("Session-ID kopieren", symbol: "doc.on.doc") {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(s.id, forType: .string)

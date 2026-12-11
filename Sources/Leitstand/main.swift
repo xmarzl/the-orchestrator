@@ -451,6 +451,22 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
         fenster.representedURL = URL(fileURLWithPath: o)
     }
 
+    // Skill aus dem Rechtsklick-Menü: Session öffnen, auf Claudes Eingabezeile warten, dann „/<skill>“ schicken.
+    func skillStarten(_ s: AgentSession, _ name: String) {
+        oeffnen(s)
+        skillSenden(s.id, "/" + name, rest: 60)
+    }
+
+    func skillSenden(_ id: String, _ text: String, rest: Int) {
+        guard rest > 0 else { return NSSound.beep() }
+        if aktuell == id, let t = terminal, let p = Fenster.puffer(t), Fenster.eingabeZeile(p) != nil {
+            return senden(text)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            MainActor.assumeIsolated { self?.skillSenden(id, text, rest: rest - 1) }
+        }
+    }
+
     // Fertige Wischgeste. In der Session: zurück zur Übersicht. In der Übersicht: nach rechts zurück in die Session.
     func wischAusloesen(rechts: Bool) -> Bool {
         if inSession { zurProjekt(); return true }
@@ -822,6 +838,7 @@ final class App: NSObject, NSApplicationDelegate {
         App.laufend = self
         projekte.sessionOeffnen = { [weak self] s in self?.vorn?.oeffnen(s) }
         projekte.neueSessionInGruppe = { [weak self] o, g in self?.vorn?.neueSession(in: o, gruppe: g) }
+        projekte.skillStarten = { [weak self] s, name in self?.vorn?.skillStarten(s, name) }
         // Beenden: Hintergrund-Session anhalten und aus Claudes Liste nehmen. Ein offenes Fenster dazu schließt sich von selbst.
         projekte.beenden = { s in
             DispatchQueue.global(qos: .userInitiated).async {
@@ -948,9 +965,29 @@ final class App: NSObject, NSApplicationDelegate {
                         guard !erledigt, let d = f.dialogZ.dialog else { return }
                         erledigt = true
                         print("dialogtest: titel=[\(d.titel)] frage=[\(d.frage)] zeilen=\(d.zeilen.map { ($0.code ? "code:" : "") + $0.text }) optionen=\(d.optionen.map { "\($0.nr.map(String.init) ?? "-"):\($0.text)" }) markiert=\(d.markiert) abbrechbar=\(d.abbrechbar) karteSichtbar=\(!f.dialogKarte.isHidden) reiter=\(f.reiter.aktiv)")
-                        if let o = d.optionen.first(where: { "\($0.index + 1)" == wahl }) { f.dialogZ.waehlen(o) } else if wahl == "esc" { f.dialogZ.abbrechen() }
+                        if let o = d.optionen.first(where: { "\($0.index + 1)" == wahl || $0.text.hasPrefix(wahl) }) { f.dialogZ.waehlen(o) } else if wahl == "esc" { f.dialogZ.abbrechen() }
                         print("dialogtest: gewaehlt=\(wahl)")
                     }
+                }
+            }
+        }
+        if let name = ProcessInfo.processInfo.environment["LEITSTAND_SKILLTEST"] {
+            // Live-Test des Skill-Starts: sobald eine Session offen ist, „/<name>“ wie aus dem Rechtsklick-Menü schicken.
+            var gestartet = false
+            for sek in stride(from: 6.0, to: warten - 4, by: 2.0) {
+                DispatchQueue.main.asyncAfter(deadline: .now() + sek) {
+                    MainActor.assumeIsolated {
+                        guard !gestartet, let k = f.aktuell else { return }
+                        gestartet = true
+                        print("skilltest: warte auf Eingabezeile, sende /\(name)")
+                        f.skillSenden(k, "/" + name, rest: 80)
+                    }
+                }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + warten - 2) {
+                MainActor.assumeIsolated {
+                    let id = f.sitzung.sessionID
+                    print("skilltest: session=\(id.prefix(8)) skills=\(SkillListe.lesen(id: id, cwd: ordner).prefix(12))")
                 }
             }
         }
@@ -1121,6 +1158,11 @@ final class App: NSObject, NSApplicationDelegate {
             else if s == "projektaktiv" { p.nurAktivImProjekt = true }
             else if s == "projektalle" { p.nurAktivImProjekt = false }
             else if s.hasPrefix("wisch:") { _ = f.wischAusloesen(rechts: s == "wisch:rechts") }
+            else if s.hasPrefix("skills:"), let n = Int(s.dropFirst(7)), n < p.sichtbareFolge().count {
+                let z = p.sichtbareFolge()[n]
+                let l = p.skillsLesen(z)
+                print("uebersichttest skills \(z.id.prefix(8)): \(l.count) finish=\(l.contains { $0.hasSuffix(":finish") || $0 == "finish" }) erste=\(l.prefix(8))")
+            }
             else if s == "hoch" { taste(126, "\u{F700}") }
             else if s.hasPrefix("zurueck:"), let n = Int(s.dropFirst(8)) {
                 let folge = p.sichtbareFolge()
