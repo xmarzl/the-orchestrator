@@ -87,6 +87,11 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
     var fussTakt: Timer?
     var beobachter: NSObjectProtocol?
     var klickWaechter: Any?
+    // Wischen mit zwei Fingern in der Session: zurück zur Übersicht. Summe je Geste, einmal je Geste.
+    var wischWaechter: Any?
+    var wischX: CGFloat = 0
+    var wischY: CGFloat = 0
+    var wischFertig = false
     var sekunde = 0
     var befehleStand: Date? = nil
     var fehltSeit = 0   // so viele Prüfungen in Folge ohne Claudes Eingabezeile
@@ -273,7 +278,28 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
             MainActor.assumeIsolated {
                 guard let s = self, e.window === s.fenster else { return e }
                 if s.einstellungen.offen { return s.einstellungen.taste(e) ? nil : e }
-                return s.suche.taste(e) ? nil : e
+                if s.suche.taste(e) { return nil }
+                // Übersicht: Pfeiltasten wandern durch die Sessions, Enter öffnet. Nicht beim Tippen in einem Feld.
+                if !s.inSession, !s.suche.offen, s.projekte.umbenennt == nil, s.projekte.benennt == nil,
+                   !(s.fenster.firstResponder is NSText), e.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
+                   s.projekte.taste(e.keyCode) { return nil }
+                return e
+            }
+        }
+        wischWaechter = NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel]) { [weak self] e in
+            MainActor.assumeIsolated {
+                guard let s = self, e.window === s.fenster, s.inSession, !s.suche.offen, !s.einstellungen.offen else { return e }
+                // Nur Gesten auf dem Trackpad: das Mausrad hat keine Phase, der Nachlauf nach dem Loslassen zählt nicht.
+                if e.phase == .began { s.wischX = 0; s.wischY = 0; s.wischFertig = false }
+                guard !e.phase.isEmpty, e.momentumPhase.isEmpty, !s.wischFertig else { return e }
+                s.wischX += e.scrollingDeltaX
+                s.wischY += e.scrollingDeltaY
+                if abs(s.wischX) > 140, abs(s.wischX) > 2.5 * abs(s.wischY) {
+                    s.wischFertig = true
+                    s.zurProjekt()
+                    return nil
+                }
+                return e
             }
         }
         takt = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
@@ -423,9 +449,13 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
         fenster.representedURL = URL(fileURLWithPath: o)
     }
 
-    // Zurück in die Projektansicht der Session, die gerade offen ist.
+    // Zurück in die Übersicht, an die Stelle der Session, die gerade offen ist: sie ist markiert.
+    // Kam sie aus dem Reiter „Aktiv“, geht es dorthin zurück, sonst in ihr Projekt.
     func zurProjekt() {
-        if let k = aktuell, let o = ordner[k] { projekte.offen = o }
+        if let k = aktuell {
+            if let o = ordner[k], !(projekte.ansicht == .aktiv && projekte.offen == nil) { projekte.offen = o }
+            projekte.markiert = k
+        }
         zeigeUebersicht()
     }
 
@@ -745,6 +775,7 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
         if let k = klickWaechter { NSEvent.removeMonitor(k) }
         if let k = tastenWaechter { NSEvent.removeMonitor(k) }
         if let k = sucheWaechter { NSEvent.removeMonitor(k) }
+        if let k = wischWaechter { NSEvent.removeMonitor(k) }
         for t in terminals.values { t.terminate() }
         try? FileManager.default.removeItem(atPath: "\(Sitzung.basis)/fenster-\(sitzung.fenster).session")
         App.fenster.removeAll { $0 === self }
@@ -889,6 +920,7 @@ final class App: NSObject, NSApplicationDelegate {
         if start == "session", ProcessInfo.processInfo.environment["LEITSTAND_KLICKTEST"] != nil { klicktest(f, nach: warten - 6) }
         if let schritte = ProcessInfo.processInfo.environment["LEITSTAND_SUCHE"] { suchtest(f, schritte.components(separatedBy: "|||"), bis: warten - 1) }
         if let schritte = ProcessInfo.processInfo.environment["LEITSTAND_EINSTELLTEST"] { einstelltest(f, schritte.components(separatedBy: "|||")) }
+        if let schritte = ProcessInfo.processInfo.environment["LEITSTAND_UEBERSICHTTEST"] { uebersichttest(f, schritte.components(separatedBy: "|||")) }
         if let wahl = ProcessInfo.processInfo.environment["LEITSTAND_DIALOGTEST"] {
             // Live-Test der Dialog-Karte: wartet auf einen erkannten Auswahldialog und klickt die Option mit dieser Nummer.
             var erledigt = false
@@ -1045,6 +1077,53 @@ final class App: NSObject, NSApplicationDelegate {
                 self.reiterBilder(f, Array(liste.dropFirst()), bild, fertig: fertig)
             }
         }
+    }
+
+    // Übersicht prüfen: aktiv, projekte, projekt:<n> (n-tes Projekt öffnen), runter, hoch (Tasten durch die Ereignisschlange),
+    // zurueck:<n> (so tun, als wäre die n-te sichtbare Session offen gewesen, dann zurück wie per Wischen).
+    func uebersichttest(_ f: Fenster, _ schritte: [String]) {
+        let p = f.projekte
+        func taste(_ code: UInt16, _ z: String) {
+            if let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.numericPad, .function], timestamp: ProcessInfo.processInfo.systemUptime,
+                                        windowNumber: f.fenster.windowNumber, context: nil, characters: z, charactersIgnoringModifiers: z, isARepeat: false, keyCode: code) {
+                NSApp.postEvent(e, atStart: false)
+            }
+        }
+        func schritt(_ i: Int) {
+            guard i < schritte.count else { return }
+            let s = schritte[i]
+            if s == "aktiv" { p.ansicht = .aktiv; p.offen = nil }
+            else if s == "projekte" { p.ansicht = .projekte; p.offen = nil }
+            else if s.hasPrefix("projekt:"), let pfad = p.reihenfolge.first(where: { Projekte.name($0) == s.dropFirst(8) }) { p.ansicht = .projekte; p.offen = pfad }
+            else if s == "runter" { taste(125, "\u{F701}") }
+            else if s == "hoch" { taste(126, "\u{F700}") }
+            else if s.hasPrefix("zurueck:"), let n = Int(s.dropFirst(8)) {
+                let folge = p.sichtbareFolge()
+                if n < folge.count {
+                    let ziel = folge[n]
+                    p.offen = nil
+                    p.markiert = nil
+                    f.aktuell = ziel.id
+                    f.ordner[ziel.id] = ziel.cwd
+                    f.zurProjekt()
+                    f.aktuell = nil
+                }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                MainActor.assumeIsolated {
+                    let folge = p.sichtbareFolge()
+                    let stelle = p.markiert.flatMap { m in folge.firstIndex { $0.id == m } }.map(String.init) ?? "-"
+                    print("uebersichttest \(i) \(s): ansicht=\(p.ansicht.rawValue) projekt=\(p.offen.map(Projekte.name) ?? "-") sessions=\(folge.count) markiert=\(p.markiert?.prefix(8) ?? "-") stelle=\(stelle) aktiv=\(p.aktive().count) inSession=\(f.inSession)")
+                }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { MainActor.assumeIsolated { schritt(i + 1) } }
+        }
+        // Erst loslegen, wenn die Session-Liste geladen ist.
+        func warten(_ n: Int) {
+            if p.geladen, !p.sessions.isEmpty || n > 60 { return schritt(0) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { MainActor.assumeIsolated { warten(n + 1) } }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { MainActor.assumeIsolated { warten(0) } }
     }
 
     // Einstellungsmenü prüfen, ohne zu klicken: Schritte im Abstand von 1 s über die Logik des Menüs.

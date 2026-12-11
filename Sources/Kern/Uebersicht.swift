@@ -61,6 +61,12 @@ public final class Projekte: ObservableObject {
     @Published public var benennt: String? = nil    // Gruppe, deren Name gerade getippt wird
     @Published public var meldungOffen: Set<String> = []
     @Published public var ablage: String? = nil     // Gruppe, über der gerade eine Session schwebt
+    // Reiter oben in der Übersicht: alle Projekte oder nur Sessions, die warten oder arbeiten.
+    @Published public var ansicht: Ansicht = .projekte
+    // Markierte Session: die zuletzt offene, Pfeiltasten wandern weiter, Enter öffnet.
+    @Published public var markiert: String? = nil
+
+    public enum Ansicht: String { case projekte, aktiv }
 
     public var sessionOeffnen: ((AgentSession) -> Void)?
     public var neueSession: ((String) -> Void)?
@@ -215,6 +221,52 @@ public final class Projekte: ObservableObject {
         tun(&g[i])
         gruppen[pfad] = g
         sichern()
+    }
+
+    // Drag and Drop der Gruppen: die gezogene Gruppe rückt an die Stelle der Gruppe unter dem Zeiger.
+    public func gruppeVerschieben(_ id: String, zu ziel: String, pfad: String) {
+        guard id != ziel, var g = gruppen[pfad], let von = g.firstIndex(where: { $0.id == id }),
+              let nach = g.firstIndex(where: { $0.id == ziel }) else { return }
+        g.move(fromOffsets: IndexSet(integer: von), toOffset: nach > von ? nach + 1 : nach)
+        gruppen[pfad] = g
+        sichern()
+    }
+
+    public static let gruppenZug = "gruppe:"
+
+    // Reiter „Aktiv“: Sessions aller Projekte, die warten oder arbeiten. Wartende zuerst.
+    public func aktive() -> [AgentSession] {
+        sessions.filter { ($0.wartet || $0.arbeitet) && !$0.beendet && !ausgeblendet.contains($0.id) }
+            .sorted { ($0.rang, -$0.startedAt) < ($1.rang, -$1.startedAt) }
+    }
+
+    // Sessions in der Reihenfolge, in der sie auf dem Bildschirm stehen. Pfeiltasten folgen ihr.
+    public func sichtbareFolge() -> [AgentSession] {
+        guard let pfad = offen else { return ansicht == .aktiv ? aktive() : [] }
+        var l = gepinnt(in: pfad)
+        for g in gruppen[pfad] ?? [] where !g.zu { l += inGruppe(g, pfad: pfad) }
+        l += lose(in: pfad)
+        if beendetOffen.contains(pfad) { l += beendete(in: pfad).prefix(60) }
+        return l
+    }
+
+    // Pfeil hoch und runter bewegen die Markierung, Enter öffnet die markierte Session.
+    public func taste(_ code: UInt16) -> Bool {
+        let folge = sichtbareFolge()
+        guard !folge.isEmpty else { return false }
+        switch code {
+        case 125, 126:
+            let i = markiert.flatMap { m in folge.firstIndex { $0.id == m } }
+            let n = i.map { code == 125 ? min($0 + 1, folge.count - 1) : max($0 - 1, 0) } ?? (code == 125 ? 0 : folge.count - 1)
+            markiert = folge[n].id
+            return true
+        case 36, 76:
+            guard let m = markiert, let s = folge.first(where: { $0.id == m }) else { return false }
+            sessionOeffnen?(s)
+            return true
+        default:
+            return false
+        }
     }
 
     public func gruppeLoeschen(_ id: String, pfad: String) {
@@ -449,12 +501,41 @@ struct KartenAnsicht: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 12) {
                 PlusKnopf { p.ordnerWaehlen?() }
-                Text("Projekte").font(.system(size: 22, weight: .bold))
+                reiter("Projekte", .projekte, zahl: nil)
+                reiter("Aktiv", .aktiv, zahl: p.aktive().count)
                 Spacer()
                 Gluehbirne(p)
             }
             .padding(.horizontal, 24).padding(.top, 20).padding(.bottom, 16)
 
+            if p.ansicht == .aktiv { AktivAnsicht(p: p) } else { karten }
+        }
+    }
+
+    // Reiter im Stil der Hauptleiste: fett und unterstrichen, wenn aktiv.
+    func reiter(_ t: String, _ a: Projekte.Ansicht, zahl: Int?) -> some View {
+        let aktiv = p.ansicht == a
+        let warten = a == .aktiv && p.aktive().contains { $0.wartet }
+        return HStack(spacing: 7) {
+            Text(t).font(.system(size: 22, weight: .bold)).foregroundColor(aktiv ? Farbe.text : Farbe.leise)
+            if let zahl, zahl > 0 {
+                Text("\(zahl)").font(.system(size: 12, weight: .bold, design: .monospaced)).foregroundColor(.white)
+                    .padding(.horizontal, 7).frame(height: 20)
+                    .background(warten ? Status.wartet : Status.arbeitet)
+                    .clipShape(Capsule())
+            }
+        }
+        .padding(.horizontal, 4).frame(height: 38)
+        .overlay(Rectangle().fill(aktiv ? Farbe.text : Color.clear).frame(height: 3), alignment: .bottom)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            p.ansicht = a
+            if a == .aktiv, !(p.markiert.map { m in p.aktive().contains { $0.id == m } } ?? false) { p.markiert = p.aktive().first?.id }
+        }
+    }
+
+    var karten: some View {
+        VStack(spacing: 0) {
             ScrollView(.vertical) {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 240, maximum: 340), spacing: 16)], alignment: .leading, spacing: 16) {
                     ForEach(p.reihenfolge, id: \.self) { pfad in
@@ -468,6 +549,32 @@ struct KartenAnsicht: View {
                 }
                 .padding(.horizontal, 24).padding(.bottom, 24)
             }
+        }
+    }
+}
+
+// Reiter „Aktiv“: nur Sessions, die warten oder arbeiten, über alle Projekte.
+struct AktivAnsicht: View {
+    @ObservedObject var p: Projekte
+
+    var body: some View {
+        let l = p.aktive()
+        ScrollViewReader { leser in
+            ScrollView(.vertical) {
+                VStack(spacing: 5) {
+                    if l.isEmpty {
+                        Text("Keine Session wartet oder arbeitet")
+                            .font(.system(size: 14, weight: .semibold)).foregroundColor(Farbe.leise)
+                            .frame(maxWidth: .infinity).frame(height: 80)
+                    }
+                    ForEach(l) { s in
+                        SessionZeile(p: p, s: s, pfad: s.cwd, pin: false, projekt: true).id(s.id)
+                    }
+                }
+                .padding(.horizontal, 24).padding(.bottom, 24)
+            }
+            .onAppear { if let m = p.markiert { leser.scrollTo(m) } }
+            .onChange(of: p.markiert) { m in if let m { withAnimation(.easeInOut(duration: 0.15)) { leser.scrollTo(m) } } }
         }
     }
 }
@@ -594,12 +701,17 @@ struct ProjektAnsicht: View {
             }
             .padding(.horizontal, 24).padding(.top, 20).padding(.bottom, 16)
 
+            ScrollViewReader { leser in
             ScrollView(.vertical) {
                 VStack(spacing: 5) {
                     ForEach(p.gepinnt(in: pfad)) { s in zeile(s, gruppe: nil, pin: true) }
                     ForEach(p.gruppen[pfad] ?? []) { g in
                         let drin = p.inGruppe(g, pfad: pfad)
                         GruppenKopf(p: p, pfad: pfad, g: g, liste: drin)
+                            .onDrag {
+                                p.zieht = Projekte.gruppenZug + g.id
+                                return NSItemProvider(object: (Projekte.gruppenZug + g.id) as NSString)
+                            }
                             .onDrop(of: [UTType.text], delegate: GruppenAblage(gruppe: g.id, pfad: pfad, p: p))
                         if !g.zu {
                             ForEach(drin) { s in zeile(s, gruppe: g.id, pin: false).padding(.leading, 26) }
@@ -635,11 +747,15 @@ struct ProjektAnsicht: View {
                 }
                 .padding(.horizontal, 24).padding(.bottom, 24)
             }
+            .onAppear { if let m = p.markiert { leser.scrollTo(m) } }
+            .onChange(of: p.markiert) { m in if let m { withAnimation(.easeInOut(duration: 0.15)) { leser.scrollTo(m) } } }
+            }
         }
     }
 
     func zeile(_ s: AgentSession, gruppe: String?, pin: Bool) -> some View {
         SessionZeile(p: p, s: s, pfad: pfad, pin: pin)
+            .id(s.id)
             .onDrag {
                 p.zieht = s.id
                 return NSItemProvider(object: s.id as NSString)
@@ -702,6 +818,7 @@ struct GruppenKopf: View {
         .clipShape(RoundedRectangle(cornerRadius: 9))
         .contentShape(Rectangle())
         .onTapGesture { if p.benennt != g.id { p.gruppeAendern(g.id, pfad: pfad) { $0.zu.toggle() } } }
+        .opacity(p.zieht == Projekte.gruppenZug + g.id ? 0.45 : 1)
         .rechtsKlick {
             Menue.zeigen([
                 MenuePunkt("Neue Session in dieser Gruppe", symbol: "plus") { p.neueSessionInGruppe?(pfad, g.id) },
@@ -735,9 +852,11 @@ struct SessionZeile: View {
     let s: AgentSession
     let pfad: String
     let pin: Bool
+    var projekt = false   // Reiter „Aktiv“: der Projektname steht mit in der Zeile
 
     var body: some View {
         let oben = p.hover == s.id
+        let mark = p.markiert == s.id
         HStack(spacing: 10) {
             RoundedRectangle(cornerRadius: 3).fill(Status.farbe(s)).frame(width: 6, height: 22)
             if pin { Image(systemName: "pin.fill").font(.system(size: 10)).foregroundColor(Farbe.leise) }
@@ -755,6 +874,11 @@ struct SessionZeile: View {
             } else {
                 Text(p.titel(s)).font(.system(size: 13, weight: .semibold)).lineLimit(1)
             }
+            if projekt {
+                Text(Projekte.name(s.cwd)).font(.system(size: 11, weight: .semibold)).foregroundColor(Farbe.leise)
+                    .padding(.horizontal, 7).frame(height: 18)
+                    .background(Farbe.flaeche).clipShape(Capsule()).lineLimit(1)
+            }
             Text(Zeit.wann(s.startedAt)).font(.system(size: 11)).foregroundColor(Farbe.leise).lineLimit(1)
             Spacer(minLength: 8)
             Text(Status.text(s))
@@ -766,10 +890,11 @@ struct SessionZeile: View {
             Image(systemName: "chevron.right").font(.system(size: 10, weight: .bold)).foregroundColor(Farbe.leise)
         }
         .padding(.horizontal, 10).padding(.vertical, 6)
-        .background(Farbe.karte)
+        .background(mark ? Farbe.hex(0xE8EFFD) : Farbe.karte)
         .overlay(
             RoundedRectangle(cornerRadius: 10)
-                .stroke(s.wartet ? Status.wartet : (oben ? Farbe.text.opacity(0.45) : Farbe.linie), lineWidth: s.wartet || oben ? 2 : 1)
+                .stroke(mark ? Farbe.hex(0x5B8DEF) : s.wartet ? Status.wartet : (oben ? Farbe.text.opacity(0.45) : Farbe.linie),
+                        lineWidth: mark || s.wartet || oben ? 2 : 1)
         )
         .clipShape(RoundedRectangle(cornerRadius: 10))
         .contentShape(Rectangle())
@@ -789,7 +914,7 @@ struct SessionAblage: DropDelegate {
     let pfad: String
     let p: Projekte
     func dropEntered(info: DropInfo) {
-        guard let z = p.zieht, z != ziel, !pin, !p.istGepinnt(z, pfad: pfad) else { return }
+        guard let z = p.zieht, z != ziel, !z.hasPrefix(Projekte.gruppenZug), !pin, !p.istGepinnt(z, pfad: pfad) else { return }
         withAnimation(.easeInOut(duration: 0.15)) { p.legen(z, inGruppe: gruppe, vor: ziel, pfad: pfad) }
     }
     func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
@@ -804,11 +929,18 @@ struct GruppenAblage: DropDelegate {
     let gruppe: String
     let pfad: String
     let p: Projekte
-    func dropEntered(info: DropInfo) { p.ablage = gruppe }
+    func dropEntered(info: DropInfo) {
+        // Gezogene Gruppe: rückt an diese Stelle. Gezogene Session: Kopf leuchtet als Ziel.
+        if let z = p.zieht, z.hasPrefix(Projekte.gruppenZug) {
+            withAnimation(.easeInOut(duration: 0.15)) { p.gruppeVerschieben(String(z.dropFirst(Projekte.gruppenZug.count)), zu: gruppe, pfad: pfad) }
+            return
+        }
+        p.ablage = gruppe
+    }
     func dropExited(info: DropInfo) { if p.ablage == gruppe { p.ablage = nil } }
     func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
     func performDrop(info: DropInfo) -> Bool {
-        if let z = p.zieht, !p.istGepinnt(z, pfad: pfad) {
+        if let z = p.zieht, !z.hasPrefix(Projekte.gruppenZug), !p.istGepinnt(z, pfad: pfad) {
             withAnimation(.easeInOut(duration: 0.15)) { p.legen(z, inGruppe: gruppe, pfad: pfad) }
         }
         p.zieht = nil
@@ -821,11 +953,11 @@ struct GruppenAblage: DropDelegate {
 struct LoseAblage: DropDelegate {
     let pfad: String
     let p: Projekte
-    func dropEntered(info: DropInfo) { p.ablage = "lose" }
+    func dropEntered(info: DropInfo) { if !(p.zieht ?? "").hasPrefix(Projekte.gruppenZug) { p.ablage = "lose" } }
     func dropExited(info: DropInfo) { if p.ablage == "lose" { p.ablage = nil } }
     func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
     func performDrop(info: DropInfo) -> Bool {
-        if let z = p.zieht { withAnimation(.easeInOut(duration: 0.15)) { p.legen(z, inGruppe: nil, ansEnde: true, pfad: pfad) } }
+        if let z = p.zieht, !z.hasPrefix(Projekte.gruppenZug) { withAnimation(.easeInOut(duration: 0.15)) { p.legen(z, inGruppe: nil, ansEnde: true, pfad: pfad) } }
         p.zieht = nil
         p.ablage = nil
         return true

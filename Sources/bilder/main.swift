@@ -274,8 +274,14 @@ png(PanelAnsicht(s), 450, 1330, "knoepfe")
 s.aufgeklappt = ["4", "1", "2"]
 let menue = pr.menue(fuer: pr.sessions[0], pfad: web)
 png(Menue.vorschau(menue, offen: menue[2].id).padding(12), 500, 200, "menue")
+// Reiter „Aktiv“: wartende und arbeitende Sessions aller Projekte, die zuletzt offene ist markiert.
+pr.ansicht = .aktiv
+pr.markiert = pr.aktive().dropFirst().first?.id
+png(UebersichtAnsicht(pr), 1100, 300, "aktiv")
+pr.ansicht = .projekte
 pr.offen = web
 png(UebersichtAnsicht(pr), 1100, 420, "projekt")
+pr.markiert = nil
 
 // Schnellsuche (Cmd+K) über der Projektansicht: leer, mit Suchtext, mit ausgeblendeten Sessions.
 let ps = Projekte(reihenfolge: ["\(basis)/website-relaunch", "\(basis)/mobile-app", "\(basis)/blog-system", "\(basis)/data-pipeline"])
