@@ -25,6 +25,12 @@ public struct AgentSession: Identifiable, Equatable {
     var rang: Int { wartet ? 0 : arbeitet ? 1 : 2 }
     public var titel: String { name.isEmpty ? "Session \(kurz)" : name }
 
+    // Projektordner. Ein Worktree unter `<projekt>/.claude/worktrees/<name>` gehört zu `<projekt>`, nicht zu einem eigenen Projekt.
+    public var projekt: String {
+        guard let r = cwd.range(of: "/.claude/worktrees/") else { return cwd }
+        return String(cwd[..<r.lowerBound])
+    }
+
     public static func lesen(_ daten: Data) -> [AgentSession] {
         // Die Shell kann vor dem JSON etwas ausgeben: ab der ersten eckigen Klammer lesen.
         guard let anfang = daten.firstIndex(of: UInt8(ascii: "[")),
@@ -261,7 +267,7 @@ public final class Projekte: ObservableObject {
         // Eigener Name gilt, bis Claude Code ihn selbst meldet.
         for s in neu where namen[s.id] == s.name { namen[s.id] = nil }
         var r = reihenfolge
-        for s in neu where !r.contains(s.cwd) { r.append(s.cwd) }
+        for s in neu where !r.contains(s.projekt) { r.append(s.projekt) }
         if r != reihenfolge { reihenfolge = r; sichern() }
         if !geladen { geladen = true }
     }
@@ -286,17 +292,17 @@ public final class Projekte: ObservableObject {
 
     // Laufende Sessions (Karten, Zahlen, lose Liste). Beendete stehen in einem eigenen, zugeklappten Abschnitt.
     public func alle(in pfad: String) -> [AgentSession] {
-        sessions.filter { $0.cwd == pfad && !$0.beendet && !ausgeblendet.contains($0.id) }.sorted { ($0.rang, -$0.startedAt) < ($1.rang, -$1.startedAt) }
+        sessions.filter { $0.projekt == pfad && !$0.beendet && !ausgeblendet.contains($0.id) }.sorted { ($0.rang, -$0.startedAt) < ($1.rang, -$1.startedAt) }
     }
 
     func mitBeendeten(in pfad: String) -> [AgentSession] {
-        sessions.filter { $0.cwd == pfad && !ausgeblendet.contains($0.id) }.sorted { ($0.beendet ? 1 : 0, $0.rang, -$0.startedAt) < ($1.beendet ? 1 : 0, $1.rang, -$1.startedAt) }
+        sessions.filter { $0.projekt == pfad && !ausgeblendet.contains($0.id) }.sorted { ($0.beendet ? 1 : 0, $0.rang, -$0.startedAt) < ($1.beendet ? 1 : 0, $1.rang, -$1.startedAt) }
     }
 
     // Beendete Sessions, die weder angepinnt noch in einer Gruppe sind. Neueste zuerst.
     public func beendete(in pfad: String) -> [AgentSession] {
         let weg = Set(angepinnt[pfad] ?? []).union((gruppen[pfad] ?? []).flatMap(\.sessions))
-        return sessions.filter { $0.cwd == pfad && $0.beendet && !weg.contains($0.id) && !ausgeblendet.contains($0.id) }.sorted { $0.startedAt > $1.startedAt }
+        return sessions.filter { $0.projekt == pfad && $0.beendet && !weg.contains($0.id) && !ausgeblendet.contains($0.id) }.sorted { $0.startedAt > $1.startedAt }
     }
 
     public func gepinnt(in pfad: String) -> [AgentSession] {
@@ -382,7 +388,7 @@ public final class Projekte: ObservableObject {
 
     public func fortsetzbar(in pfad: String) -> [AgentSession] {
         let bekannt = Dictionary(sessions.filter { !$0.beendet }.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        let alle = verlaufAlle[pfad] ?? sessions.filter { $0.cwd == pfad && $0.beendet }.sorted { $0.startedAt > $1.startedAt }
+        let alle = verlaufAlle[pfad] ?? sessions.filter { $0.projekt == pfad && $0.beendet }.sorted { $0.startedAt > $1.startedAt }
         // Bekannte Session behalten (Öffnen per attach), Zeit aus dem Verlauf: die Liste ist nach letzter Aktivität sortiert.
         return alle.compactMap { v in
             guard let s = bekannt[v.id] else { return v }
@@ -490,7 +496,7 @@ public final class Projekte: ObservableObject {
             }))
         }
         // Gruppen gibt es je Projekt: nur wenn alle gewählten Sessions im selben Projekt liegen.
-        if Set(liste.map(\.cwd)).count == 1, let pfad = liste.first?.cwd {
+        if Set(liste.map(\.projekt)).count == 1, let pfad = liste.first?.projekt {
             var gruppenPunkte = [MenuePunkt("Neue Gruppe", symbol: "plus") { [weak self] in
                 guard let self else { return }
                 self.gruppeAnlegen(pfad)
@@ -758,7 +764,7 @@ struct MeldungsListe: View {
     @ObservedObject var p: Projekte
 
     var body: some View {
-        let aktiv = p.reihenfolge.filter { pfad in p.sessions.contains { $0.cwd == pfad && ($0.wartet || $0.arbeitet) } }
+        let aktiv = p.reihenfolge.filter { pfad in p.sessions.contains { $0.projekt == pfad && ($0.wartet || $0.arbeitet) } }
         ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: 6) {
                 if aktiv.isEmpty {
@@ -828,8 +834,8 @@ struct Zahl: View {
 public enum Meldungen {
     public static func zeigen(_ p: Projekte) {
         // Projekte mit wartenden Sessions sind gleich aufgeklappt.
-        p.meldungOffen = Set(p.sessions.filter(\.wartet).map(\.cwd))
-        let aktiv = Set(p.sessions.filter { $0.wartet || $0.arbeitet }.map(\.cwd)).count
+        p.meldungOffen = Set(p.sessions.filter(\.wartet).map(\.projekt))
+        let aktiv = Set(p.sessions.filter { $0.wartet || $0.arbeitet }.map(\.projekt)).count
         let zeilen = aktiv + p.sessions.filter { $0.wartet || $0.arbeitet }.count
         let hoehe = min(460, CGFloat(max(1, zeilen)) * 36 + 30)
         Auswahl.panelZeigen(AnyView(MeldungsListe(p: p)), breite: 340, hoehe: hoehe, nachLinks: true)
@@ -883,7 +889,7 @@ struct AktivAnsicht: View {
                             .frame(maxWidth: .infinity).frame(height: 80)
                     }
                     ForEach(l) { s in
-                        SessionZeile(p: p, s: s, pfad: s.cwd, pin: false, projekt: true, gruppeZeigen: true).id(s.id)
+                        SessionZeile(p: p, s: s, pfad: s.projekt, pin: false, projekt: true, gruppeZeigen: true).id(s.id)
                     }
                 }
                 .padding(.horizontal, 24).padding(.bottom, 24)
@@ -1162,8 +1168,8 @@ struct SessionZeile: View {
     // Projekt und Gruppe vor dem Namen. Die Gruppe entfällt, wenn der Name schon mit ihr beginnt.
     var vorne: String? {
         let titel = p.titel(s).lowercased()
-        let g = gruppeZeigen ? p.gruppenName(s.id, pfad: s.cwd).flatMap { titel.hasPrefix($0.lowercased()) ? nil : $0 } : nil
-        let teile = [projekt ? Projekte.name(s.cwd) : nil, g].compactMap { $0 }
+        let g = gruppeZeigen ? p.gruppenName(s.id, pfad: s.projekt).flatMap { titel.hasPrefix($0.lowercased()) ? nil : $0 } : nil
+        let teile = [projekt ? Projekte.name(s.projekt) : nil, g].compactMap { $0 }
         return teile.isEmpty ? nil : teile.joined(separator: " - ")
     }
 
