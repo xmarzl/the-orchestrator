@@ -447,8 +447,8 @@ public final class Projekte: ObservableObject {
 
     // Abgebrochenes Ziehen: SwiftUI meldet kein Ende, also nach dem Loslassen der Maustaste aufräumen.
     // Ohne Ablegen gilt nach 1,5 s wieder der Stand vor dem Zug (ein kurzer Zug beim Klicken verschob sonst Sessions in fremde Gruppen).
-    public func ziehenAufraeumen(jetzt: Date = Date()) {
-        guard zieht != nil || ablage != nil, NSEvent.pressedMouseButtons == 0 else { losSeit = nil; return }
+    public func ziehenAufraeumen(jetzt: Date = Date(), maustaste: Bool = NSEvent.pressedMouseButtons != 0) {
+        guard zieht != nil || ablage != nil, !maustaste else { losSeit = nil; return }
         guard let seit = losSeit else { losSeit = jetzt; return }
         guard jetzt.timeIntervalSince(seit) >= 1.5 else { return }
         if let z = zugStart {

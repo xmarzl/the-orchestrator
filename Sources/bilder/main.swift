@@ -819,6 +819,13 @@ do {
     pruef(TerminalDialog.lesen(bildschirmText) == nil, "nummerierte Liste im Text ist kein Dialog")
     let mitNull = bildschirmFreigabe.map { $0.replacingOccurrences(of: " ", with: "\u{0}") }
     pruef(TerminalDialog.lesen(mitNull)?.optionen.first?.nr == 1, "Nullzeichen statt Leerzeichen")
+    let huelle = Huelle(rootView: Color.white.frame(width: 100, height: 100))
+    huelle.frame = NSRect(x: 0, y: 0, width: 100, height: 100)
+    let ueber = NSView(frame: huelle.frame)
+    ueber.addSubview(huelle)
+    pruef(ueber.hitTest(NSPoint(x: 50, y: 50)) != nil, "sichtbare Fläche fängt Klicks")
+    huelle.isHidden = true
+    pruef(ueber.hitTest(NSPoint(x: 50, y: 50)) === ueber, "versteckte Fläche lässt Klicks durch")
     print("Selbsttest Dialog \(geprueft)/\(geprueft) grün")
 }
 do {
@@ -908,14 +915,14 @@ do {
     pt.zugBeginnen("a1")
     pt.legen("a1", inGruppe: gz, pfad: web)
     let t0 = Date()
-    pt.ziehenAufraeumen(jetzt: t0)
+    pt.ziehenAufraeumen(jetzt: t0, maustaste: false)
     pruef(pt.gruppeVon("a1", pfad: web) == gz, "während 1,5 s bleibt die Vorschau")
-    pt.ziehenAufraeumen(jetzt: t0.addingTimeInterval(2))
+    pt.ziehenAufraeumen(jetzt: t0.addingTimeInterval(2), maustaste: false)
     pruef(pt.gruppeVon("a1", pfad: web) == nil && pt.zieht == nil, "abgebrochener Zug zurückgesetzt")
     pt.zugBeginnen("a1")
     pt.legen("a1", inGruppe: gz, pfad: web)
     pt.zugFertig()
-    pt.ziehenAufraeumen(jetzt: t0.addingTimeInterval(5))
+    pt.ziehenAufraeumen(jetzt: t0.addingTimeInterval(5), maustaste: false)
     pruef(pt.gruppeVon("a1", pfad: web) == gz, "abgelegter Zug bleibt")
     pt.gruppeLoeschen(gz, pfad: web)
     // Prompt-Entwurf: bleibt je Session, leerer Text löscht ihn.

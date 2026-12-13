@@ -194,7 +194,7 @@ public final class DialogZustand: ObservableObject {
     }
 
     public func flaeche() -> NSView {
-        let h = NSHostingView(rootView: DialogKarte(self))
+        let h = Huelle(rootView: DialogKarte(self))
         h.sizingOptions = []
         h.translatesAutoresizingMaskIntoConstraints = false
         h.isHidden = dialog == nil
@@ -299,4 +299,9 @@ public struct DialogKarte: View {
         .onHover { drin in z.hover = drin ? o.index : (z.hover == o.index ? nil : z.hover) }
         .onTapGesture { z.waehlen(o) }
     }
+}
+
+// SwiftUI-Fläche, die versteckt keine Klicks fängt. NSHostingView.hitTest übergeht isHidden, versteckte Flächen lagen so über dem Terminal.
+public final class Huelle<Inhalt: View>: NSHostingView<Inhalt> {
+    public override func hitTest(_ point: NSPoint) -> NSView? { isHidden ? nil : super.hitTest(point) }
 }

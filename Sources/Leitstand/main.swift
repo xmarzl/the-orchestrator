@@ -37,6 +37,18 @@ final class OrchesterTerminal: LocalProcessTerminalView {
     override func paste(_ sender: Any) {
         if gesperrt() { einfuegenUmleiten() } else { super.paste(sender) }
     }
+
+    // Claude fordert Mausereignisse an. Klick und Ziehen markieren trotzdem Text, das Mausrad bleibt bei Claude.
+    // Mit Option gehen Klicks wie bisher an Claude.
+    var lokalerZug = false
+    override func mouseDown(with e: NSEvent) {
+        if allowMouseReporting, !e.modifierFlags.contains(.option) { allowMouseReporting = false; lokalerZug = true }
+        super.mouseDown(with: e)
+    }
+    override func mouseUp(with e: NSEvent) {
+        super.mouseUp(with: e)
+        if lokalerZug { lokalerZug = false; allowMouseReporting = true }
+    }
 }
 
 @MainActor
@@ -122,12 +134,12 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
         einstellungenView = NSHostingView(rootView: EinstellungenAnsicht(einstellungen))
         einstellungenView.translatesAutoresizingMaskIntoConstraints = false
         reiterLeiste = NSHostingView(rootView: ReiterLeiste(reiter, mitschrift))
-        reiterInhalt = NSHostingView(rootView: ReiterInhalt(reiter, mitschrift))
+        reiterInhalt = Huelle(rootView: ReiterInhalt(reiter, mitschrift))
         for v in [kopf, terminalHalter, reiterLeiste, reiterInhalt, rechts, fussDecke] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             inhalt.addSubview(v)
         }
-        eingabeView = NSHostingView(rootView: EingabeAnsicht(eingabe))
+        eingabeView = Huelle(rootView: EingabeAnsicht(eingabe))
         eingabeView.translatesAutoresizingMaskIntoConstraints = false
         eingabeView.isHidden = true
         inhalt.addSubview(eingabeView)
@@ -787,7 +799,8 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
         if let oben = Fenster.eingabeZeile(p) {
             fehltSeit = 0
             eingabeGesehen = true
-            let h = ceil(t.bounds.height - CGFloat(oben) * zh) + 6
+            // Genau ab Claudes oberem Rand. Ein Zuschlag schnitt die Zeile darüber an (Hinweise wie „Auto-update failed“).
+            let h = ceil(t.bounds.height - CGFloat(oben) * zh)
             if reiter.aktiv == .terminal, abs(eingabeMin.constant - h) > 0.5 { eingabeMin.constant = h }
             if eingabeView.isHidden {
                 eingabeView.isHidden = false
@@ -1024,6 +1037,26 @@ final class App: NSObject, NSApplicationDelegate {
             else if s == "uebersicht" { f.zurProjekt() }
             else if s == "leeren" { f.eingabe.setzen("") }
             else if s == "wieder" { _ = f.sessionWieder() }
+            else if s == "terminal" { f.reiter.waehlen(.terminal) }
+            else if s.hasPrefix("zug:"), let t = f.terminal, let r = Int(s.dropFirst(4)) {
+                // Zieht mit der Maus über Zeile r von Spalte 0 bis 30.
+                let zh = Fenster.zeilenHoehe(t.font), bw = t.bounds.width / CGFloat(max(1, Fenster.puffer(t)?.cols ?? 80))
+                let y = t.bounds.height - (CGFloat(r) + 0.5) * zh
+                for (typ, x) in [(NSEvent.EventType.leftMouseDown, 2.0), (.leftMouseDragged, bw * 15), (.leftMouseDragged, bw * 30), (.leftMouseUp, bw * 30)] {
+                    if let e = NSEvent.mouseEvent(with: typ, location: t.convert(NSPoint(x: x, y: y), to: nil), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                  windowNumber: f.fenster.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: typ == .leftMouseUp ? 0 : 1) {
+                        // Wie das Fenster: Ansicht per hitTest wählen. Das unsichtbare Probefenster stellt Mausereignisse selbst nicht zu.
+                        let ziel = f.fenster.contentView?.hitTest(f.fenster.contentView!.convert(e.locationInWindow, from: nil))
+                        if typ == .leftMouseDown { print("  zug: getroffen=\(ziel.map { String(describing: type(of: $0)) } ?? "-")") }
+                        guard let ot = ziel as? OrchesterTerminal else { continue }
+                        switch typ {
+                        case .leftMouseDown: ot.mouseDown(with: e)
+                        case .leftMouseDragged: ot.mouseDragged(with: e)
+                        default: ot.mouseUp(with: e)
+                        }
+                    }
+                }
+            }
             else if s.hasPrefix("roh:"), let t = f.terminal {
                 t.send(txt: ["links": "\u{1b}[D", "runter": "\u{1b}[B", "hoch": "\u{1b}[A", "enter": "\r"][String(s.dropFirst(4))] ?? "")
             } else if let (code, z) = codes[s] {
@@ -1037,7 +1070,11 @@ final class App: NSObject, NSApplicationDelegate {
                 MainActor.assumeIsolated {
                     let p = f.terminal.flatMap { Fenster.puffer($0) }
                     let z = p.map { Fenster.zeilen($0).filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.suffix(8) } ?? []
-                    print("tastentest \(i) \(s): feld=[\(f.eingabe.text)] entwurf=[\(f.aktuell.flatMap { f.projekte.entwuerfe[$0] } ?? "-")] inSession=\(f.inSession) aktuell=\(f.aktuell?.prefix(8) ?? "-") terminals=\(f.terminals.count) eingabeSichtbar=\(!f.eingabeView.isHidden) eingabeZeile=\(p.flatMap { Fenster.eingabeZeile($0) }.map(String.init) ?? "-") agents=\(p.map { Fenster.agentsAnsicht($0) } ?? false)")
+                    print("tastentest \(i) \(s): feld=[\(f.eingabe.text)] entwurf=[\(f.aktuell.flatMap { f.projekte.entwuerfe[$0] } ?? "-")] inSession=\(f.inSession) aktuell=\(f.aktuell?.prefix(8) ?? "-") terminals=\(f.terminals.count) eingabeSichtbar=\(!f.eingabeView.isHidden) eingabeZeile=\(p.flatMap { Fenster.eingabeZeile($0) }.map(String.init) ?? "-") agents=\(p.map { Fenster.agentsAnsicht($0) } ?? false) auswahl=[\(f.terminal?.getSelection() ?? "-")] mausBericht=\(f.terminal?.allowMouseReporting ?? false)")
+                    if let t = f.terminal, let p, let oben = Fenster.eingabeZeile(p), !f.eingabeView.isHidden {
+                        let rand = t.convert(NSPoint(x: 0, y: t.bounds.height - CGFloat(oben) * Fenster.zeilenHoehe(t.font)), to: f.inhalt).y
+                        print("  feldOben=\(f.eingabeView.frame.maxY) claudeRandOben=\(rand) reiter=\(f.reiter.aktiv)")
+                    }
                     print(z.map { "  | " + $0 }.joined(separator: "\n"))
                     schritt(i + 1)
                 }
@@ -1259,7 +1296,7 @@ final class App: NSObject, NSApplicationDelegate {
                     print("probe: bildschirm=\n" + zeilen.suffix(14).joined(separator: "\n"))
                     print("probe: eingabeSichtbar=\(!f.eingabeView.isHidden) eingabeZeile=\(Fenster.eingabeZeile(p).map(String.init) ?? "-")")
                     let letzte = p.getLine(row: p.rows - 1)?.translateToString(trimRight: true) ?? ""
-                    print("probe: letzte=[\(letzte)] decke=\(!f.fussDecke.isHidden) deckenHoehe=\(f.fussHoehe.constant) zeilen=\(p.rows) hoehe=\(t.bounds.height) zeilenHoehe=\(Fenster.zeilenHoehe(t.font))")
+                    print("probe: letzte=[\(letzte)] decke=\(!f.fussDecke.isHidden) deckenHoehe=\(f.fussHoehe.constant) zeilen=\(p.rows) hoehe=\(t.bounds.height) zeilenHoehe=\(Fenster.zeilenHoehe(t.font)) maus=\(p.mouseMode) alternativ=\(p.isCurrentBufferAlternate) mausBericht=\(t.allowMouseReporting) halter=\(f.terminalHalter.bounds.height) rahmen=\(t.frame)")
                 }
                 let m = f.mitschrift
                 print("probe: reiter=\(f.reiter.aktiv.rawValue) dialog=\(f.reiter.dialog) chat=\(m.chat.count) log=\(m.log.count) befehle=\(m.befehle.count) agents=\(m.agents.count) laeuft=\(m.laeuft)")

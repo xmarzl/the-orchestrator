@@ -94,6 +94,8 @@ Danach fehlt nur die Anweisung für die Notizdatei: [bruecke/notizdatei-anleitun
 - Modus, Modell und Effort sind Dropdowns, jeder Wert mit eigener Farbe.
 - Reiter über dem Terminal:
   - Terminal: echtes Claude Code.
+    - Ziehen mit der Maus markiert Text, Cmd+C kopiert ihn.
+    - Option+Klick geht an Claude, das Mausrad auch.
   - Chat: deine Nachrichten und Claudes letzte Antwort je Runde, mit Kopierknopf.
   - Befehle: Shell-Befehle mit Ergebnis, Fehler rot.
   - Agents: Subagenten der Session mit Zustand. Klick zeigt den Auftrag und die Reiter Log und Befehle des Agenten.
@@ -208,7 +210,7 @@ LEITSTAND_PROBE=/tmp/probe.png LEITSTAND_START=session .build/debug/Leitstand "<
 `LEITSTAND_UEBERSICHTTEST="aktiv|||runter|||projekt:<name>|||projektaktiv|||hoch|||rechts|||wisch:rechts|||zurueck:2"` prüft Reiter, Pfeiltasten, Wischen und die Rückkehr aus einer Session. Der Test öffnet keine echte Session. `skills:<n>` listet die Skills der n-ten sichtbaren Session. `waehle:<n>`, `bereich:<n>`, `klick:<n>`, `shift:<n>` und `auswahlmenue` prüfen die Mehrfachauswahl. `projektresume` öffnet den Reiter „Resume“. `gruppe:<name>`, `entwurf`, `entwurfgruppe:<name>`, `umbenennen:<n>`, `tippen:<text>`, `enter` und `esc` prüfen Benennen und Umbenennen. Neue Sessions startet der Test dabei nicht.
 `LEITSTAND_START=session LEITSTAND_NAME=<name>` startet eine Probe-Session mit Namen.
 `LEITSTAND_SKILLTEST=<skill>` schickt in einer Probe-Session `/<skill>` wie aus dem Rechtsklick-Menü. `LEITSTAND_SKILLHINTERGRUND=<skill>` startet den Skill in der ersten Hintergrund-Session des Ordners, ohne sie zu öffnen. `LEITSTAND_DIALOGTEST` wählt eine Option per Nummer oder Textanfang.
-`LEITSTAND_TASTENTEST="roh:links|||runter|||links"` schickt Tasten in eine offene Session: `roh:` direkt ins Terminal, sonst über den Tastenweg der App. `tippe:<text>`, `leeren`, `uebersicht` und `wieder` prüfen den Entwurf. `LEITSTAND_TASTENSTART=<s>` legt den Start fest. Probeläufe haben einen eigenen Prompt-Verlauf.
+`LEITSTAND_TASTENTEST="roh:links|||runter|||links"` schickt Tasten in eine offene Session: `roh:` direkt ins Terminal, sonst über den Tastenweg der App. `tippe:<text>`, `leeren`, `uebersicht` und `wieder` prüfen den Entwurf. `terminal` wählt den Reiter Terminal, `zug:<zeile>` markiert per Maus einen Teil der Zeile. `LEITSTAND_TASTENSTART=<s>` legt den Start fest. Probeläufe haben einen eigenen Prompt-Verlauf.
 `LEITSTAND_GRUPPENTEST=1` legt zwei Gruppen an und startet eine echte Session in der zweiten. Die Session danach selbst entfernen.
 
 ## Nächste Schritte

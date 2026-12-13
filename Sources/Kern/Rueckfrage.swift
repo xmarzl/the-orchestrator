@@ -226,7 +226,7 @@ public final class RueckfrageZustand: ObservableObject {
 
     // Karte als eigene Fläche fürs Fenster: Höhe nach Inhalt, ausgeblendet ohne offene Frage.
     public func flaeche() -> NSView {
-        let h = NSHostingView(rootView: RueckfrageKarte(self))
+        let h = Huelle(rootView: RueckfrageKarte(self))
         h.sizingOptions = []
         h.translatesAutoresizingMaskIntoConstraints = false
         h.isHidden = frage == nil
