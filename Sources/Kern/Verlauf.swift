@@ -68,29 +68,44 @@ public enum Verlauf {
         String(pfad.unicodeScalars.map { ($0.isASCII && CharacterSet.alphanumerics.contains($0)) ? Character($0) : "-" })
     }
 
-    static var cache: [String: (zeit: Date, titel: String?)] = [:]
+    // Titel je Verlaufsdatei. Abfrage und Resume-Liste laufen in verschiedenen Threads: Zugriff nur unter der Sperre.
+    nonisolated(unsafe) static var cache: [String: (zeit: Date, titel: String?)] = [:]
+    static let sperre = NSLock()
 
     // Beendete Sessions der Projekte aus den letzten Tagen. Nur aus einem Hintergrund-Thread aufrufen.
     public static func beendet(projekte: [String], laufend: Set<String>, tage: Double = 7) -> [AgentSession] {
-        let fm = FileManager.default
         let grenze = Date().addingTimeInterval(-tage * 86400)
+        return projekte.flatMap { sitzungen(pfad: $0, grenze: grenze, laufend: laufend) }
+    }
+
+    // Alle Sessions eines Projektordners mit eigener Eingabe, neueste zuerst, wie claude --resume. Nur aus einem Hintergrund-Thread aufrufen.
+    public static func alle(pfad: String) -> [AgentSession] {
+        sitzungen(pfad: pfad, grenze: nil, laufend: []).sorted { $0.startedAt > $1.startedAt }
+    }
+
+    static func sitzungen(pfad: String, grenze: Date?, laufend: Set<String>) -> [AgentSession] {
+        let fm = FileManager.default
+        let dir = "\(NSHomeDirectory())/.claude/projects/\(ordnerName(pfad))"
         var ergebnis: [AgentSession] = []
-        for pfad in projekte {
-            let dir = "\(NSHomeDirectory())/.claude/projects/\(ordnerName(pfad))"
-            for datei in (try? fm.contentsOfDirectory(atPath: dir)) ?? [] where datei.hasSuffix(".jsonl") {
-                let id = String(datei.dropLast(6))
-                guard !laufend.contains(id), id.count == 36 else { continue }
-                let voll = "\(dir)/\(datei)"
-                guard let zeit = (try? fm.attributesOfItem(atPath: voll)[.modificationDate]) as? Date, zeit > grenze else { continue }
-                let titel: String?
-                if let c = cache[voll], c.zeit == zeit { titel = c.titel } else {
-                    titel = titelLesen(voll)
-                    cache[voll] = (zeit, titel)
-                }
-                guard let t = titel else { continue }   // ohne eigene Eingabe: keine echte Session
-                ergebnis.append(AgentSession(id: id, kurz: String(id.prefix(8)), name: t, cwd: pfad, kind: "beendet", state: "beendet",
-                                             startedAt: zeit.timeIntervalSince1970))
+        for datei in (try? fm.contentsOfDirectory(atPath: dir)) ?? [] where datei.hasSuffix(".jsonl") {
+            let id = String(datei.dropLast(6))
+            guard !laufend.contains(id), id.count == 36 else { continue }
+            let voll = "\(dir)/\(datei)"
+            guard let zeit = (try? fm.attributesOfItem(atPath: voll)[.modificationDate]) as? Date else { continue }
+            if let g = grenze, zeit <= g { continue }
+            sperre.lock()
+            let alt = cache[voll]
+            sperre.unlock()
+            let titel: String?
+            if let c = alt, c.zeit == zeit { titel = c.titel } else {
+                titel = titelLesen(voll)
+                sperre.lock()
+                cache[voll] = (zeit, titel)
+                sperre.unlock()
             }
+            guard let t = titel else { continue }   // ohne eigene Eingabe: keine echte Session
+            ergebnis.append(AgentSession(id: id, kurz: String(id.prefix(8)), name: t, cwd: pfad, kind: "beendet", state: "beendet",
+                                         startedAt: zeit.timeIntervalSince1970))
         }
         return ergebnis
     }

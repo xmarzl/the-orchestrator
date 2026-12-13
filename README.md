@@ -1,4 +1,4 @@
-<p align="center"><img src="docs/bilder/logo.png" width="140" alt="Logo: Wolke mit vielen gekrümmten Pfeilen"></p>
+<p align="center"><img src="docs/bilder/logo.png" width="140" alt="Logo: schwarze Wolke mit Pfeilen in alle Richtungen"></p>
 
 # The Orchestrator
 
@@ -49,7 +49,9 @@ Danach fehlt nur die Anweisung für die Notizdatei: [bruecke/notizdatei-anleitun
 - Sessions anpinnen, in eigene Gruppen sortieren, Gruppen einklappen, neue Session direkt in einer Gruppe starten.
 - Gruppen per Drag and Drop anordnen. Ein Zug ohne Ablegen ändert nichts.
 - Reiter „Aktiv“ im Projekt zeigt nur die wartenden und arbeitenden Sessions des Projekts, mit der Gruppe vor dem Namen.
-- Reiter „Resume“ im Projekt zeigt alle beendeten Sessions des Projekts, auch aus Gruppen. Ein Klick setzt sie fort.
+- Reiter „Resume“ im Projekt zeigt alle Sessions, die es im Projektordner je gab, wie `claude --resume`.
+  - Neueste zuerst, auch ausgeblendete und aus der Liste entfernte.
+  - Ein Klick setzt die Session fort und blendet sie wieder ein.
 - Ein ungesendeter Prompt bleibt in der Session, auch nach dem Wechsel in die Übersicht. Dort steht dann blau „Entwurf“.
 - Jede Session zeigt ihren Kontext als Balken mit Prozent.
 - Ein blauer Punkt markiert eine neue Antwort seit dem letzten Öffnen.
@@ -207,7 +209,7 @@ LEITSTAND_PROBE=/tmp/probe.png LEITSTAND_START=session .build/debug/Leitstand "<
 `LEITSTAND_SENDETEST="<text>"` schickt Texte über das Eingabefeld, mehrere mit `|||` getrennt, `vorher [BILD:<pfad>] nachher` setzt ein Bild mitten in den Text, `PANEL:<antwort>|<text>` beantwortet vorher eine Frage im Panel, `ABLAGE:<pfad>|<text>` legt eine Datei wie beim Ziehen ab, `TIPPEN:<text>` schreibt nur ins Feld.
 `LEITSTAND_PROTOKOLL=1` meldet jede Sekunde, ob das Eingabefeld Claudes Zeile abdeckt.
 `LEITSTAND_EINSTELLUNGEN=<datei>` lässt das Einstellungsmenü eine andere Datei lesen und schreiben, `LEITSTAND_EINSTELLTEST="oeffnen|||setze:effortLevel=\"high\"|||standard:effortLevel"` prüft es ohne Klick.
-`LEITSTAND_UEBERSICHTTEST="aktiv|||runter|||projekt:<name>|||projektaktiv|||hoch|||rechts|||wisch:rechts|||zurueck:2"` prüft Reiter, Pfeiltasten, Wischen und die Rückkehr aus einer Session. Der Test öffnet keine echte Session. `skills:<n>` listet die Skills der n-ten sichtbaren Session. `waehle:<n>`, `bereich:<n>`, `klick:<n>`, `shift:<n>` und `auswahlmenue` prüfen die Mehrfachauswahl. `projektresume` öffnet den Reiter „Resume“. `gruppe:<name>`, `entwurf`, `entwurfgruppe:<name>`, `umbenennen:<n>`, `tippen:<text>`, `enter` und `esc` prüfen Benennen und Umbenennen. Neue Sessions startet der Test dabei nicht.
+`LEITSTAND_UEBERSICHTTEST="aktiv|||runter|||projekt:<name>|||projektaktiv|||hoch|||rechts|||wisch:rechts|||zurueck:2"` prüft Reiter, Pfeiltasten, Wischen und die Rückkehr aus einer Session. Der Test öffnet keine echte Session. `skills:<n>` listet die Skills der n-ten sichtbaren Session. `waehle:<n>`, `bereich:<n>`, `klick:<n>`, `shift:<n>` und `auswahlmenue` prüfen die Mehrfachauswahl. `projektresume` öffnet den Reiter „Resume“, `resumeliste` zeigt seine ersten Einträge. `gruppe:<name>`, `entwurf`, `entwurfgruppe:<name>`, `umbenennen:<n>`, `tippen:<text>`, `enter` und `esc` prüfen Benennen und Umbenennen. Neue Sessions startet der Test dabei nicht.
 `LEITSTAND_START=session LEITSTAND_NAME=<name>` startet eine Probe-Session mit Namen.
 `LEITSTAND_SKILLTEST=<skill>` schickt in einer Probe-Session `/<skill>` wie aus dem Rechtsklick-Menü. `LEITSTAND_SKILLHINTERGRUND=<skill>` startet den Skill in der ersten Hintergrund-Session des Ordners, ohne sie zu öffnen. `LEITSTAND_DIALOGTEST` wählt eine Option per Nummer oder Textanfang.
 `LEITSTAND_TASTENTEST="roh:links|||runter|||links"` schickt Tasten in eine offene Session: `roh:` direkt ins Terminal, sonst über den Tastenweg der App. `tippe:<text>`, `leeren`, `uebersicht` und `wieder` prüfen den Entwurf. `terminal` wählt den Reiter Terminal, `zug:<zeile>` markiert per Maus einen Teil der Zeile. `LEITSTAND_TASTENSTART=<s>` legt den Start fest. Probeläufe haben einen eigenen Prompt-Verlauf.

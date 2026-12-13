@@ -323,10 +323,18 @@ if let g = ps.gruppen[web]?.first {
     ps.legen("a1", inGruppe: g.id, pfad: web)
 }
 ps.offen = web
-// Reiter „Resume“: beendete Sessions des Projekts zum Fortsetzen.
+// Reiter „Resume“: alle Verläufe des Projekts wie claude --resume, auch ausgeblendete und entfernte.
+func verlauf(_ id: String, _ name: String, _ zeit: Double) -> AgentSession {
+    AgentSession(id: id, kurz: id + "00000", name: name, cwd: web, kind: "beendet", state: "beendet", startedAt: zeit)
+}
+ps.verlaufAlle[web] = [verlauf("a3", "Release-Notes schreiben", 1796700000), verlauf("f1", "Login-Fehler in Safari", 1796650000),
+                       verlauf("g1", "Cookie-Banner prüfen", 1796400000), verlauf("g2", "Sitemap erzeugen", 1796100000)]
+ps.ausblenden("g1")
 ps.imProjekt = .resume
-png(UebersichtAnsicht(ps), 1100, 260, "resume")
+png(UebersichtAnsicht(ps), 1100, 360, "resume")
 ps.imProjekt = .alle
+ps.einblenden("g1")
+ps.verlaufAlle = [:]
 MainActor.assumeIsolated {
     let su = Suche(ps)
     su.zuletzt = ["a3", "e2", "b2"]
@@ -908,6 +916,21 @@ do {
     // Reiter Resume: beendete Sessions, auch aus Gruppen.
     pt.imProjekt = .resume
     pruef(pt.sichtbareFolge().allSatisfy(\.beendet), "Resume nur beendete")
+    // Resume mit allen Verläufen wie claude --resume: auch ausgeblendete und aus Claudes Liste entfernte, ohne laufende.
+    let laeuft = pt.sessions.first { $0.arbeitet }!
+    let fertig = pt.sessions.first { !$0.beendet && !$0.arbeitet && !$0.wartet }!
+    func eintrag(_ id: String, _ zeit: Double) -> AgentSession {
+        AgentSession(id: id, kurz: String(id.prefix(8)), name: "Verlauf \(id)", cwd: web, kind: "beendet", state: "beendet", startedAt: zeit)
+    }
+    pt.verlaufAlle[web] = [eintrag("weg", 300), eintrag(laeuft.id, 200), eintrag(fertig.id, 100)]
+    pt.ausblenden("weg")
+    let rl = pt.sichtbareFolge()
+    pruef(rl.first?.id == "weg", "entfernte und ausgeblendete Session steht in Resume \(rl.map(\.id))")
+    pruef(!rl.contains { $0.id == laeuft.id }, "arbeitende Session fehlt in Resume")
+    let fz = rl.first { $0.id == fertig.id }
+    pruef(fz?.kind == fertig.kind && fz?.startedAt == 100, "bekannte Session öffnet wie bisher, Zeit aus dem Verlauf")
+    pt.einblenden("weg")
+    pt.verlaufAlle = [:]
     pt.imProjekt = .alle
     // Abgebrochener Zug: nach dem Loslassen ohne Ablegen gilt wieder der Stand vor dem Zug.
     pt.gruppeAnlegen(web)

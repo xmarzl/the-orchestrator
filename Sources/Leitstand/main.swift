@@ -923,6 +923,7 @@ final class App: NSObject, NSApplicationDelegate {
         }
         App.laufend = self
         projekte.sessionOeffnen = { [weak self] s in self?.vorn?.oeffnen(s) }
+        projekte.verlaufLaden = { App.laufend?.verlaufAbfragen() }
         projekte.neueSessionInGruppe = { [weak self] o, g, name in self?.vorn?.neueSession(in: o, gruppe: g, name: name) }
         projekte.skillStarten = { [weak self] s, name in self?.vorn?.skillStarten(s, name) }
         // Beenden: Hintergrund-Session anhalten und aus Claudes Liste nehmen. Ein offenes Fenster dazu schließt sich von selbst.
@@ -970,6 +971,7 @@ final class App: NSObject, NSApplicationDelegate {
 
     // Laufende Sessions aus `claude agents`, dazu beendete aus den Verläufen der Projektordner (letzte 7 Tage).
     func abfragen() {
+        verlaufAbfragen()
         if abfrageLaeuft { return }
         abfrageLaeuft = true
         let ordner = projekte.reihenfolge
@@ -986,6 +988,24 @@ final class App: NSObject, NSApplicationDelegate {
                         self.projekte.setzen(liste + ende)
                         self.projekte.zusatzSetzen(kontext: zusatz.kontext, antwort: zusatz.antwort)
                     }
+                }
+            }
+        }
+    }
+
+    // Reiter Resume: alle Verläufe des offenen Projekts. Eigener Thread, der erste Aufbau großer Projekte dauert Sekunden.
+    var verlaufLaeuft = false
+    func verlaufAbfragen() {
+        guard let pfad = projekte.resumePfad, !verlaufLaeuft else { return }
+        verlaufLaeuft = true
+        DispatchQueue.global(qos: .utility).async {
+            let t0 = Date()
+            let alle = Verlauf.alle(pfad: pfad)
+            if ProcessInfo.processInfo.environment["LEITSTAND_PROBE"] != nil { print("probe: verlauf alle=\(alle.count) in \(Int(Date().timeIntervalSince(t0) * 1000)) ms") }
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    self.verlaufLaeuft = false
+                    if self.projekte.verlaufAlle[pfad] != alle { self.projekte.verlaufAlle[pfad] = alle }
                 }
             }
         }
@@ -1357,7 +1377,13 @@ final class App: NSObject, NSApplicationDelegate {
             else if s == "rechts" { taste(124, "\u{F703}") }
             else if s == "projektaktiv" { p.nurAktivImProjekt = true }
             else if s == "projektalle" { p.nurAktivImProjekt = false }
-            else if s == "projektresume" { p.imProjekt = .resume }
+            else if s == "projektresume" { p.imProjekt = .resume; p.verlaufLaden?() }
+            else if s == "resumeliste" {
+                print("  resume gesamt=\(p.fortsetzbar(in: p.offen ?? "").count) geladen=\(p.verlaufAlle[p.offen ?? ""]?.count ?? -1)")
+                for (i, x) in p.fortsetzbar(in: p.offen ?? "").prefix(6).enumerated() {
+                    print("  resume \(i): \(x.kurz) \(x.kind) ausgeblendet=\(p.ausgeblendet.contains(x.id)) \(Zeit.wann(x.startedAt))")
+                }
+            }
             else if s.hasPrefix("klick:"), let n = Int(s.dropFirst(6)), n < p.sichtbareFolge().count { p.auswaehlen(p.sichtbareFolge()[n].id, bereich: false) }
             else if s.hasPrefix("shift:"), let n = Int(s.dropFirst(6)), n < p.sichtbareFolge().count { p.auswaehlen(p.sichtbareFolge()[n].id, bereich: true) }
             else if s.hasPrefix("wisch:") { _ = f.wischAusloesen(rechts: s == "wisch:rechts") }

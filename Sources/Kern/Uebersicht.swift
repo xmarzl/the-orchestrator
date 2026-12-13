@@ -374,8 +374,20 @@ public final class Projekte: ObservableObject {
     public func aktive(in pfad: String) -> [AgentSession] { alle(in: pfad).filter { $0.wartet || $0.arbeitet } }
 
     // Reiter „Resume“: alle beendeten Sessions des Projekts, auch aus Gruppen. Neueste zuerst.
+    // Reiter Resume: alle Verläufe des Projekts wie claude --resume, auch ausgeblendete und aus Claudes Liste entfernte.
+    // Nur laufende und wartende Sessions fehlen, die stehen unter Aktiv.
+    @Published public var verlaufAlle: [String: [AgentSession]] = [:]
+    public var verlaufLaden: (() -> Void)?
+    public var resumePfad: String? { imProjekt == .resume ? offen : nil }
+
     public func fortsetzbar(in pfad: String) -> [AgentSession] {
-        Array(sessions.filter { $0.cwd == pfad && $0.beendet && !ausgeblendet.contains($0.id) }.sorted { $0.startedAt > $1.startedAt }.prefix(60))
+        let bekannt = Dictionary(sessions.filter { !$0.beendet }.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let alle = verlaufAlle[pfad] ?? sessions.filter { $0.cwd == pfad && $0.beendet }.sorted { $0.startedAt > $1.startedAt }
+        // Bekannte Session behalten (Öffnen per attach), Zeit aus dem Verlauf: die Liste ist nach letzter Aktivität sortiert.
+        return alle.compactMap { v in
+            guard let s = bekannt[v.id] else { return v }
+            return s.wartet || s.arbeitet ? nil : AgentSession(id: s.id, kurz: s.kurz, name: s.name, cwd: s.cwd, kind: s.kind, state: s.state, startedAt: v.startedAt)
+        }
     }
 
     // Sessions in der Reihenfolge, in der sie auf dem Bildschirm stehen. Pfeiltasten folgen ihr.
@@ -671,6 +683,7 @@ struct NavKopf: View {
     func projektReiter(_ r: Projekte.ProjektReiter) {
         p.imProjekt = r
         p.auswahl = []
+        if r == .resume { p.verlaufLaden?() }
         let folge = p.sichtbareFolge()
         if !(p.markiert.map { m in folge.contains { $0.id == m } } ?? false) { p.markiert = folge.first?.id }
     }
@@ -987,7 +1000,7 @@ struct ProjektAnsicht: View {
                 VStack(spacing: 5) {
                     switch p.imProjekt {
                     case .aktiv: nurAktiv
-                    case .resume: resume
+                    case .resume: LazyVStack(spacing: 5) { resume }
                     case .alle: alleSessions
                     }
                 }
@@ -1014,7 +1027,7 @@ struct ProjektAnsicht: View {
     @ViewBuilder var resume: some View {
         let l = p.fortsetzbar(in: pfad)
         if l.isEmpty {
-            Text("Keine beendete Session")
+            Text("Keine Session")
                 .font(.system(size: 14, weight: .semibold)).foregroundColor(Farbe.leise)
                 .frame(maxWidth: .infinity).frame(height: 80)
         }
@@ -1184,6 +1197,12 @@ struct SessionZeile: View {
             }
             Text(Zeit.wann(s.startedAt)).font(.system(size: 11)).foregroundColor(Farbe.leise).lineLimit(1)
             Spacer(minLength: 8)
+            if p.ausgeblendet.contains(s.id) {
+                Text("ausgeblendet")
+                    .font(.system(size: 11, weight: .bold)).foregroundColor(Farbe.leise)
+                    .padding(.horizontal, 8).padding(.vertical, 3)
+                    .overlay(Capsule().stroke(Farbe.linie))
+            }
             if p.entwuerfe[s.id] != nil {
                 Text("Entwurf")
                     .font(.system(size: 11, weight: .bold)).foregroundColor(.white)
@@ -1216,6 +1235,7 @@ struct SessionZeile: View {
             let f = NSEvent.modifierFlags
             if f.contains(.command) || f.contains(.shift) { return p.auswaehlen(s.id, bereich: f.contains(.shift)) }
             p.auswahl = []
+            if p.ausgeblendet.contains(s.id) { p.einblenden(s.id) }
             p.sessionOeffnen?(s)
         }
         .onHover { drin in p.hover = drin ? s.id : (p.hover == s.id ? nil : p.hover) }
