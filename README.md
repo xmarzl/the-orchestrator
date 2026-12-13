@@ -106,6 +106,7 @@ Danach fehlt nur die Anweisung für die Notizdatei: [bruecke/notizdatei-anleitun
 - Zeigt Claude eine Rückfrage oder Auswahl, springt die Ansicht aufs Terminal und danach zurück.
 - Eigenes Eingabefeld statt Claudes Eingabezeile. Claudes eigene Zeile nimmt keinen Text mehr an, auch kein Diktat.
   - Enter sendet, Shift+Enter macht eine neue Zeile.
+  - Pfeil links im leeren Feld führt zurück. Unsichtbare Zeichen zählen nicht als Text, ihre Codes landen in `~/.claude/leitstand/eingabe-unsichtbar.log`.
   - `/` schlägt alle Befehle der Session vor, auch Skills, Plugins und MCP, mit Beschreibung.
   - `@` schlägt Dateien des Projektordners vor.
   - Cmd+V fügt Bilder an der Schreibstelle als „[Bild 1]“ ein, danach geht das Schreiben weiter.

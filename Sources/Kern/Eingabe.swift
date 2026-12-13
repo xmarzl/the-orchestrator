@@ -44,6 +44,24 @@ public final class EingabeZustand: ObservableObject {
     }
     static var bilderOrdner: String { "\(Sitzung.basis)/bilder" }
 
+    // Ohne sichtbares Zeichen: Leerraum, Steuer- und Formatzeichen (Nullbreite-Leerzeichen), U+FFFC (Platzhalter von Diktat
+    // und Anhängen) und Funktionstasten-Zeichen. Solcher Inhalt zählt nicht als Text: kein Entwurf, Pfeil links führt zurück.
+    public static func leer(_ s: String) -> Bool {
+        s.unicodeScalars.allSatisfy { u in
+            CharacterSet.whitespacesAndNewlines.contains(u) || CharacterSet.controlCharacters.contains(u)
+                || u.value == 0xFFFC || u.properties.generalCategory == .privateUse
+        }
+    }
+
+    // Unsichtbaren Inhalt mit Zeichencodes festhalten: so lässt sich klären, woher er kommt.
+    static func unsichtbarMerken(_ s: String) {
+        let codes = s.unicodeScalars.map { String(format: "U+%04X", $0.value) }.joined(separator: " ")
+        let zeile = "\(ISO8601DateFormatter().string(from: Date())) \(codes)\n"
+        let pfad = ProcessInfo.processInfo.environment["LEITSTAND_PROBE"] != nil ? NSTemporaryDirectory() + "leitstand-probe-unsichtbar.log" : "\(Sitzung.basis)/eingabe-unsichtbar.log"
+        if let h = FileHandle(forWritingAtPath: pfad) { _ = try? h.seekToEnd(); h.write(Data(zeile.utf8)); try? h.close() }
+        else { try? zeile.write(toFile: pfad, atomically: true, encoding: .utf8) }
+    }
+
     public init() {
         if let d = FileManager.default.contents(atPath: EingabeZustand.verlaufPfad),
            let v = try? JSONDecoder().decode([String].self, from: d) { verlauf = v }
@@ -94,7 +112,7 @@ public final class EingabeZustand: ObservableObject {
     }
 
     public func abschicken() {
-        var t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        var t = EingabeZustand.leer(text) ? "" : text.trimmingCharacters(in: .whitespacesAndNewlines)
         // Den Stand des Panels jetzt holen: panelAntworten läuft bis zu 1 s hinterher (Klick auf einen Knopf, dann Enter).
         let json = panel?()
         if t.isEmpty, json != nil { t = "Rückmeldungen aus dem Panel." }
@@ -328,7 +346,10 @@ public final class EingabeText: NSTextView {
         case #selector(cancelOperation(_:)):
             if !z.vorschlaege.isEmpty { z.vorschlaege = [] } else { z.taste?("\u{1b}") }   // Esc: Claude unterbrechen, zweimal = zurückspulen
         case #selector(moveLeft(_:)):
-            if string.isEmpty { z.zurueck?() } else { super.doCommand(by: sel) }
+            if EingabeZustand.leer(string) {
+                if !string.isEmpty { EingabeZustand.unsichtbarMerken(string); z.setzen("") }
+                z.zurueck?()
+            } else { super.doCommand(by: sel) }
         case #selector(moveUp(_:)):
             if !z.vorschlaege.isEmpty { z.wahl = max(0, z.wahl - 1) } else if !(aufErsterZeile && z.verlaufZurueck()) { super.doCommand(by: sel) }
         case #selector(moveDown(_:)):

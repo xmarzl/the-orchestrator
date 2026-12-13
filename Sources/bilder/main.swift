@@ -153,6 +153,10 @@ pruefe(t.rueck.haken[f1.k] == "an" && t.rueck.antworten[f1.k] == "Zuerst Englisc
 let alt = try JSONDecoder().decode(Rueckmeldung.self, from: Data("{\"haken\":{\"x\":\"gesendet\"}}".utf8))
 pruefe(alt.haken == ["x": "gesendet"] && alt.antworten.isEmpty && alt.gesendet.isEmpty, "alte Datei ohne neue Felder")
 precondition(Bloecke.istWFrage("Welche Sprache zuerst übersetzen?") && !Bloecke.istWFrage("Soll der Knopf grün sein?"), "W-Frage")
+// Eingabefeld ohne sichtbares Zeichen zählt als leer: Pfeil links führt zurück, kein Entwurf.
+pruefe(EingabeZustand.leer("") && EingabeZustand.leer(" \n\t") && EingabeZustand.leer("\u{00A0}"), "Leerraum ist leer")
+pruefe(EingabeZustand.leer("\u{200B}") && EingabeZustand.leer("\u{FEFF}") && EingabeZustand.leer("\u{FFFC}") && EingabeZustand.leer("\u{F702}"), "unsichtbare Zeichen sind leer")
+pruefe(!EingabeZustand.leer("a") && !EingabeZustand.leer("\u{200B}x") && !EingabeZustand.leer("[Bild 1]") && !EingabeZustand.leer("ü"), "sichtbarer Text ist nicht leer")
 print("Selbsttest \(geprueft)/\(geprueft) grün")
 
 let s = Sitzung(fenster: "bild", ordner: "/tmp", sessionID: "3f9c2a71-5b8e-4d2c-9a1f-7e6b0c4d2e18")

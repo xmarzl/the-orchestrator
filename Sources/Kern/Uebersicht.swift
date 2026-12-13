@@ -203,7 +203,7 @@ public final class Projekte: ObservableObject {
     }
 
     public func entwurfMerken(_ id: String, text: String, bilder: [Int: String], zaehler: Int) {
-        if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        if EingabeZustand.leer(text) {
             guard entwuerfe[id] != nil else { return }
             entwuerfe[id] = nil
             entwurfBilder[id] = nil
