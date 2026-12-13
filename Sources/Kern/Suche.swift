@@ -183,7 +183,7 @@ public final class Suche: ObservableObject {
 
         func sessions(_ l: [AgentSession]) -> [Treffer] {
             l.compactMap { s in
-                gesamt(woerter, [(p.titel(s), 1), (Projekte.name(s.cwd), 0.6)], session: s).map { Treffer(art: .session(s), wert: $0) }
+                gesamt(woerter, [(p.titel(s), 1), (Projekte.name(s.projekt), 0.6)], session: s).map { Treffer(art: .session(s), wert: $0) }
             }
             .sorted { a, b in
                 guard case .session(let x) = a.art, case .session(let y) = b.art else { return false }
@@ -204,7 +204,7 @@ public final class Suche: ObservableObject {
             return (-a.wert, x.name, x.id) < (-b.wert, y.name, y.id)
         }
         let weg = versteckt.compactMap { s in
-            gesamt(woerter, [(p.titel(s), 1), (Projekte.name(s.cwd), 0.6)], session: s).map { Treffer(art: .ausgeblendet(s), wert: $0) }
+            gesamt(woerter, [(p.titel(s), 1), (Projekte.name(s.projekt), 0.6)], session: s).map { Treffer(art: .ausgeblendet(s), wert: $0) }
         }
         .sorted { $0.wert > $1.wert }
 
@@ -460,7 +460,7 @@ public struct SucheAnsicht: View {
         RoundedRectangle(cornerRadius: 3).fill(Status.farbe(s)).frame(width: 6, height: 20).frame(width: 18)
         Text(p.titel(s)).font(.system(size: 13, weight: .semibold)).lineLimit(1).layoutPriority(1)
             .opacity(s.beendet ? 0.7 : 1)
-        Text(Projekte.name(s.cwd)).font(.system(size: 12)).foregroundColor(Farbe.leise).lineLimit(1)
+        Text(Projekte.name(s.projekt)).font(.system(size: 12)).foregroundColor(Farbe.leise).lineLimit(1)
         Spacer(minLength: 8)
         if gewaehlt { Text(s.kurz).font(.system(size: 11, design: .monospaced)).foregroundColor(Farbe.leise).lineLimit(1) }
         Text(Status.text(s)).font(.system(size: 11, weight: .bold)).lineLimit(1)
@@ -500,7 +500,7 @@ public struct SucheAnsicht: View {
     func ausgeblendetInhalt(_ s: AgentSession) -> some View {
         Image(systemName: "eye.slash").font(.system(size: 12, weight: .semibold)).foregroundColor(Farbe.leise).frame(width: 18)
         Text(p.titel(s)).font(.system(size: 13, weight: .semibold)).foregroundColor(Farbe.leise).lineLimit(1).layoutPriority(1)
-        Text(Projekte.name(s.cwd)).font(.system(size: 12)).foregroundColor(Farbe.leise).lineLimit(1)
+        Text(Projekte.name(s.projekt)).font(.system(size: 12)).foregroundColor(Farbe.leise).lineLimit(1)
         Spacer(minLength: 8)
         HStack(spacing: 5) {
             Image(systemName: "eye").font(.system(size: 10, weight: .bold))

@@ -61,6 +61,7 @@ Danach fehlt nur die Anweisung für die Notizdatei: [bruecke/notizdatei-anleitun
 - Wischen mit zwei Fingern in einer Session führt zurück in die Übersicht. Die Session ist dort blau markiert.
 - Wischen nach rechts in der Übersicht führt zurück in die markierte Session.
 - Pfeil hoch und Pfeil runter wandern durch die Sessions, Enter und Pfeil rechts öffnen die markierte.
+- Sessions in einem Worktree (`<projekt>/.claude/worktrees/<name>`) stehen beim Projekt davor, nicht in einem eigenen Projekt.
 - Rechtsklick: Skills, umbenennen, Session-ID kopieren, anpinnen, in Gruppe hinzufügen, beenden, aus der Liste entfernen.
 - Rechtsklick „Skills“: alle Skills der Session, auch aus Plugins. Ein Klick startet den Skill in der Session, die Übersicht bleibt offen.
 - Der Stern neben einem Skill macht ihn zum Favoriten. Favoriten stehen oben in der Liste.
@@ -92,7 +93,7 @@ Danach fehlt nur die Anweisung für die Notizdatei: [bruecke/notizdatei-anleitun
 
 **Session-Fenster**
 - Titelleiste: der volle Pfad des Session-Ordners.
-- Kopfleiste: Session-ID (Klick kopiert), Berechtigungsmodus, Balken für Kontext, 5 Stunden, 7 Tage und Modell-Limit mit Reset-Zeit, Modell, Effort.
+- Kopfleiste: Session-Name (zu lang: hinten mit „…“ gekürzt, Hover zeigt die Session-ID, Klick kopiert sie, ohne Namen steht die ID da), Berechtigungsmodus, Balken für Kontext, 5 Stunden, 7 Tage und Modell-Limit mit Reset-Zeit, Modell, Effort.
 - Modus, Modell und Effort sind Dropdowns, jeder Wert mit eigener Farbe.
 - Reiter über dem Terminal:
   - Terminal: echtes Claude Code.

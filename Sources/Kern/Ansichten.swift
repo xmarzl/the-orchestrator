@@ -47,10 +47,10 @@ public struct KopfLeiste: View {
             PlusKnopf { NotificationCenter.default.post(name: .leitstandNeuerOrdner, object: nil) }
 
             Button(action: kopieren) {
-                // Volle ID, wenn das Fenster Platz hat. Sonst in der Mitte gekürzt.
-                Text(s.kopiert ? "kopiert" : (s.sessionID.isEmpty ? "Agents" : s.sessionID))
-                    .font(.system(size: 13, weight: .semibold, design: .monospaced))
-                    .lineLimit(1).truncationMode(.middle)
+                // Name der Session, wenn Platz ist. Sonst hinten mit „…“ gekürzt. Ohne Namen die ID. Die ID steht im Tooltip.
+                Text(s.kopiert ? "kopiert" : (s.sessionID.isEmpty ? "Agents" : (s.name.isEmpty ? s.sessionID : s.name)))
+                    .font(.system(size: 13, weight: .semibold, design: s.name.isEmpty ? .monospaced : .default))
+                    .lineLimit(1).truncationMode(s.name.isEmpty ? .middle : .tail)
                     .frame(minWidth: 78, maxWidth: 310)
                     .padding(.horizontal, 10).frame(height: 32)
                     .background(Farbe.karte)
