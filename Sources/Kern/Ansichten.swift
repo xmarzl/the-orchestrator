@@ -34,7 +34,7 @@ public struct KopfLeiste: View {
         HStack(spacing: 8) {
             // Zurück zu den Projekten.
             Button(action: { s.aktion?("uebersicht") }) {
-                Image(systemName: "square.grid.2x2.fill")
+                Image(systemName: "arrow.left")
                     .font(.system(size: 14, weight: .bold))
                     .frame(width: 32, height: 32)
                     .background(Farbe.karte)
@@ -43,7 +43,7 @@ public struct KopfLeiste: View {
             }
             .buttonStyle(.plain)
             .focusable(false)
-            .help("Projekte")
+            .help("Zurück")
             PlusKnopf { NotificationCenter.default.post(name: .leitstandNeuerOrdner, object: nil) }
 
             Button(action: kopieren) {

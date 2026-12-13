@@ -210,6 +210,9 @@ pr.setzen([
     AgentSession(id: "d1", kurz: "d1", name: "Anleitung gliedern", cwd: "\(basis)/docs", kind: "background", state: "done", startedAt: 1796700000),
 ])
 let web = "\(basis)/website-relaunch"
+// Kontext je Session und zwei ungelesene Antworten.
+pr.gesehenBasis = 1796700000
+pr.zusatzSetzen(kontext: ["a1": 42, "a2": 76, "a3": 18, "a4": 93, "a5": 55, "b1": 31, "b2": 12], antwort: ["a1": 1796740000, "a5": 1796740000])
 pr.pinUmschalten("a3", pfad: web)
 pr.gruppeAnlegen(web)
 pr.benennt = nil
@@ -274,6 +277,7 @@ png(PanelAnsicht(s), 450, 1330, "knoepfe")
 s.aufgeklappt = ["4", "1", "2"]
 // Demo-Skills statt der Skills auf diesem Rechner: das Bild ist öffentlich.
 pr.skillsLesen = { _ in ["commit", "review-pr", "release-notes", "team:finish", "team:summary", "team:kimai", "docs:pdf", "code-review", "simplify"] }
+pr.favoriten = ["team:finish", "review-pr"]
 let menue = pr.menue(fuer: pr.sessions[0], pfad: web)
 png(Menue.vorschau(menue, offen: menue.first { $0.titel == "In Gruppe hinzufügen" }?.id).padding(12), 500, 300, "menue")
 png(Menue.vorschau(menue, offen: menue.first { $0.titel == "Skills" }?.id, nachOben: true).padding(12), 500, 300, "menue-skills")
@@ -283,8 +287,17 @@ pr.markiert = pr.aktive().dropFirst().first?.id
 png(UebersichtAnsicht(pr), 1100, 300, "aktiv")
 pr.ansicht = .projekte
 pr.offen = web
+// Ungesendeter Prompt: die Session zeigt „Entwurf“.
+pr.entwuerfe = ["a4": "Tabelle nach Datum sortieren"]
 png(UebersichtAnsicht(pr), 1100, 420, "projekt")
+pr.entwuerfe = [:]
 pr.markiert = nil
+// Mehrfachauswahl: zwei Sessions gewählt, Rechtsklick zeigt das Menü für beide.
+pr.auswahl = ["a2", "a5"]
+png(UebersichtAnsicht(pr), 1100, 420, "auswahl")
+let mehr = pr.menueAuswahl()
+png(Menue.vorschau(mehr, offen: mehr.first { $0.titel == "Skills" }?.id).padding(12), 500, 300, "menue-auswahl")
+pr.auswahl = []
 // Neue Session in einer Gruppe: erst benennen, der Gruppenname steht mit Bindestrich schon im Feld.
 if let g = pr.gruppen[web]?.first {
     pr.entwurfBeginnen(web, gruppe: g.id)
@@ -310,6 +323,10 @@ if let g = ps.gruppen[web]?.first {
     ps.legen("a1", inGruppe: g.id, pfad: web)
 }
 ps.offen = web
+// Reiter „Resume“: beendete Sessions des Projekts zum Fortsetzen.
+ps.imProjekt = .resume
+png(UebersichtAnsicht(ps), 1100, 260, "resume")
+ps.imProjekt = .alle
 MainActor.assumeIsolated {
     let su = Suche(ps)
     su.zuletzt = ["a3", "e2", "b2"]
@@ -319,6 +336,7 @@ MainActor.assumeIsolated {
     sucheBild("suche-leer")
     ps.ausblenden("e2")
     ps.ausblenden("a5")
+    su.mitAusgeblendeten = true
     su.text = "log"
     su.wahl = 1
     sucheBild("suche-text")
@@ -349,6 +367,18 @@ MainActor.assumeIsolated {
     precondition(su.abschnitte().map(\.titel) == ["Wartet", "Zuletzt", "Arbeitet", "Ausgeblendet"])
     su.nehmen(su.flach().firstIndex { $0.id == "a:e2" } ?? -1)
     precondition(!ps.ausgeblendet.contains("e2") && ps.ausgeblendet.contains("a5"), "Wieder einblenden")
+    // Ohne Schalter keine ausgeblendeten Sessions. Tippfehler per Levenshtein-Abstand.
+    su.mitAusgeblendeten = false
+    su.text = "log"
+    precondition(!su.abschnitte().map(\.titel).contains("Ausgeblendet"), "Schalter aus")
+    su.text = ""
+    precondition(!su.abschnitte().map(\.titel).contains("Ausgeblendet"), "Schalter aus, Leerliste")
+    su.mitAusgeblendeten = true
+    precondition(erster("kommnetare") == "e1", "Vertauschung")
+    precondition(erster("websiet") == web, "Tippfehler im Projektnamen")
+    precondition(erster("mobil-ap") == mob, "Tippfehler mit Bindestrich \(erster("mobil-ap"))")
+    precondition(erster("xyzq") == "-", "kein Treffer bei zu vielen Fehlern")
+    precondition(!Suche.tippfehler("log", ["blog"]), "kurze Wörter ohne Tippfehler")
 
     // Tasten und Aktionen ohne Fenster: Cmd+K öffnet, Cmd+2 öffnet den zweiten Treffer, Gruppe klappt auf.
     var geoeffnet = ""
@@ -370,7 +400,7 @@ MainActor.assumeIsolated {
     su.text = "mobile"
     su.nehmen(0)
     precondition(geoeffnet == "p:" + mob, "Projekt öffnen")
-    print("Suche-Selbsttest 14/14 grün")
+    print("Suche-Selbsttest 20/20 grün")
 }
 
 // MARK: - Rückfragen: Freigabe, Auswahlfrage, Mehrfachauswahl, Plan (erfundene Daten)
@@ -504,81 +534,10 @@ MainActor.assumeIsolated {
         }, 1500, 900, "rueckfrage-fenster")
 }
 
-// MARK: - Logo: schwarze Wolke, aus der viele verschieden gekrümmte Pfeile in alle Richtungen laufen.
-
-struct Zufall {
-    var s: UInt64
-    mutating func naechste() -> Double {
-        s = s &* 6364136223846793005 &+ 1442695040888963407
-        return Double((s >> 33) % 100000) / 100000
-    }
-    mutating func zwischen(_ a: Double, _ b: Double) -> Double { a + (b - a) * naechste() }
-}
+// MARK: - Logo: Zeichnung liegt in Kern (Logo.swift), hier nur das App-Icon als PNG.
 
 func logo(_ kante: Int, _ pfad: String) {
-    let n = CGFloat(kante)
-    guard let rep = NSBitmapImageRep(
-        bitmapDataPlanes: nil, pixelsWide: kante, pixelsHigh: kante, bitsPerSample: 8, samplesPerPixel: 4,
-        hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0),
-        let g = NSGraphicsContext(bitmapImageRep: rep)?.cgContext else { return }
-    g.scaleBy(x: n / 1024, y: n / 1024)
-
-    // Weiße Kachel mit runden Ecken, wie ein macOS-Icon.
-    g.addPath(CGPath(roundedRect: CGRect(x: 62, y: 62, width: 900, height: 900), cornerWidth: 200, cornerHeight: 200, transform: nil))
-    g.setFillColor(CGColor(gray: 1, alpha: 1))
-    g.fillPath()
-
-    let mitte = CGPoint(x: 512, y: 512)
-    var z = Zufall(s: 20261209)
-    g.setStrokeColor(CGColor(gray: 0, alpha: 1))
-    g.setFillColor(CGColor(gray: 0, alpha: 1))
-    g.setLineCap(.round)
-    g.setLineJoin(.round)
-
-    // 18 Pfeile: jeder mit eigener Länge, eigener Krümmung und eigenem Schwung.
-    let zahl = 18
-    for i in 0..<zahl {
-        let winkel = (Double(i) + z.zwischen(-0.3, 0.3)) / Double(zahl) * 2 * .pi
-        let richtung = CGPoint(x: cos(winkel), y: sin(winkel))
-        let quer = CGPoint(x: -richtung.y, y: richtung.x)
-        let start = CGPoint(x: mitte.x + richtung.x * 150, y: mitte.y + richtung.y * 90)
-        let laenge = z.zwischen(250, 335)
-        let dreh = z.zwischen(-0.5, 0.5)
-        let ende = CGPoint(
-            x: mitte.x + cos(winkel + dreh) * (laenge + 60), y: mitte.y + sin(winkel + dreh) * (laenge + 20))
-        let vorz: Double = z.naechste() < 0.5 ? -1 : 1
-        let a1 = z.zwischen(70, 190) * vorz
-        let a2 = z.zwischen(60, 200) * -vorz * (z.naechste() < 0.25 ? -1 : 1)
-        let t1 = z.zwischen(0.25, 0.45), t2 = z.zwischen(0.6, 0.85)
-        func punkt(_ t: Double, _ a: Double) -> CGPoint {
-            CGPoint(
-                x: start.x + (ende.x - start.x) * t + quer.x * a,
-                y: start.y + (ende.y - start.y) * t + quer.y * a)
-        }
-        let c1 = punkt(t1, a1), c2 = punkt(t2, a2)
-        g.setLineWidth(z.zwischen(9, 12))
-        g.move(to: start)
-        g.addCurve(to: ende, control1: c1, control2: c2)
-        g.strokePath()
-
-        let tang = atan2(ende.y - c2.y, ende.x - c2.x)
-        let gross = z.zwischen(40, 52), breit = z.zwischen(0.42, 0.55)
-        let spitze = CGPoint(x: ende.x + cos(tang) * gross * 0.45, y: ende.y + sin(tang) * gross * 0.45)
-        g.move(to: spitze)
-        g.addLine(to: CGPoint(x: spitze.x - cos(tang - breit) * gross, y: spitze.y - sin(tang - breit) * gross))
-        g.addLine(to: CGPoint(x: spitze.x - cos(tang) * gross * 0.55, y: spitze.y - sin(tang) * gross * 0.55))
-        g.addLine(to: CGPoint(x: spitze.x - cos(tang + breit) * gross, y: spitze.y - sin(tang + breit) * gross))
-        g.closePath()
-        g.fillPath()
-    }
-
-    // Wolke aus überlappenden Kreisen, liegt über den Pfeilanfängen.
-    let kreise: [(CGFloat, CGFloat, CGFloat)] = [
-        (400, 540, 92), (492, 578, 112), (598, 556, 98), (668, 500, 76), (352, 478, 74),
-        (430, 452, 88), (540, 438, 98), (636, 452, 80), (512, 505, 120),
-    ]
-    for (x, y, r) in kreise { g.fillEllipse(in: CGRect(x: x - r, y: y - r, width: 2 * r, height: 2 * r)) }
-
+    guard let rep = Logo.bitmap(kante, kachel: true) else { return }
     try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: pfad))
     print(pfad)
 }
@@ -885,6 +844,96 @@ do {
     pruef(Auswahl.einpassen(NSRect(x: 10, y: 10, width: 230, height: 2000), in: schirm).height == 875, "höchstens so hoch wie der Bildschirm")
     pruef(Auswahl.einpassen(NSRect(x: 10, y: 100, width: 230, height: 300), in: schirm) == NSRect(x: 10, y: 100, width: 230, height: 300), "passt schon")
     print("Selbsttest Skills \(geprueft)/\(geprueft) grün")
+}
+do {
+    var geprueft = 0
+    func pruef(_ ok: Bool, _ was: String) { precondition(ok, "Übersicht: " + was); geprueft += 1 }
+    // Letzte Antwort: der Zeitstempel der letzten Zeile von Claude, abgeschnittene erste Zeile zählt nicht.
+    let verlauf = [
+        #"ant","timestamp":"2026-12-09T08:00:00.000Z"}"#,
+        #"{"type":"assistant","timestamp":"2026-12-09T09:00:00.000Z","message":{"content":"a"}}"#,
+        #"{"type":"user","timestamp":"2026-12-09T09:05:00.000Z","message":{"content":"type assistant"}}"#,
+    ].joined(separator: "\n")
+    pruef(SessionZusatz.letzteAntwort(Data(verlauf.utf8)) == 1796806800, "letzte Antwort \(SessionZusatz.letzteAntwort(Data(verlauf.utf8)) ?? -1)")
+    pruef(SessionZusatz.letzteAntwort(Data(#"{"type":"user","timestamp":"2026-12-09T09:05:00Z"}"#.utf8)) == nil, "ohne Antwort")
+    pruef(SessionZusatz.prozent(Data(#"{"context_window":{"used_percentage":38,"remaining_percentage":62}}"#.utf8)) == 38, "Kontext")
+    pruef(SessionZusatz.prozent(Data(#"{"model":{}}"#.utf8)) == nil, "ohne Kontext")
+    // Favoriten stehen oben, ein umgeschalteter Stern sortiert sofort um.
+    let punkte = ["a", "b", "c", "d"].map { n in MenuePunkt(n, favorit: n == "c") {} }
+    pruef(Menue.reihenfolge(punkte) == ["c", "a", "b", "d"], "Favorit oben")
+    pruef(Menue.reihenfolge(punkte, sterne: ["d": true, "c": false]) == ["d", "a", "b", "c"], "Stern umgeschaltet")
+    // Auswahl: Cmd+Klick nimmt dazu und heraus, Shift+Klick nimmt den Bereich.
+    let pt = Projekte(reihenfolge: [web])
+    pt.setzen(pr.sessions.filter { $0.cwd == web })
+    pt.offen = web
+    let folge = pt.sichtbareFolge().map(\.id)
+    pt.auswaehlen(folge[0], bereich: false)
+    pt.auswaehlen(folge[3], bereich: true)
+    pruef(pt.auswahl.count == 4, "Bereich \(pt.auswahl)")
+    pt.auswaehlen(folge[1], bereich: false)
+    pruef(pt.auswahl.count == 3 && !pt.auswahl.contains(folge[1]), "Cmd+Klick nimmt heraus")
+    // Mehrfachmenü: nur Skills, die alle gewählten Sessions kennen.
+    pt.skillsLesen = { s in s.id == folge[0] ? ["commit", "team:finish", "lint"] : ["team:finish", "commit"] }
+    let m = pt.menueAuswahl()
+    pruef(m.first { $0.titel == "Skills" }?.unter?.map(\.titel) == ["commit", "team:finish"], "gemeinsame Skills")
+    pruef(m.contains { $0.titel == "In Gruppe hinzufügen" } && m.last?.titel == "Aus der Liste entfernen", "Punkte \(m.map(\.titel))")
+    pruef(pt.taste(53) && pt.auswahl.isEmpty, "Esc leert die Auswahl")
+    // Shift+Klick ohne Anker beginnt bei der geklickten Session, nie bei der Tastatur-Markierung.
+    pt.markiert = folge[4]
+    pt.auswaehlen(folge[1], bereich: true)
+    pruef(pt.auswahl == [folge[1]], "Shift ohne Anker \(pt.auswahl)")
+    pt.auswaehlen(folge[3], bereich: true)
+    pruef(Set(pt.auswahl) == Set(folge[1...3]), "Bereich von oben nach unten \(pt.auswahl)")
+    pt.auswaehlen(folge[2], bereich: true)
+    pruef(Set(pt.auswahl) == Set(folge[1...2]), "neuer Bereich ersetzt den alten \(pt.auswahl)")
+    pt.auswahl = []
+    pt.auswaehlen(folge[0], bereich: true)
+    pruef(pt.auswahl == [folge[0]], "nach dem Leeren kein alter Anker \(pt.auswahl)")
+    pt.auswahl = []
+    // Neue Session in einer Gruppe: Gruppenname mit Leerzeichen und Bindestrich.
+    pt.gruppeAnlegen(web)
+    let g1 = pt.gruppen[web]![0].id
+    pt.gruppeAendern(g1, pfad: web) { $0.name = "e4" }
+    pt.entwurfBeginnen(web, gruppe: g1)
+    pruef(pt.entwurfText == "e4 - ", "Vorgabe \(pt.entwurfText)")
+    pt.entwurfAbbrechen()
+    pt.gruppen[web] = nil
+    // Reiter Resume: beendete Sessions, auch aus Gruppen.
+    pt.imProjekt = .resume
+    pruef(pt.sichtbareFolge().allSatisfy(\.beendet), "Resume nur beendete")
+    pt.imProjekt = .alle
+    // Abgebrochener Zug: nach dem Loslassen ohne Ablegen gilt wieder der Stand vor dem Zug.
+    pt.gruppeAnlegen(web)
+    let gz = pt.gruppen[web]![0].id
+    pt.zugBeginnen("a1")
+    pt.legen("a1", inGruppe: gz, pfad: web)
+    let t0 = Date()
+    pt.ziehenAufraeumen(jetzt: t0)
+    pruef(pt.gruppeVon("a1", pfad: web) == gz, "während 1,5 s bleibt die Vorschau")
+    pt.ziehenAufraeumen(jetzt: t0.addingTimeInterval(2))
+    pruef(pt.gruppeVon("a1", pfad: web) == nil && pt.zieht == nil, "abgebrochener Zug zurückgesetzt")
+    pt.zugBeginnen("a1")
+    pt.legen("a1", inGruppe: gz, pfad: web)
+    pt.zugFertig()
+    pt.ziehenAufraeumen(jetzt: t0.addingTimeInterval(5))
+    pruef(pt.gruppeVon("a1", pfad: web) == gz, "abgelegter Zug bleibt")
+    pt.gruppeLoeschen(gz, pfad: web)
+    // Prompt-Entwurf: bleibt je Session, leerer Text löscht ihn.
+    pt.entwurfMerken("a1", text: "Halbfertiger Prompt", bilder: [:], zaehler: 0)
+    pruef(pt.entwuerfe["a1"] == "Halbfertiger Prompt", "Entwurf gemerkt")
+    pt.entwurfMerken("a1", text: "  ", bilder: [:], zaehler: 0)
+    pruef(pt.entwuerfe["a1"] == nil, "leerer Entwurf gelöscht")
+    // Ungelesen: neue Antwort nach dem letzten Öffnen, nicht während Claude arbeitet, nicht in offener Session.
+    pt.gesehenBasis = 100
+    pt.zusatzSetzen(kontext: [:], antwort: ["a1": 200, "a2": 200, "a5": 200, "a3": 50])
+    let s = Dictionary(uniqueKeysWithValues: pt.sessions.map { ($0.id, $0) })
+    pruef(pt.ungelesen(s["a1"]!) && !pt.ungelesen(s["a3"]!), "neue und alte Antwort")
+    pruef(!pt.ungelesen(s["a2"]!), "arbeitet zählt nicht")
+    pt.sichtbar = ["a5"]
+    pruef(!pt.ungelesen(s["a5"]!), "offene Session zählt nicht")
+    pt.gesehenSetzen("a1")
+    pruef(!pt.ungelesen(s["a1"]!), "nach dem Öffnen gelesen")
+    print("Selbsttest Übersicht \(geprueft)/\(geprueft) grün")
 }
 MainActor.assumeIsolated {
     let dz = DialogZustand()

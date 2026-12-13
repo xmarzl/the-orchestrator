@@ -38,7 +38,10 @@ public final class EingabeZustand: ObservableObject {
     var dateien: [String] = []
     var dateienOrdner = ""
 
-    static var verlaufPfad: String { "\(Sitzung.basis)/verlauf.json" }
+    // Probeläufe haben einen eigenen Verlauf: Pfeil hoch holt sonst echte Prompts aus der laufenden App.
+    static var verlaufPfad: String {
+        ProcessInfo.processInfo.environment["LEITSTAND_PROBE"] != nil ? NSTemporaryDirectory() + "leitstand-probe-verlauf.json" : "\(Sitzung.basis)/verlauf.json"
+    }
     static var bilderOrdner: String { "\(Sitzung.basis)/bilder" }
 
     public init() {
@@ -69,6 +72,13 @@ public final class EingabeZustand: ObservableObject {
     public func einfuegen() {
         fokus()
         feld?.paste(nil)
+    }
+
+    // Entwurf einer Session: Text und eingefügte Bilder, beim Wechsel gesichert und wieder geladen.
+    public var bildZustand: (pfade: [Int: String], zaehler: Int) { (bildPfade, bildZaehler) }
+    public func bilderLaden(_ pfade: [Int: String], zaehler: Int) {
+        bildPfade = pfade
+        bildZaehler = zaehler
     }
 
     public func bilderLeeren() {

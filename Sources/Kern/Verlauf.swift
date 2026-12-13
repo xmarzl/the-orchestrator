@@ -131,3 +131,49 @@ public enum Verlauf {
         return nil
     }
 }
+
+// Kontext in Prozent (Statusline-Payload der Session) und Zeit der letzten Antwort von Claude (Verlauf) je Session.
+public enum SessionZusatz {
+    public static func lesen(_ l: [AgentSession]) -> (kontext: [String: Int], antwort: [String: Double]) {
+        let heim = NSHomeDirectory()
+        var k: [String: Int] = [:], a: [String: Double] = [:]
+        for s in l {
+            if let d = FileManager.default.contents(atPath: "\(heim)/.claude/leitstand/\(s.id).lage.json"), let p = prozent(d) { k[s.id] = p }
+            if !s.beendet, let t = letzteAntwort(pfad: "\(heim)/.claude/projects/\(Verlauf.ordnerName(s.cwd))/\(s.id).jsonl") { a[s.id] = t }
+        }
+        return (k, a)
+    }
+
+    public static func prozent(_ d: Data) -> Int? {
+        guard let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+              let c = j["context_window"] as? [String: Any], let n = c["used_percentage"] as? NSNumber else { return nil }
+        return n.intValue
+    }
+
+    // Nur das Ende des Verlaufs lesen: die letzte Antwort steht dort.
+    static func letzteAntwort(pfad: String) -> Double? {
+        guard let h = FileHandle(forReadingAtPath: pfad) else { return nil }
+        defer { try? h.close() }
+        let ende = h.seekToEndOfFile()
+        h.seek(toFileOffset: ende > 65536 ? ende - 65536 : 0)
+        return letzteAntwort(h.readDataToEndOfFile())
+    }
+
+    public static func letzteAntwort(_ d: Data) -> Double? {
+        let marke = Data(#""type":"assistant""#.utf8)
+        for z in d.split(separator: UInt8(ascii: "\n")).reversed() where z.range(of: marke) != nil {
+            guard let j = try? JSONSerialization.jsonObject(with: Data(z)) as? [String: Any], j["type"] as? String == "assistant",
+                  let ts = j["timestamp"] as? String, let t = zeit(ts) else { continue }
+            return t
+        }
+        return nil
+    }
+
+    static func zeit(_ s: String) -> Double? {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let d = f.date(from: s) { return d.timeIntervalSince1970 }
+        f.formatOptions = [.withInternetDateTime]
+        return f.date(from: s)?.timeIntervalSince1970
+    }
+}

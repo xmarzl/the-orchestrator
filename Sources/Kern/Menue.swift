@@ -12,13 +12,19 @@ public struct MenuePunkt: Identifiable {
     public let gefahr: Bool
     public let unter: [MenuePunkt]?
     public let aktion: (() -> Void)?
+    // Stern rechts in der Zeile: nil = kein Stern. Favoriten stehen in ihrer Liste oben.
+    public let favorit: Bool?
+    public let favoritAendern: (() -> Void)?
 
-    public init(_ titel: String, symbol: String = "", gefahr: Bool = false, unter: [MenuePunkt]? = nil, aktion: (() -> Void)? = nil) {
+    public init(_ titel: String, symbol: String = "", gefahr: Bool = false, unter: [MenuePunkt]? = nil,
+                favorit: Bool? = nil, favoritAendern: (() -> Void)? = nil, aktion: (() -> Void)? = nil) {
         self.id = titel + symbol
         self.titel = titel
         self.symbol = symbol
         self.gefahr = gefahr
         self.unter = unter
+        self.favorit = favorit
+        self.favoritAendern = favoritAendern
         self.aktion = aktion
     }
 }
@@ -26,6 +32,7 @@ public struct MenuePunkt: Identifiable {
 final class MenueZustand: ObservableObject {
     @Published var hover: String? = nil
     @Published var offen: String? = nil
+    @Published var sterne: [String: Bool] = [:]   // im offenen Menü umgeschaltete Sterne
 }
 
 struct MenueAnsicht: View {
@@ -59,9 +66,16 @@ struct MenueAnsicht: View {
 
     static func hoehe(_ n: Int) -> CGFloat { CGFloat(max(1, n)) * (zeile + 2) + 10 }
 
+    static func stern(_ p: MenuePunkt, _ z: MenueZustand) -> Bool? { z.sterne[p.id] ?? p.favorit }
+
+    // Favoriten zuerst, sonst bleibt die Reihenfolge.
+    static func sortiert(_ l: [MenuePunkt], _ z: MenueZustand) -> [MenuePunkt] {
+        l.filter { stern($0, z) == true } + l.filter { stern($0, z) != true }
+    }
+
     func liste(_ l: [MenuePunkt], haupt: Bool) -> some View {
         VStack(spacing: 2) {
-            ForEach(l) { p in
+            ForEach(haupt ? l : MenueAnsicht.sortiert(l, z)) { p in
                 HStack(spacing: 9) {
                     if !p.symbol.isEmpty {
                         Image(systemName: p.symbol).font(.system(size: 12, weight: .semibold)).frame(width: 16)
@@ -69,6 +83,17 @@ struct MenueAnsicht: View {
                     Text(p.titel).font(.system(size: 13, weight: .semibold)).lineLimit(1)
                     Spacer(minLength: 8)
                     if p.unter != nil { Image(systemName: "chevron.right").font(.system(size: 10, weight: .bold)) }
+                    if let st = MenueAnsicht.stern(p, z) {
+                        Image(systemName: st ? "star.fill" : "star")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundColor(st ? Farbe.hex(0xE8A317) : Farbe.leise)
+                            .frame(width: 24, height: 24)
+                            .contentShape(Rectangle())
+                            .onTapGesture {
+                                z.sterne[p.id] = !st
+                                p.favoritAendern?()
+                            }
+                    }
                 }
                 .foregroundColor(p.gefahr ? Farbe.warn : Farbe.text)
                 .padding(.horizontal, 10).frame(height: MenueAnsicht.zeile)
@@ -110,6 +135,13 @@ struct MenueAnsicht: View {
 }
 
 public enum Menue {
+    // Reihenfolge einer Unterliste mit Sternen, wie das Menü sie zeigt (für den Selbsttest).
+    public static func reihenfolge(_ l: [MenuePunkt], sterne: [String: Bool] = [:]) -> [String] {
+        let z = MenueZustand()
+        z.sterne = sterne
+        return MenueAnsicht.sortiert(l, z).map(\.titel)
+    }
+
     public static func zeigen(_ punkte: [MenuePunkt]) {
         Auswahl.panelZeigen(
             AnyView(MenueAnsicht(punkte: punkte, z: MenueZustand(), nachOben: Auswahl.zeigerUnten())),
@@ -118,8 +150,13 @@ public enum Menue {
 
     // Nur für die Bildprüfung.
     public static func vorschau(_ punkte: [MenuePunkt], offen: String?, nachOben: Bool = false) -> AnyView {
+        vorschau(punkte, offen: offen, nachOben: nachOben, sterne: [:])
+    }
+
+    public static func vorschau(_ punkte: [MenuePunkt], offen: String?, nachOben: Bool, sterne: [String: Bool]) -> AnyView {
         let z = MenueZustand()
         z.offen = offen
+        z.sterne = sterne
         return AnyView(MenueAnsicht(punkte: punkte, z: z, nachOben: nachOben))
     }
 }

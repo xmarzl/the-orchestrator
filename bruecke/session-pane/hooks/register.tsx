@@ -86,7 +86,8 @@ const befehleMelden = async ($: EngineInterface) => {
   if (!(await $.fs.exists(`${await home($)}/.claude/leitstand`))) return
   const liste = (await $.command.list()).map(c => ({ name: c.name, beschreibung: c.description ?? '' }))
   const text = JSON.stringify(liste)
-  if (text === befehleGemeldet) return
+  // Auch neu schreiben, wenn die Datei fehlt (gelöscht oder aufgeräumt), sonst bliebe das Menü der App leer.
+  if (text === befehleGemeldet && (await $.fs.exists(await bruecke($, 'befehle.json')))) return
   befehleGemeldet = text
   await $.fs.write(await bruecke($, 'befehle.json'), text)
 }
@@ -97,8 +98,9 @@ let leit = false
 const modusMelden = async ($: EngineInterface) => {
   const { value } = await $.state.get({ plugin: 'engine', key: 'mode' } as const)
   const m = typeof value === 'string' ? value : ''
-  if (m === '' || m === modusGemeldet) return // beim Beenden meldet die Engine keinen Modus mehr
+  if (m === '') return // beim Beenden meldet die Engine keinen Modus mehr
   if (!(await $.fs.exists(`${await home($)}/.claude/leitstand`))) return
+  if (m === modusGemeldet && (await $.fs.exists(await bruecke($, 'modus')))) return
   modusGemeldet = m
   await $.fs.write(await bruecke($, 'modus'), m)
 }

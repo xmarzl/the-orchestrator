@@ -4,6 +4,7 @@ import AppKit
 // Schnellsuche (Cmd+K): Überlagerung im Fenster wie eine Befehlspalette, mittig oben.
 // Findet Projekte, laufende und beendete Sessions, Gruppen und ausgeblendete Sessions.
 // Ohne Suchtext: wartende Sessions, zuletzt geöffnete, arbeitende, dann die ausgeblendeten.
+// Ausgeblendete Sessions nur mit dem Schalter „Ausgeblendete“. Tippfehler findet sie per Levenshtein-Abstand.
 
 public struct Treffer: Identifiable {
     public enum Art {
@@ -38,6 +39,10 @@ public final class Suche: ObservableObject {
     @Published public var text = ""
     @Published public var wahl = 0
     @Published var hover: String? = nil
+    // Schalter in der Suche: ausgeblendete Sessions mitsuchen. Bleibt gespeichert.
+    @Published public var mitAusgeblendeten = false {
+        didSet { if p.speichern { UserDefaults.standard.set(mitAusgeblendeten, forKey: "sucheAusgeblendet") } }
+    }
     // Zuletzt geöffnete Sessions, neueste zuerst. Wird beim Öffnen der Suche gelesen.
     public var zuletzt: [String] = []
 
@@ -47,7 +52,10 @@ public final class Suche: ObservableObject {
     public var projektOeffnen: ((String) -> Void)?
     weak var feld: SucheText?
 
-    public init(_ p: Projekte) { self.p = p }
+    public init(_ p: Projekte) {
+        self.p = p
+        if p.speichern { mitAusgeblendeten = UserDefaults.standard.bool(forKey: "sucheAusgeblendet") }
+    }
 
     // MARK: Öffnen und Schließen
 
@@ -169,7 +177,7 @@ public final class Suche: ObservableObject {
                 einmal.append(s)
             }
         }
-        let versteckt = einmal.filter { p.ausgeblendet.contains($0.id) }.sorted { $0.startedAt > $1.startedAt }
+        let versteckt = mitAusgeblendeten ? einmal.filter { p.ausgeblendet.contains($0.id) }.sorted { $0.startedAt > $1.startedAt } : []
         let sichtbar = einmal.filter { !p.ausgeblendet.contains($0.id) }
         if woerter.isEmpty { return leerListe(sichtbar, versteckt) }
 
@@ -280,7 +288,46 @@ public final class Suche: ObservableObject {
         if w.contains(where: { $0.hasPrefix(wort) }) { return 75 }
         if f.contains(wort) { return 55 }
         if wort.count >= 2, wort.count <= 16, anfaenge(Array(wort), w.map(Array.init), ab: 0) { return 40 }
+        if tippfehler(wort, w + [f]) { return 30 }
         return 0
+    }
+
+    // Tippfehler: Levenshtein-Abstand (mit Vertauschung) zu einem Wort des Felds oder zu seinem Anfang gleicher Länge.
+    // Ab 4 Zeichen 1 Fehler, ab 7 Zeichen 2 Fehler.
+    public static func tippfehler(_ wort: String, _ feldWoerter: [String]) -> Bool {
+        let a = Array(wort)
+        guard a.count >= 4 else { return false }
+        let grenze = a.count >= 7 ? 2 : 1
+        for fw in feldWoerter {
+            let b = Array(fw)
+            guard abs(b.count - a.count) <= grenze || b.count > a.count else { continue }
+            if abstand(a, b, grenze) <= grenze { return true }
+            if b.count > a.count {
+                for n in max(1, a.count - grenze)...min(b.count, a.count + grenze) where abstand(a, Array(b[0..<n]), grenze) <= grenze { return true }
+            }
+        }
+        return false
+    }
+
+    static func abstand(_ a: [Character], _ b: [Character], _ grenze: Int) -> Int {
+        if abs(a.count - b.count) > grenze { return grenze + 1 }
+        if a.isEmpty || b.isEmpty { return max(a.count, b.count) }
+        var vorvor = [Int](repeating: 0, count: b.count + 1)
+        var vor = Array(0...b.count)
+        var jetzt = [Int](repeating: 0, count: b.count + 1)
+        for i in 1...a.count {
+            jetzt[0] = i
+            var kleinste = i
+            for j in 1...b.count {
+                let kosten = a[i - 1] == b[j - 1] ? 0 : 1
+                jetzt[j] = min(vor[j] + 1, jetzt[j - 1] + 1, vor[j - 1] + kosten)
+                if i > 1, j > 1, a[i - 1] == b[j - 2], a[i - 2] == b[j - 1] { jetzt[j] = min(jetzt[j], vorvor[j - 2] + 1) }
+                kleinste = min(kleinste, jetzt[j])
+            }
+            if kleinste > grenze { return grenze + 1 }
+            (vorvor, vor, jetzt) = (vor, jetzt, vorvor)
+        }
+        return vor[b.count]
     }
 
     static func anfaenge(_ t: [Character], _ w: [[Character]], ab: Int) -> Bool {
@@ -334,6 +381,7 @@ public struct SucheAnsicht: View {
             HStack(spacing: 10) {
                 Image(systemName: "magnifyingglass").font(.system(size: 16, weight: .bold)).foregroundColor(Farbe.leise)
                 SucheFeld(z: z).frame(height: 26)
+                AusgeblendetSchalter(z: z)
             }
             .padding(.horizontal, 16).frame(height: 56)
             Rectangle().fill(Farbe.linie).frame(height: 1)
@@ -465,6 +513,52 @@ public struct SucheAnsicht: View {
         .clipShape(Capsule())
         .contentShape(Capsule())
         .onTapGesture { z.einblenden(s) }
+    }
+}
+
+// Schalter rechts im Suchfeld: ausgeblendete Sessions mitsuchen.
+struct AusgeblendetSchalter: View {
+    @ObservedObject var z: Suche
+
+    var body: some View {
+        let an = z.mitAusgeblendeten
+        HStack(spacing: 6) {
+            Image(systemName: an ? "eye" : "eye.slash").font(.system(size: 11, weight: .bold))
+            Text("Ausgeblendete").font(.system(size: 12, weight: .bold))
+        }
+        .foregroundColor(an ? .white : Farbe.leise)
+        .padding(.horizontal, 10).frame(height: 26)
+        .background(an ? Farbe.hex(0x2F6FED) : Farbe.linie.opacity(0.6))
+        .clipShape(Capsule())
+        .contentShape(Capsule())
+        .onTapGesture {
+            z.mitAusgeblendeten.toggle()
+            z.wahl = 0
+            z.fokus()
+        }
+    }
+}
+
+// Suchleiste oben in der Kopfleiste. Klick oder Cmd+K öffnet die Suche darunter.
+public struct SuchLeiste: View {
+    let oeffnen: () -> Void
+
+    public init(_ oeffnen: @escaping () -> Void) { self.oeffnen = oeffnen }
+
+    public var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass").font(.system(size: 13, weight: .bold))
+            Text("Suchen").font(.system(size: 13, weight: .semibold))
+            Spacer(minLength: 8)
+            Text("⌘K").font(.system(size: 11, weight: .bold, design: .monospaced))
+        }
+        .foregroundColor(Farbe.leise)
+        .padding(.horizontal, 12).frame(width: 280, height: 32)
+        .background(Farbe.karte)
+        .clipShape(RoundedRectangle(cornerRadius: 9))
+        .overlay(RoundedRectangle(cornerRadius: 9).stroke(Farbe.linie))
+        .contentShape(Rectangle())
+        .onTapGesture(perform: oeffnen)
     }
 }
 

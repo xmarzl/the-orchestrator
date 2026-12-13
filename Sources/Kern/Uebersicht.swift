@@ -65,8 +65,32 @@ public final class Projekte: ObservableObject {
     @Published public var ansicht: Ansicht = .projekte
     // Markierte Session: die zuletzt offene, Pfeiltasten wandern weiter, Enter öffnet.
     @Published public var markiert: String? = nil
-    // Reiter im Projekt: alle Sessions oder nur die, die warten oder arbeiten.
-    @Published public var nurAktivImProjekt = false
+    // Reiter im Projekt: alle Sessions, nur die wartenden und arbeitenden, oder beendete zum Fortsetzen.
+    public enum ProjektReiter: String { case alle, aktiv, resume }
+    @Published public var imProjekt: ProjektReiter = .alle
+    public var nurAktivImProjekt: Bool {
+        get { imProjekt == .aktiv }
+        set { imProjekt = newValue ? .aktiv : .alle }
+    }
+
+    // Mehrfachauswahl: Cmd+Klick nimmt eine Session dazu oder heraus, Shift+Klick einen Bereich. Esc leert sie.
+    // Der Anker ist die zuletzt per Cmd+Klick gewählte Session. Shift+Klick wählt von ihm bis zur geklickten, dazu die Basis.
+    @Published public var auswahl: [String] = [] { didSet { if auswahl.isEmpty { auswahlAnker = nil; auswahlBasis = [] } } }
+    var auswahlAnker: String? = nil
+    var auswahlBasis: [String] = []
+    // Skill-Favoriten: stehen im Skills-Menü oben.
+    @Published public var favoriten: [String] = []
+    // Ungesendeter Prompt je Session. Bleibt beim Wechsel in die Übersicht, dort steht dann „Entwurf“.
+    @Published public var entwuerfe: [String: String] = [:]
+    public var entwurfBilder: [String: (pfade: [Int: String], zaehler: Int)] = [:]
+    // Kontext in Prozent und Zeit der letzten Antwort je Session.
+    @Published public var kontext: [String: Int] = [:]
+    @Published public var antwort: [String: Double] = [:]
+    // Wann eine Session zuletzt offen war. Neuere Antwort = Punkt „ungelesen“.
+    @Published public var gesehen: [String: Double] = [:]
+    public var gesehenBasis = Date().timeIntervalSince1970
+    // Sessions, die gerade in einem Fenster offen sind: dort gibt es nichts Ungelesenes.
+    @Published public var sichtbar: Set<String> = []
 
     public enum Ansicht: String { case projekte, aktiv }
 
@@ -84,7 +108,7 @@ public final class Projekte: ObservableObject {
         nurAktivImProjekt = false
         if let gruppe { gruppeAendern(gruppe, pfad: pfad) { $0.zu = false } }
         let name = gruppe.flatMap { g in gruppen[pfad]?.first { $0.id == g }?.name } ?? ""
-        entwurfVorgabe = name.isEmpty ? "" : name + "-"
+        entwurfVorgabe = name.isEmpty ? "" : name + " - "
         entwurfText = entwurfVorgabe
         entwurfGruppe = gruppe
         entwurfPfad = pfad
@@ -143,6 +167,7 @@ public final class Projekte: ObservableObject {
         umbenennen?(s, neu)
     }
     public var ordnerWaehlen: (() -> Void)?
+    public var sucheOeffnen: (() -> Void)?
 
     let speichern: Bool
 
@@ -155,6 +180,70 @@ public final class Projekte: ObservableObject {
         angepinnt = (d.dictionary(forKey: "sessionAngepinnt") as? [String: [String]]) ?? [:]
         ausgeblendet = Set(d.stringArray(forKey: "sessionAusgeblendet") ?? [])
         if let roh = d.data(forKey: "sessionGruppen"), let g = try? JSONDecoder().decode([String: [Gruppe]].self, from: roh) { gruppen = g }
+        favoriten = d.stringArray(forKey: "skillFavoriten") ?? []
+        entwuerfe = (d.dictionary(forKey: "promptEntwuerfe") as? [String: String]) ?? [:]
+        gesehen = (d.dictionary(forKey: "sessionGesehen") as? [String: Double]) ?? [:]
+        if d.double(forKey: "sessionGesehenBasis") > 0 { gesehenBasis = d.double(forKey: "sessionGesehenBasis") } else { d.set(gesehenBasis, forKey: "sessionGesehenBasis") }
+    }
+
+    // MARK: Auswahl, Favoriten, Ungelesen
+
+    public func auswaehlen(_ id: String, bereich: Bool) {
+        let folge = sichtbareFolge().map(\.id)
+        markiert = id
+        if bereich, let a = auswahlAnker, let i = folge.firstIndex(of: a), let j = folge.firstIndex(of: id) {
+            // Wie im Finder: der Bereich ersetzt den vorigen Bereich, der Anker bleibt stehen.
+            auswahl = auswahlBasis + folge[min(i, j)...max(i, j)].filter { !auswahlBasis.contains($0) }
+            return
+        }
+        // Cmd+Klick nimmt dazu oder heraus. Shift+Klick ohne Anker beginnt die Auswahl.
+        if !auswahl.contains(id) { auswahl.append(id) } else if !bereich { auswahl.removeAll { $0 == id } }
+        auswahlAnker = auswahl.isEmpty ? nil : id
+        auswahlBasis = auswahl
+    }
+
+    public func entwurfMerken(_ id: String, text: String, bilder: [Int: String], zaehler: Int) {
+        if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            guard entwuerfe[id] != nil else { return }
+            entwuerfe[id] = nil
+            entwurfBilder[id] = nil
+        } else {
+            guard entwuerfe[id] != text || !bilder.isEmpty else { return }
+            entwuerfe[id] = text
+            entwurfBilder[id] = bilder.isEmpty ? nil : (bilder, zaehler)
+        }
+        if speichern { UserDefaults.standard.set(entwuerfe, forKey: "promptEntwuerfe") }
+    }
+
+    public func favoritUmschalten(_ n: String) {
+        if let i = favoriten.firstIndex(of: n) { favoriten.remove(at: i) } else { favoriten.append(n) }
+        if speichern { UserDefaults.standard.set(favoriten, forKey: "skillFavoriten") }
+    }
+
+    // Skills als Menüpunkte mit Stern. Klick startet den Skill.
+    func skillPunkte(_ skills: [String], _ starten: @escaping (String) -> Void) -> [MenuePunkt] {
+        skills.map { n in
+            MenuePunkt(n, favorit: favoriten.contains(n), favoritAendern: { [weak self] in self?.favoritUmschalten(n) }) { starten(n) }
+        }
+    }
+
+    public func zusatzSetzen(kontext k: [String: Int], antwort a: [String: Double]) {
+        if k != kontext { kontext = k }
+        if a != antwort { antwort = a }
+    }
+
+    // Ungelesen: Claude hat geantwortet, nachdem die Session zuletzt offen war. Arbeitet sie noch, zählt es nicht.
+    public func ungelesen(_ s: AgentSession) -> Bool {
+        guard !s.arbeitet, !s.beendet, !sichtbar.contains(s.id), let a = antwort[s.id] else { return false }
+        return a > (gesehen[s.id] ?? gesehenBasis) + 1
+    }
+
+    public func gesehenSetzen(_ id: String) {
+        let jetzt = Date().timeIntervalSince1970
+        gesehen[id] = jetzt
+        guard speichern else { return }
+        gesehen = gesehen.filter { $0.value > jetzt - 30 * 86400 }
+        UserDefaults.standard.set(gesehen, forKey: "sessionGesehen")
     }
 
     func sichern() {
@@ -229,7 +318,7 @@ public final class Projekte: ObservableObject {
         return auto.filter { platz[$0.id] == nil } + auto.filter { platz[$0.id] != nil }.sorted { platz[$0.id]! < platz[$1.id]! }
     }
 
-    func gruppeVon(_ id: String, pfad: String) -> String? {
+    public func gruppeVon(_ id: String, pfad: String) -> String? {
         (gruppen[pfad] ?? []).first { $0.sessions.contains(id) }?.id
     }
 
@@ -284,10 +373,16 @@ public final class Projekte: ObservableObject {
 
     public func aktive(in pfad: String) -> [AgentSession] { alle(in: pfad).filter { $0.wartet || $0.arbeitet } }
 
+    // Reiter „Resume“: alle beendeten Sessions des Projekts, auch aus Gruppen. Neueste zuerst.
+    public func fortsetzbar(in pfad: String) -> [AgentSession] {
+        Array(sessions.filter { $0.cwd == pfad && $0.beendet && !ausgeblendet.contains($0.id) }.sorted { $0.startedAt > $1.startedAt }.prefix(60))
+    }
+
     // Sessions in der Reihenfolge, in der sie auf dem Bildschirm stehen. Pfeiltasten folgen ihr.
     public func sichtbareFolge() -> [AgentSession] {
         guard let pfad = offen else { return ansicht == .aktiv ? aktive() : [] }
-        if nurAktivImProjekt { return aktive(in: pfad) }
+        if imProjekt == .aktiv { return aktive(in: pfad) }
+        if imProjekt == .resume { return fortsetzbar(in: pfad) }
         var l = gepinnt(in: pfad)
         for g in gruppen[pfad] ?? [] where !g.zu { l += inGruppe(g, pfad: pfad) }
         l += lose(in: pfad)
@@ -309,6 +404,10 @@ public final class Projekte: ObservableObject {
             guard let m = markiert, let s = folge.first(where: { $0.id == m }) else { return false }
             sessionOeffnen?(s)
             return true
+        case 53:
+            guard !auswahl.isEmpty else { return false }
+            auswahl = []
+            return true
         default:
             return false
         }
@@ -328,15 +427,95 @@ public final class Projekte: ObservableObject {
 
     public func istGepinnt(_ id: String, pfad: String) -> Bool { (angepinnt[pfad] ?? []).contains(id) }
 
+    // Ziehen verschiebt schon beim Überfahren. Stand vor dem Zug, damit ein abgebrochener Zug nichts verändert.
+    var zugStart: (gruppen: [String: [Gruppe]], folge: [String: [String]])? = nil
+    var losSeit: Date? = nil
+
+    public func zugBeginnen(_ id: String) {
+        zieht = id
+        zugStart = (gruppen, sessionFolge)
+        losSeit = nil
+    }
+
+    // Abgelegt: die neue Stelle gilt.
+    public func zugFertig() {
+        zieht = nil
+        ablage = nil
+        zugStart = nil
+        losSeit = nil
+    }
+
     // Abgebrochenes Ziehen: SwiftUI meldet kein Ende, also nach dem Loslassen der Maustaste aufräumen.
-    public func ziehenAufraeumen() {
-        if (zieht != nil || ablage != nil), NSEvent.pressedMouseButtons == 0 {
-            zieht = nil
-            ablage = nil
+    // Ohne Ablegen gilt nach 1,5 s wieder der Stand vor dem Zug (ein kurzer Zug beim Klicken verschob sonst Sessions in fremde Gruppen).
+    public func ziehenAufraeumen(jetzt: Date = Date()) {
+        guard zieht != nil || ablage != nil, NSEvent.pressedMouseButtons == 0 else { losSeit = nil; return }
+        guard let seit = losSeit else { losSeit = jetzt; return }
+        guard jetzt.timeIntervalSince(seit) >= 1.5 else { return }
+        if let z = zugStart {
+            gruppen = z.gruppen
+            sessionFolge = z.folge
+            sichern()
         }
+        zieht = nil
+        ablage = nil
+        zugStart = nil
+        losSeit = nil
     }
 
     // Rechtsklick-Menü einer Session.
+    // Menü für mehrere gewählte Sessions: jede Aktion gilt für alle.
+    public func menueAuswahl() -> [MenuePunkt] {
+        let liste = auswahl.compactMap { id in sessions.first { $0.id == id } }
+        guard !liste.isEmpty else { return [] }
+        var punkte: [MenuePunkt] = []
+        // Skills, die alle gewählten Sessions kennen. Klick startet den Skill in jeder von ihnen.
+        let je = liste.map { Set(skillsLesen($0)) }
+        let gemeinsam = skillsLesen(liste[0]).filter { n in je.allSatisfy { $0.contains(n) } }
+        if !gemeinsam.isEmpty {
+            punkte.append(MenuePunkt("Skills", symbol: "sparkles", unter: skillPunkte(gemeinsam) { [weak self] n in
+                for s in liste { self?.skillStarten?(s, n) }
+                self?.auswahl = []
+            }))
+        }
+        // Gruppen gibt es je Projekt: nur wenn alle gewählten Sessions im selben Projekt liegen.
+        if Set(liste.map(\.cwd)).count == 1, let pfad = liste.first?.cwd {
+            var gruppenPunkte = [MenuePunkt("Neue Gruppe", symbol: "plus") { [weak self] in
+                guard let self else { return }
+                self.gruppeAnlegen(pfad)
+                if let g = self.gruppen[pfad]?.first { for s in liste { self.legen(s.id, inGruppe: g.id, pfad: pfad) } }
+                self.auswahl = []
+            }]
+            for g in gruppen[pfad] ?? [] {
+                gruppenPunkte.append(MenuePunkt(g.name.isEmpty ? "Gruppe" : g.name, symbol: "folder") { [weak self] in
+                    for s in liste { self?.legen(s.id, inGruppe: g.id, pfad: pfad) }
+                    self?.auswahl = []
+                })
+            }
+            punkte.append(MenuePunkt("In Gruppe hinzufügen", symbol: "folder.badge.plus", unter: gruppenPunkte))
+            if liste.contains(where: { gruppeVon($0.id, pfad: pfad) != nil }) {
+                punkte.append(MenuePunkt("Aus der Gruppe nehmen", symbol: "arrow.uturn.left") { [weak self] in
+                    for s in liste { self?.legen(s.id, inGruppe: nil, pfad: pfad) }
+                    self?.auswahl = []
+                })
+            }
+        }
+        let laufen = liste.filter { $0.kind == "background" }
+        if !laufen.isEmpty {
+            punkte.append(MenuePunkt("Beenden", symbol: "stop.circle") { [weak self] in
+                for s in laufen { self?.beenden?(s) }
+                self?.auswahl = []
+            })
+        }
+        punkte.append(MenuePunkt("Aus der Liste entfernen", symbol: "xmark.circle", gefahr: true) { [weak self] in
+            for s in liste {
+                if s.kind == "background" { self?.beenden?(s) }
+                self?.ausblenden(s.id)
+            }
+            self?.auswahl = []
+        })
+        return punkte
+    }
+
     public func menue(fuer s: AgentSession, pfad: String) -> [MenuePunkt] {
         let pin = istGepinnt(s.id, pfad: pfad)
         let gruppe = gruppeVon(s.id, pfad: pfad)
@@ -354,9 +533,7 @@ public final class Projekte: ObservableObject {
         // Skills der Session, auch aus Plugins. Klick startet den Skill in dieser Session.
         let skills = skillsLesen(s)
         if !skills.isEmpty {
-            punkte.append(MenuePunkt("Skills", symbol: "sparkles", unter: skills.map { n in
-                MenuePunkt(n, symbol: "") { [weak self] in self?.skillStarten?(s, n) }
-            }))
+            punkte.append(MenuePunkt("Skills", symbol: "sparkles", unter: skillPunkte(skills) { [weak self] n in self?.skillStarten?(s, n) }))
         }
         punkte += [
             MenuePunkt("Session-ID kopieren", symbol: "doc.on.doc") {
@@ -419,6 +596,7 @@ public struct UebersichtAnsicht: View {
 }
 
 struct PlusKnopf: View {
+    var hilfe = "Ordner hinzufügen"
     let aktion: () -> Void
     var body: some View {
         Image(systemName: "plus")
@@ -429,8 +607,108 @@ struct PlusKnopf: View {
             .clipShape(RoundedRectangle(cornerRadius: 8))
             .contentShape(Rectangle())
             .onTapGesture(perform: aktion)
-            .help("Ordner hinzufügen")
+            .help(hilfe)
     }
+}
+
+// Pfeil zurück: gleiche Größe wie Logo und Plus.
+struct PfeilKnopf: View {
+    let aktion: () -> Void
+    var body: some View {
+        Image(systemName: "arrow.left")
+            .font(.system(size: 14, weight: .bold))
+            .frame(width: 32, height: 32)
+            .background(Farbe.karte)
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Farbe.linie))
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .contentShape(Rectangle())
+            .onTapGesture(perform: aktion)
+            .help("Zurück")
+    }
+}
+
+// Kopf der Übersicht, überall gleich: links Logo oder Pfeil zurück, dann Plus und zwei Reiter. Rechts die Glühbirne.
+// Oben: „Projekte“ und „Aktiv“. Im Projekt: der Projektname und „Aktiv“.
+struct NavKopf: View {
+    @ObservedObject var p: Projekte
+
+    var body: some View {
+        HStack(spacing: 12) {
+            if let pfad = p.offen {
+                PfeilKnopf {
+                    p.auswahl = []
+                    p.offen = nil
+                }
+                PlusKnopf(hilfe: "Neue Session oder Gruppe") {
+                    Menue.zeigen([
+                        MenuePunkt("Neue Session", symbol: "plus.bubble") { p.entwurfBeginnen(pfad, gruppe: nil) },
+                        MenuePunkt("Neue Gruppe", symbol: "folder.badge.plus") { p.gruppeAnlegen(pfad) },
+                    ])
+                }
+                let l = p.aktive(in: pfad)
+                reiter(Projekte.name(pfad), an: p.imProjekt == .alle, zahl: nil, warten: false) { projektReiter(.alle) }
+                    .help(pfad)
+                reiter("Aktiv", an: p.imProjekt == .aktiv, zahl: l.count, warten: l.contains { $0.wartet }) { projektReiter(.aktiv) }
+                reiter("Resume", an: p.imProjekt == .resume, zahl: nil, warten: false) { projektReiter(.resume) }
+            } else {
+                LogoKachel()
+                PlusKnopf { p.ordnerWaehlen?() }
+                let l = p.aktive()
+                reiter("Projekte", an: p.ansicht == .projekte, zahl: nil, warten: false) { p.ansicht = .projekte }
+                reiter("Aktiv", an: p.ansicht == .aktiv, zahl: l.count, warten: l.contains { $0.wartet }) {
+                    p.ansicht = .aktiv
+                    if !(p.markiert.map { m in l.contains { $0.id == m } } ?? false) { p.markiert = l.first?.id }
+                }
+            }
+            Spacer(minLength: 12)
+            SuchLeiste { p.sucheOeffnen?() }
+            Spacer(minLength: 12)
+            Gluehbirne(p)
+        }
+        .padding(.horizontal, 24).padding(.top, 20).padding(.bottom, 16)
+    }
+
+    func projektReiter(_ r: Projekte.ProjektReiter) {
+        p.imProjekt = r
+        p.auswahl = []
+        let folge = p.sichtbareFolge()
+        if !(p.markiert.map { m in folge.contains { $0.id == m } } ?? false) { p.markiert = folge.first?.id }
+    }
+
+    // Reiter: fett und unterstrichen, wenn aktiv. Die Zahl zeigt wartende oder arbeitende Sessions.
+    func reiter(_ t: String, an: Bool, zahl: Int?, warten: Bool, _ aktion: @escaping () -> Void) -> some View {
+        HStack(spacing: 7) {
+            Text(t).font(.system(size: 22, weight: .bold)).foregroundColor(an ? Farbe.text : Farbe.leise).lineLimit(1)
+            if let zahl, zahl > 0 {
+                Text("\(zahl)").font(.system(size: 12, weight: .bold, design: .monospaced)).foregroundColor(.white)
+                    .padding(.horizontal, 7).frame(height: 20)
+                    .background(warten ? Status.wartet : Status.arbeitet)
+                    .clipShape(Capsule())
+            }
+        }
+        .padding(.horizontal, 4).frame(height: 38)
+        .overlay(Rectangle().fill(an ? Farbe.text : Color.clear).frame(height: 3), alignment: .bottom)
+        .contentShape(Rectangle())
+        .onTapGesture(perform: aktion)
+    }
+}
+
+// Kontext der Session als kleiner Balken mit Prozent, Farben wie in der Kopfleiste der Session.
+struct KontextBalken: View {
+    let prozent: Int
+    var body: some View {
+        HStack(spacing: 6) {
+            ZStack(alignment: .leading) {
+                Capsule().fill(Farbe.flaeche)
+                Capsule().fill(farbe).frame(width: 64 * CGFloat(min(100, max(0, prozent))) / 100)
+            }
+            .frame(width: 64, height: 6)
+            Text("\(prozent) %").font(.system(size: 11, weight: .semibold, design: .monospaced)).foregroundColor(Farbe.leise)
+                .frame(width: 42, alignment: .trailing)
+        }
+        .help("Kontext")
+    }
+    var farbe: Color { prozent >= 90 ? Farbe.warn : prozent >= 70 ? Farbe.balkenGelb : Farbe.balkenBlau }
 }
 
 // MARK: - Glühbirne: aus = alles ruhig, leuchtet = eine Session arbeitet, blinkt = eine Session wartet auf Antwort.
@@ -552,38 +830,9 @@ struct KartenAnsicht: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 12) {
-                PlusKnopf { p.ordnerWaehlen?() }
-                reiter("Projekte", .projekte, zahl: nil)
-                reiter("Aktiv", .aktiv, zahl: p.aktive().count)
-                Spacer()
-                Gluehbirne(p)
-            }
-            .padding(.horizontal, 24).padding(.top, 20).padding(.bottom, 16)
+            NavKopf(p: p)
 
             if p.ansicht == .aktiv { AktivAnsicht(p: p) } else { karten }
-        }
-    }
-
-    // Reiter im Stil der Hauptleiste: fett und unterstrichen, wenn aktiv.
-    func reiter(_ t: String, _ a: Projekte.Ansicht, zahl: Int?) -> some View {
-        let aktiv = p.ansicht == a
-        let warten = a == .aktiv && p.aktive().contains { $0.wartet }
-        return HStack(spacing: 7) {
-            Text(t).font(.system(size: 22, weight: .bold)).foregroundColor(aktiv ? Farbe.text : Farbe.leise)
-            if let zahl, zahl > 0 {
-                Text("\(zahl)").font(.system(size: 12, weight: .bold, design: .monospaced)).foregroundColor(.white)
-                    .padding(.horizontal, 7).frame(height: 20)
-                    .background(warten ? Status.wartet : Status.arbeitet)
-                    .clipShape(Capsule())
-            }
-        }
-        .padding(.horizontal, 4).frame(height: 38)
-        .overlay(Rectangle().fill(aktiv ? Farbe.text : Color.clear).frame(height: 3), alignment: .bottom)
-        .contentShape(Rectangle())
-        .onTapGesture {
-            p.ansicht = a
-            if a == .aktiv, !(p.markiert.map { m in p.aktive().contains { $0.id == m } } ?? false) { p.markiert = p.aktive().first?.id }
         }
     }
 
@@ -640,7 +889,7 @@ struct KartenAblage: DropDelegate {
     }
     func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
     func performDrop(info: DropInfo) -> Bool {
-        p.zieht = nil
+        p.zugFertig()
         return true
     }
 }
@@ -731,63 +980,22 @@ struct ProjektAnsicht: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 12) {
-                knopf("chevron.left", "Projekte") { p.offen = nil }
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(Projekte.name(pfad)).font(.system(size: 20, weight: .bold)).lineLimit(1)
-                    Text(Projekte.kurzPfad(pfad)).font(.system(size: 11, design: .monospaced)).foregroundColor(Farbe.leise)
-                        .lineLimit(1).truncationMode(.head)
-                }
-                reiter("Alle", false, p.alle(in: pfad)).padding(.leading, 10)
-                reiter("Aktiv", true, p.aktive(in: pfad))
-                Spacer()
-                Gluehbirne(p)
-                knopf("folder.badge.plus", "Gruppe") { p.gruppeAnlegen(pfad) }
-                HStack(spacing: 6) {
-                    Image(systemName: "plus").font(.system(size: 13, weight: .heavy))
-                    Text("Neue Session").font(.system(size: 13, weight: .bold))
-                }
-                .foregroundColor(Farbe.hex(0x0F4A1C))
-                .padding(.horizontal, 14).frame(height: 32)
-                .background(Farbe.hex(0x62C466))
-                .clipShape(RoundedRectangle(cornerRadius: 8))
-                .contentShape(Rectangle())
-                .onTapGesture { p.entwurfBeginnen(pfad, gruppe: nil) }
-            }
-            .padding(.horizontal, 24).padding(.top, 20).padding(.bottom, 16)
+            NavKopf(p: p)
 
             ScrollViewReader { leser in
             ScrollView(.vertical) {
                 VStack(spacing: 5) {
-                    if p.nurAktivImProjekt { nurAktiv } else { alleSessions }
+                    switch p.imProjekt {
+                    case .aktiv: nurAktiv
+                    case .resume: resume
+                    case .alle: alleSessions
+                    }
                 }
                 .padding(.horizontal, 24).padding(.bottom, 24)
             }
             .onAppear { if let m = p.markiert { leser.scrollTo(m) } }
             .onChange(of: p.markiert) { m in if let m { withAnimation(.easeInOut(duration: 0.15)) { leser.scrollTo(m) } } }
             }
-        }
-    }
-
-    // Reiter im Projekt: fett und unterstrichen, wenn aktiv. Die Zahl zeigt die Sessions im Reiter.
-    func reiter(_ t: String, _ aktivFilter: Bool, _ liste: [AgentSession]) -> some View {
-        let an = p.nurAktivImProjekt == aktivFilter
-        let farbe = !aktivFilter || liste.isEmpty ? Farbe.leise : liste.contains { $0.wartet } ? Status.wartet : Status.arbeitet
-        return HStack(spacing: 6) {
-            Text(t).font(.system(size: 15, weight: .bold)).foregroundColor(an ? Farbe.text : Farbe.leise)
-            Text("\(liste.count)").font(.system(size: 11, weight: .bold, design: .monospaced))
-                .foregroundColor(aktivFilter && !liste.isEmpty ? .white : Farbe.leise)
-                .padding(.horizontal, 7).frame(height: 18)
-                .background(aktivFilter && !liste.isEmpty ? farbe : Farbe.karte)
-                .clipShape(Capsule())
-        }
-        .padding(.horizontal, 3).frame(height: 32)
-        .overlay(Rectangle().fill(an ? Farbe.text : Color.clear).frame(height: 2), alignment: .bottom)
-        .contentShape(Rectangle())
-        .onTapGesture {
-            p.nurAktivImProjekt = aktivFilter
-            let folge = p.sichtbareFolge()
-            if !(p.markiert.map { m in folge.contains { $0.id == m } } ?? false) { p.markiert = folge.first?.id }
         }
     }
 
@@ -802,6 +1010,17 @@ struct ProjektAnsicht: View {
         ForEach(l) { s in SessionZeile(p: p, s: s, pfad: pfad, pin: p.istGepinnt(s.id, pfad: pfad), gruppeZeigen: true).id(s.id) }
     }
 
+    // Reiter „Resume“: beendete Sessions. Klick setzt die Session fort.
+    @ViewBuilder var resume: some View {
+        let l = p.fortsetzbar(in: pfad)
+        if l.isEmpty {
+            Text("Keine beendete Session")
+                .font(.system(size: 14, weight: .semibold)).foregroundColor(Farbe.leise)
+                .frame(maxWidth: .infinity).frame(height: 80)
+        }
+        ForEach(l) { s in SessionZeile(p: p, s: s, pfad: pfad, pin: p.istGepinnt(s.id, pfad: pfad), gruppeZeigen: true).id(s.id) }
+    }
+
     @ViewBuilder var alleSessions: some View {
                     if p.entwurfPfad == pfad, p.entwurfGruppe == nil { EntwurfZeile(p: p) }
                     ForEach(p.gepinnt(in: pfad)) { s in zeile(s, gruppe: nil, pin: true) }
@@ -809,7 +1028,7 @@ struct ProjektAnsicht: View {
                         let drin = p.inGruppe(g, pfad: pfad)
                         GruppenKopf(p: p, pfad: pfad, g: g, liste: drin)
                             .onDrag {
-                                p.zieht = Projekte.gruppenZug + g.id
+                                p.zugBeginnen(Projekte.gruppenZug + g.id)
                                 return NSItemProvider(object: (Projekte.gruppenZug + g.id) as NSString)
                             }
                             .onDrop(of: [UTType.text], delegate: GruppenAblage(gruppe: g.id, pfad: pfad, p: p))
@@ -851,23 +1070,10 @@ struct ProjektAnsicht: View {
         SessionZeile(p: p, s: s, pfad: pfad, pin: pin)
             .id(s.id)
             .onDrag {
-                p.zieht = s.id
+                p.zugBeginnen(s.id)
                 return NSItemProvider(object: s.id as NSString)
             }
             .onDrop(of: [UTType.text], delegate: SessionAblage(ziel: s.id, gruppe: gruppe, pin: pin, pfad: pfad, p: p))
-    }
-
-    func knopf(_ bild: String, _ text: String, _ aktion: @escaping () -> Void) -> some View {
-        HStack(spacing: 5) {
-            Image(systemName: bild).font(.system(size: 12, weight: .bold))
-            Text(text).font(.system(size: 13, weight: .semibold))
-        }
-        .padding(.horizontal, 12).frame(height: 32)
-        .background(Farbe.karte)
-        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Farbe.linie))
-        .clipShape(RoundedRectangle(cornerRadius: 8))
-        .contentShape(Rectangle())
-        .onTapGesture(perform: aktion)
     }
 }
 
@@ -958,8 +1164,11 @@ struct SessionZeile: View {
     var body: some View {
         let oben = p.hover == s.id
         let mark = p.markiert == s.id
+        let gewaehlt = p.auswahl.contains(s.id)
         HStack(spacing: 10) {
             RoundedRectangle(cornerRadius: 3).fill(Status.farbe(s)).frame(width: 6, height: 22)
+            if gewaehlt { Image(systemName: "checkmark.circle.fill").font(.system(size: 14)).foregroundColor(Farbe.hex(0x5B8DEF)) }
+            if p.ungelesen(s) { Circle().fill(Farbe.hex(0x2F6FED)).frame(width: 9, height: 9).help("Neue Antwort") }
             if pin { Image(systemName: "pin.fill").font(.system(size: 10)).foregroundColor(Farbe.leise) }
             if p.umbenennt == s.id {
                 FokusFeld(text: p.umbenennText, platzhalter: "Name der Session", allesMarkieren: true,
@@ -975,28 +1184,49 @@ struct SessionZeile: View {
             }
             Text(Zeit.wann(s.startedAt)).font(.system(size: 11)).foregroundColor(Farbe.leise).lineLimit(1)
             Spacer(minLength: 8)
+            if p.entwuerfe[s.id] != nil {
+                Text("Entwurf")
+                    .font(.system(size: 11, weight: .bold)).foregroundColor(.white)
+                    .padding(.horizontal, 8).padding(.vertical, 3)
+                    .background(Farbe.hex(0x2F6FED)).clipShape(Capsule())
+                    .help(p.entwuerfe[s.id] ?? "")
+            }
+            if let k = p.kontext[s.id] { KontextBalken(prozent: k) }
             Text(Status.text(s))
                 .font(.system(size: 11, weight: .bold))
                 .foregroundColor(s.wartet || s.arbeitet ? .white : Farbe.text)
                 .padding(.horizontal, 9).frame(height: 20)
                 .background(s.wartet ? Status.wartet : s.arbeitet ? Status.arbeitet : Status.ruhig.opacity(0.2))
                 .clipShape(Capsule())
+                .frame(width: 116, alignment: .trailing)   // gleiche Breite: die Kontextbalken stehen untereinander
             Image(systemName: "chevron.right").font(.system(size: 10, weight: .bold)).foregroundColor(Farbe.leise)
         }
         .padding(.horizontal, 10).padding(.vertical, 6)
-        .background(mark ? Farbe.hex(0xE8EFFD) : Farbe.karte)
+        .background(gewaehlt ? Farbe.hex(0xDCE6FB) : mark ? Farbe.hex(0xE8EFFD) : Farbe.karte)
         .overlay(
             RoundedRectangle(cornerRadius: 10)
-                .stroke(mark ? Farbe.hex(0x5B8DEF) : s.wartet ? Status.wartet : (oben ? Farbe.text.opacity(0.45) : Farbe.linie),
-                        lineWidth: mark || s.wartet || oben ? 2 : 1)
+                .stroke(mark || gewaehlt ? Farbe.hex(0x5B8DEF) : s.wartet ? Status.wartet : (oben ? Farbe.text.opacity(0.45) : Farbe.linie),
+                        lineWidth: mark || gewaehlt || s.wartet || oben ? 2 : 1)
         )
         .clipShape(RoundedRectangle(cornerRadius: 10))
         .contentShape(Rectangle())
-        .onTapGesture { if p.umbenennt != s.id { p.sessionOeffnen?(s) } }
+        .onTapGesture {
+            guard p.umbenennt != s.id else { return }
+            // Cmd+Klick wählt eine Session dazu, Shift+Klick einen Bereich. Einfacher Klick öffnet.
+            let f = NSEvent.modifierFlags
+            if f.contains(.command) || f.contains(.shift) { return p.auswaehlen(s.id, bereich: f.contains(.shift)) }
+            p.auswahl = []
+            p.sessionOeffnen?(s)
+        }
         .onHover { drin in p.hover = drin ? s.id : (p.hover == s.id ? nil : p.hover) }
         .opacity(p.zieht == s.id ? 0.45 : (s.beendet ? 0.7 : 1))
         .help(s.id)
-        .rechtsKlick { Menue.zeigen(p.menue(fuer: s, pfad: pfad)) }
+        .rechtsKlick {
+            // Rechtsklick auf eine gewählte Session: das Menü gilt für alle gewählten.
+            if p.auswahl.count > 1, p.auswahl.contains(s.id) { return Menue.zeigen(p.menueAuswahl()) }
+            p.auswahl = []
+            Menue.zeigen(p.menue(fuer: s, pfad: pfad))
+        }
     }
 }
 
@@ -1013,7 +1243,7 @@ struct SessionAblage: DropDelegate {
     }
     func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
     func performDrop(info: DropInfo) -> Bool {
-        p.zieht = nil
+        p.zugFertig()
         return true
     }
 }
@@ -1037,8 +1267,7 @@ struct GruppenAblage: DropDelegate {
         if let z = p.zieht, !z.hasPrefix(Projekte.gruppenZug), !p.istGepinnt(z, pfad: pfad) {
             withAnimation(.easeInOut(duration: 0.15)) { p.legen(z, inGruppe: gruppe, pfad: pfad) }
         }
-        p.zieht = nil
-        p.ablage = nil
+        p.zugFertig()
         return true
     }
 }
@@ -1052,8 +1281,7 @@ struct LoseAblage: DropDelegate {
     func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
     func performDrop(info: DropInfo) -> Bool {
         if let z = p.zieht, !z.hasPrefix(Projekte.gruppenZug) { withAnimation(.easeInOut(duration: 0.15)) { p.legen(z, inGruppe: nil, ansEnde: true, pfad: pfad) } }
-        p.zieht = nil
-        p.ablage = nil
+        p.zugFertig()
         return true
     }
 }

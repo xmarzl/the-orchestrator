@@ -259,7 +259,15 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
         // So bleibt Kopieren aus dem Terminal möglich, und Claudes eigene Eingabezeile bekommt nie Tasten.
         tastenWaechter = NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { [weak self] e in
             MainActor.assumeIsolated {
-                guard let s = self, e.window === s.fenster, s.inSession, !s.eingabeView.isHidden, !s.suche.offen, !s.einstellungen.offen, let t = s.terminal else { return e }
+                guard let s = self, e.window === s.fenster, s.inSession, !s.suche.offen, !s.einstellungen.offen, let t = s.terminal else { return e }
+                // Pfeil links, solange das eigene Feld noch fehlt: in den ersten Sekunden nach dem Öffnen oder bei leerer Eingabe Claudes.
+                // Claude öffnet sonst seine Agents-Ansicht. Die App geht stattdessen zurück zum Projekt.
+                if s.eingabeView.isHidden, s.fenster.firstResponder === t, e.keyCode == 123,
+                   e.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty, s.pfeilLinksAbfangen(t) {
+                    s.eingabe.zurueck?()
+                    return nil
+                }
+                guard !s.eingabeView.isHidden else { return e }
                 // Ebenso, wenn in einer Liste der Reiter markiert wurde: Zeichen gehen ins Eingabefeld, Cmd-Kürzel (Kopieren) bleiben.
                 let inListe = s.reiter.aktiv != .terminal && ((s.fenster.firstResponder as? NSView)?.isDescendant(of: s.reiterInhalt) ?? false)
                 guard s.fenster.firstResponder === t || (inListe && Fenster.istZeichen(e)) else { return e }
@@ -437,6 +445,8 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
     // MARK: Ansichten wechseln
 
     func zeigeUebersicht() {
+        entwurfSichern()
+        sitzungVerlassen()
         sitzung.aktivSpeichern()
         uebersichtEinhaengen(true)
         fenster.title = "The Orchestrator"
@@ -451,16 +461,32 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
         fenster.representedURL = URL(fileURLWithPath: o)
     }
 
-    // Skill aus dem Rechtsklick-Menü: Session öffnen, auf Claudes Eingabezeile warten, dann „/<skill>“ schicken.
+    // Skill aus dem Rechtsklick-Menü: läuft in der Session, ohne sie zu öffnen.
+    // Hintergrund-Sessions bekommen ein verstecktes Terminal (attach), beendete werden im Hintergrund fortgesetzt.
     func skillStarten(_ s: AgentSession, _ name: String) {
-        oeffnen(s)
-        skillSenden(s.id, "/" + name, rest: 60)
+        let text = "/" + name
+        if terminals[s.id] != nil { return skillSenden(s.id, text, rest: 60) }
+        switch s.kind {
+        case "background":
+            starten(key: s.id, ordner: s.cwd, befehl: "attach \(q(s.kurz))")
+            titel[s.id] = s.name.isEmpty ? Projekte.name(s.cwd) : s.name
+            terminals[s.id]?.isHidden = !(inSession && aktuell == s.id)
+            skillSenden(s.id, text, rest: 60)
+        case "beendet":
+            hintergrund(ordner: s.cwd, fortsetzen: s.id, titel: s.name, zeigen: false) { [weak self] id in self?.skillSenden(id, text, rest: 60) }
+        default:
+            // Session läuft in einem anderen Terminal: nur dort ist ihre Eingabe. Öffnen wie bisher.
+            oeffnen(s)
+            skillSenden(s.id, text, rest: 60)
+        }
     }
 
     func skillSenden(_ id: String, _ text: String, rest: Int) {
         guard rest > 0 else { return NSSound.beep() }
-        if aktuell == id, let t = terminal, let p = Fenster.puffer(t), Fenster.eingabeZeile(p) != nil {
-            return senden(text)
+        if let t = terminals[id], let p = Fenster.puffer(t), Fenster.eingabeZeile(p) != nil {
+            senden(text, an: t)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { App.sofortAbfragen() }
+            return
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
             MainActor.assumeIsolated { self?.skillSenden(id, text, rest: rest - 1) }
@@ -493,7 +519,25 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
         zeigeUebersicht()
     }
 
+    // Die offene Session gilt ab jetzt als gelesen. Neue Antworten danach zeigen den Punkt „ungelesen“.
+    func sitzungVerlassen() {
+        guard let k = aktuell, projekte.sichtbar.contains(k) else { return }
+        projekte.sichtbar.remove(k)
+        projekte.gesehenSetzen(k)
+    }
+
+    // Ungesendeten Prompt der offenen Session aufheben. Leeres Feld löscht den Entwurf.
+    func entwurfSichern() {
+        guard let k = aktuell, terminals[k] != nil else { return }
+        let b = eingabe.bildZustand
+        projekte.entwurfMerken(k, text: eingabe.text, bilder: b.pfade, zaehler: b.zaehler)
+    }
+
     func zeigeSession(_ key: String) {
+        if aktuell != key || !inSession { entwurfSichern() }
+        sitzungVerlassen()
+        projekte.sichtbar.insert(key)
+        projekte.gesehenSetzen(key)
         for (k, t) in terminals { t.isHidden = k != key }
         aktuell = key
         Suche.merken(key)
@@ -510,8 +554,8 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
         titelSetzen()
         eingabe.befehle = Befehle.ausDatei("\(Sitzung.basis)/\(sitzung.sessionID).befehle.json") ?? Befehle.fuer(eingabe.ordner)
         befehleStand = nil
-        eingabe.setzen("")
-        eingabe.bilderLeeren()
+        eingabe.setzen(projekte.entwuerfe[key] ?? "")
+        if let b = projekte.entwurfBilder[key] { eingabe.bilderLaden(b.pfade, zaehler: b.zaehler) } else { eingabe.bilderLeeren() }
         fussPruefen()
         tastaturZurueck()
     }
@@ -535,7 +579,8 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
         hintergrund(ordner: ordner, fortsetzen: nil, titel: name ?? Projekte.name(ordner), gruppe: gruppe, name: name)
     }
 
-    func hintergrund(ordner: String, fortsetzen id: String?, titel name: String, gruppe: String? = nil, name sessionName: String? = nil) {
+    func hintergrund(ordner: String, fortsetzen id: String?, titel name: String, gruppe: String? = nil, name sessionName: String? = nil,
+                     zeigen: Bool = true, danach: ((String) -> Void)? = nil) {
         DispatchQueue.global(qos: .userInitiated).async {
             let neu = ClaudeAufruf.hintergrund(ordner: ordner, fortsetzen: id, name: sessionName)
             DispatchQueue.main.async {
@@ -550,8 +595,10 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
                     if self.terminals[neu.voll] == nil {
                         self.starten(key: neu.voll, ordner: ordner, befehl: "attach \(self.q(neu.kurz))")
                         self.titel[neu.voll] = name
+                        if !zeigen { self.terminals[neu.voll]?.isHidden = true }
                     }
-                    self.zeigeSession(neu.voll)
+                    if zeigen { self.zeigeSession(neu.voll) }
+                    danach?(neu.voll)
                     App.sofortAbfragen()
                 }
             }
@@ -638,13 +685,19 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
     }
 
     // Text als Bracketed Paste an Claude, danach Enter. Bilder liegen schon in Claudes Eingabe (Ctrl+V beim Einfügen).
-    func senden(_ text: String) {
-        guard let t = terminal else { return }
+    func senden(_ text: String, an ziel: LocalProcessTerminalView? = nil) {
+        guard let t = ziel ?? terminal else { return }
         if !text.isEmpty {
             let paste = Fenster.puffer(t)?.bracketedPasteMode ?? true
             t.send(txt: paste ? "\u{1b}[200~" + text + "\u{1b}[201~" : text.replacingOccurrences(of: "\n", with: " "))
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { t.send(txt: "\r") }
+    }
+
+    func pfeilLinksAbfangen(_ t: LocalProcessTerminalView) -> Bool {
+        guard let p = Fenster.puffer(t), !Fenster.agentsAnsicht(p) else { return false }
+        if Fenster.leererPrompt(p) { return true }
+        return !eingabeGesehen && Date().timeIntervalSince(angezeigtSeit) < 6 && dialogKarte.isHidden
     }
 
     func fehltNochmal() -> Int {
@@ -660,6 +713,22 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
 
     // Claudes Eingabezeile: zwei waagrechte Linien, dazwischen eine Zeile mit „❯“ (keine nummerierte Auswahl).
     // Gibt die Zeile der oberen Linie zurück. nil = gerade ein Dialog (Freigabe, Frage, Auswahl): dann bleibt das Terminal bedienbar.
+    // Claudes Agents-Ansicht im Terminal (Liste aller Hintergrund-Sessions). Sie hat eine eigene ❯-Zeile, ist aber keine Eingabe.
+    static func agentsAnsicht(_ p: Terminal) -> Bool {
+        for r in max(0, p.rows - 6)..<p.rows {
+            let z = p.getLine(row: r)?.translateToString(trimRight: true) ?? ""
+            if z.contains("describe a task for a new session") || (z.contains("enter to return") && z.contains("space to reply")) { return true }
+        }
+        return false
+    }
+
+    // Claudes Eingabezeile ist da und leer. Pfeil links öffnet dann Claudes Agents-Ansicht.
+    static func leererPrompt(_ p: Terminal) -> Bool {
+        guard let r = eingabeZeile(p) else { return false }
+        let z = (p.getLine(row: r + 1)?.translateToString(trimRight: true) ?? "").trimmingCharacters(in: .whitespaces)
+        return z == "❯" || z == ">"
+    }
+
     static func eingabeZeile(_ p: Terminal) -> Int? {
         var raender: [Int] = []
         var r = p.rows - 1
@@ -670,7 +739,7 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
             }
             r -= 1
         }
-        guard raender.count == 2, raender[0] - raender[1] >= 2 else { return nil }
+        guard raender.count == 2, raender[0] - raender[1] >= 2, !agentsAnsicht(p) else { return nil }
         let zeile = (p.getLine(row: raender[1] + 1)?.translateToString(trimRight: true) ?? "").trimmingCharacters(in: .whitespaces)
         guard zeile.hasPrefix("❯") || zeile.hasPrefix(">") else { return nil }
         let rest = zeile.dropFirst().trimmingCharacters(in: .whitespaces)
@@ -724,7 +793,7 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
                 eingabeView.isHidden = false
                 if fenster.firstResponder === t || fenster.firstResponder === fenster { eingabe.fokus() }
             }
-        } else if !eingabeView.isHidden, fehltNochmal() >= 4 {
+        } else if !eingabeView.isHidden, Fenster.agentsAnsicht(p) || fehltNochmal() >= 4 {
             // Erst nach 1 Sekunde ohne Eingabezeile ausblenden: beim Neuzeichnen fehlt sie kurz, Tippen darf dann nicht ins Terminal fallen.
             let hatteFokus = eingabe.hatFokus
             eingabeView.isHidden = true
@@ -733,7 +802,7 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
         // Dialog = Claudes Eingabezeile fehlt. Direkt nach dem Öffnen erst nach 4 s, sonst springt jeder Start kurz aufs Terminal.
         let istDialog = eingabeView.isHidden && (eingabeGesehen || Date().timeIntervalSince(angezeigtSeit) > 4)
         // Auswahldialog lesbar: eigene Karte, kein Sprung ins Terminal. Sonst wie bisher aufs Terminal.
-        dialogZ.zeigen(istDialog && rueckfrage.frage == nil ? TerminalDialog.lesen(Fenster.zeilen(p)) : nil)
+        dialogZ.zeigen(istDialog && rueckfrage.frage == nil && !Fenster.agentsAnsicht(p) ? TerminalDialog.lesen(Fenster.zeilen(p)) : nil)
         reiter.dialogSetzen(istDialog && dialogZ.dialog == nil)
         anordnen()
         let zeile = p.getLine(row: p.rows - 1)?.translateToString(trimRight: true) ?? ""
@@ -803,6 +872,8 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
     }
 
     func windowWillClose(_ n: Notification) {
+        if inSession { entwurfSichern() }
+        sitzungVerlassen()
         takt?.invalidate()
         fussTakt?.invalidate()
         sitzung.aktivSpeichern()
@@ -856,6 +927,7 @@ final class App: NSObject, NSApplicationDelegate {
         }
         projekte.neueSession = { [weak self] o, name in self?.vorn?.neueSession(in: o, name: name) }
         projekte.ordnerWaehlen = { [weak self] in self?.ordnerHinzufuegen(nil) }
+        projekte.sucheOeffnen = { [weak self] in self?.vorn?.suche.oeffnen() }
         abfragen()
         abfrageTakt = Timer.scheduledTimer(withTimeInterval: 4, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.abfragen() }
@@ -893,10 +965,14 @@ final class App: NSObject, NSApplicationDelegate {
             let daten = ClaudeAufruf.ausfuehren(["agents", "--json", "--all"])
             let liste = Rueckfrage.wartend(AgentSession.lesen(daten))
             let ende = liste.isEmpty ? [] : Verlauf.beendet(projekte: ordner, laufend: Set(liste.map(\.id)))
+            let zusatz = SessionZusatz.lesen(liste + ende)
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     self.abfrageLaeuft = false
-                    if !liste.isEmpty { self.projekte.setzen(liste + ende) }
+                    if !liste.isEmpty {
+                        self.projekte.setzen(liste + ende)
+                        self.projekte.zusatzSetzen(kontext: zusatz.kontext, antwort: zusatz.antwort)
+                    }
                 }
             }
         }
@@ -937,6 +1013,40 @@ final class App: NSObject, NSApplicationDelegate {
         vorn?.zeigeUebersicht()
     }
 
+    // Tasten in einer offenen Session: „roh:links“ geht direkt ins Terminal, „links“, „runter“, „hoch“, „enter“ über den Tastenweg der App.
+    // Nach jedem Schritt: Bildschirmende, Eingabefeld, Agents-Ansicht, offene Session.
+    func tastentest(_ f: Fenster, _ schritte: [String]) {
+        let codes: [String: (UInt16, String)] = ["links": (123, "\u{F702}"), "rechts": (124, "\u{F703}"), "runter": (125, "\u{F701}"), "hoch": (126, "\u{F700}"), "enter": (36, "\r")]
+        func schritt(_ i: Int) {
+            guard i < schritte.count else { return }
+            let s = schritte[i]
+            if s.hasPrefix("tippe:") { f.eingabe.textWeiter(String(s.dropFirst(6))) }
+            else if s == "uebersicht" { f.zurProjekt() }
+            else if s == "leeren" { f.eingabe.setzen("") }
+            else if s == "wieder" { _ = f.sessionWieder() }
+            else if s.hasPrefix("roh:"), let t = f.terminal {
+                t.send(txt: ["links": "\u{1b}[D", "runter": "\u{1b}[B", "hoch": "\u{1b}[A", "enter": "\r"][String(s.dropFirst(4))] ?? "")
+            } else if let (code, z) = codes[s] {
+                if let t = f.terminal { f.fenster.makeFirstResponder(t) }
+                if let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.numericPad, .function], timestamp: ProcessInfo.processInfo.systemUptime,
+                                            windowNumber: f.fenster.windowNumber, context: nil, characters: z, charactersIgnoringModifiers: z, isARepeat: false, keyCode: code) {
+                    NSApp.postEvent(e, atStart: false)
+                }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
+                MainActor.assumeIsolated {
+                    let p = f.terminal.flatMap { Fenster.puffer($0) }
+                    let z = p.map { Fenster.zeilen($0).filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.suffix(8) } ?? []
+                    print("tastentest \(i) \(s): feld=[\(f.eingabe.text)] entwurf=[\(f.aktuell.flatMap { f.projekte.entwuerfe[$0] } ?? "-")] inSession=\(f.inSession) aktuell=\(f.aktuell?.prefix(8) ?? "-") terminals=\(f.terminals.count) eingabeSichtbar=\(!f.eingabeView.isHidden) eingabeZeile=\(p.flatMap { Fenster.eingabeZeile($0) }.map(String.init) ?? "-") agents=\(p.map { Fenster.agentsAnsicht($0) } ?? false)")
+                    print(z.map { "  | " + $0 }.joined(separator: "\n"))
+                    schritt(i + 1)
+                }
+            }
+        }
+        let start = Double(ProcessInfo.processInfo.environment["LEITSTAND_TASTENSTART"] ?? "") ?? 8
+        DispatchQueue.main.asyncAfter(deadline: .now() + start) { MainActor.assumeIsolated { schritt(0) } }
+    }
+
     // Probemodus für Tests: kein sichtbares Fenster, kein Fokus. Wartet und zeichnet das Fenster als PNG.
     // LEITSTAND_START=session startet dazu eine frische Session im Startordner, projekt öffnet die Projektansicht.
     func probe(_ bild: String) {
@@ -958,6 +1068,32 @@ final class App: NSObject, NSApplicationDelegate {
         if let schritte = ProcessInfo.processInfo.environment["LEITSTAND_SUCHE"] { suchtest(f, schritte.components(separatedBy: "|||"), bis: warten - 1) }
         if let schritte = ProcessInfo.processInfo.environment["LEITSTAND_EINSTELLTEST"] { einstelltest(f, schritte.components(separatedBy: "|||")) }
         if let schritte = ProcessInfo.processInfo.environment["LEITSTAND_UEBERSICHTTEST"] { uebersichttest(f, schritte.components(separatedBy: "|||")) }
+        // Neue Session in der zweiten von zwei Gruppen, echter Start: landet sie in dieser Gruppe?
+        if ProcessInfo.processInfo.environment["LEITSTAND_GRUPPENTEST"] != nil {
+            projekte.hinzufuegen(ordner)
+            projekte.gruppeAnlegen(ordner); projekte.gruppeAnlegen(ordner)
+            projekte.benennt = nil
+            let g = projekte.gruppen[ordner] ?? []
+            projekte.gruppeAendern(g[1].id, pfad: ordner) { $0.name = "alpha" }
+            projekte.gruppeAendern(g[0].id, pfad: ordner) { $0.name = "beta" }
+            projekte.offen = ordner
+            projekte.entwurfBeginnen(ordner, gruppe: g[1].id)
+            projekte.entwurfText = "alpha - probe"
+            projekte.entwurfFertig()
+            for sek in [3.0, 8.0, 14.0] {
+                DispatchQueue.main.asyncAfter(deadline: .now() + sek) {
+                    MainActor.assumeIsolated {
+                        let l = self.projekte.gruppen[ordner] ?? []
+                        print("gruppentest \(Int(sek))s: " + l.map { "\($0.name)=\($0.sessions.map { String($0.prefix(8)) })" }.joined(separator: " ")
+                              + " lose=\(self.projekte.lose(in: ordner).map(\.kurz)) aktuell=\(f.aktuell?.prefix(8) ?? "-")")
+                    }
+                }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 15) {
+                MainActor.assumeIsolated { for g in self.projekte.gruppen[ordner] ?? [] { self.projekte.gruppeLoeschen(g.id, pfad: ordner) }; self.projekte.entfernen(ordner) }
+            }
+        }
+        if let schritte = ProcessInfo.processInfo.environment["LEITSTAND_TASTENTEST"] { tastentest(f, schritte.components(separatedBy: "|||")) }
         if let wahl = ProcessInfo.processInfo.environment["LEITSTAND_DIALOGTEST"] {
             // Live-Test der Dialog-Karte: wartet auf einen erkannten Auswahldialog und klickt die Option mit dieser Nummer.
             var erledigt = false
@@ -990,6 +1126,27 @@ final class App: NSObject, NSApplicationDelegate {
                 MainActor.assumeIsolated {
                     let id = f.sitzung.sessionID
                     print("skilltest: session=\(id.prefix(8)) skills=\(SkillListe.lesen(id: id, cwd: ordner).prefix(12))")
+                }
+            }
+        }
+        if let name = ProcessInfo.processInfo.environment["LEITSTAND_SKILLHINTERGRUND"] {
+            // Live-Test: Skill in der ersten laufenden Session des Ordners starten, ohne sie zu öffnen.
+            var ziel: AgentSession? = nil
+            for sek in stride(from: 4.0, to: warten - 6, by: 2.0) {
+                DispatchQueue.main.asyncAfter(deadline: .now() + sek) {
+                    MainActor.assumeIsolated {
+                        guard ziel == nil, let s = f.projekte.sessions.first(where: { $0.cwd == ordner && $0.kind == "background" }) else { return }
+                        ziel = s
+                        print("skillhintergrund: starte /\(name) in \(s.id.prefix(8)) inSession=\(f.inSession)")
+                        f.skillStarten(s, name)
+                    }
+                }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + warten - 2) {
+                MainActor.assumeIsolated {
+                    guard let s = ziel else { return print("skillhintergrund: keine Session gefunden") }
+                    let t = f.terminals[s.id]
+                    print("skillhintergrund: inSession=\(f.inSession) terminal=\(t != nil) versteckt=\(t?.isHidden ?? false) aktuell=\(f.aktuell?.prefix(8) ?? "-")")
                 }
             }
         }
@@ -1163,6 +1320,9 @@ final class App: NSObject, NSApplicationDelegate {
             else if s == "rechts" { taste(124, "\u{F703}") }
             else if s == "projektaktiv" { p.nurAktivImProjekt = true }
             else if s == "projektalle" { p.nurAktivImProjekt = false }
+            else if s == "projektresume" { p.imProjekt = .resume }
+            else if s.hasPrefix("klick:"), let n = Int(s.dropFirst(6)), n < p.sichtbareFolge().count { p.auswaehlen(p.sichtbareFolge()[n].id, bereich: false) }
+            else if s.hasPrefix("shift:"), let n = Int(s.dropFirst(6)), n < p.sichtbareFolge().count { p.auswaehlen(p.sichtbareFolge()[n].id, bereich: true) }
             else if s.hasPrefix("wisch:") { _ = f.wischAusloesen(rechts: s == "wisch:rechts") }
             else if s.hasPrefix("gruppe:"), let pfad = p.offen {
                 p.gruppeAnlegen(pfad)
@@ -1179,7 +1339,14 @@ final class App: NSObject, NSApplicationDelegate {
             }
             else if s.hasPrefix("tippen:") { feld().map { $0.insertText(String(s.dropFirst(7)), replacementRange: $0.selectedRange()) } }
             else if s == "enter" { feld()?.doCommand(by: #selector(NSResponder.insertNewline(_:))) }
-            else if s == "esc" { feld()?.doCommand(by: #selector(NSResponder.cancelOperation(_:))) }
+            else if s == "esc" { if let t = feld() { t.doCommand(by: #selector(NSResponder.cancelOperation(_:))) } else { _ = p.taste(53) } }
+            else if s.hasPrefix("waehle:") || s.hasPrefix("bereich:"), let n = Int(s.split(separator: ":")[1]), n < p.sichtbareFolge().count {
+                p.auswaehlen(p.sichtbareFolge()[n].id, bereich: s.hasPrefix("bereich:"))
+            }
+            else if s == "auswahlmenue" {
+                let m = p.menueAuswahl()
+                print("uebersichttest auswahlmenue: \(m.map(\.titel)) skills=\(m.first { $0.titel == "Skills" }?.unter?.count ?? 0)")
+            }
             else if s.hasPrefix("skills:"), let n = Int(s.dropFirst(7)), n < p.sichtbareFolge().count {
                 let z = p.sichtbareFolge()[n]
                 let l = p.skillsLesen(z)
@@ -1202,7 +1369,7 @@ final class App: NSObject, NSApplicationDelegate {
                 MainActor.assumeIsolated {
                     let folge = p.sichtbareFolge()
                     let stelle = p.markiert.flatMap { m in folge.firstIndex { $0.id == m } }.map(String.init) ?? "-"
-                    print("uebersichttest \(i) \(s): ansicht=\(p.ansicht.rawValue) projekt=\(p.offen.map(Projekte.name) ?? "-") nurAktiv=\(p.nurAktivImProjekt) sessions=\(folge.count) markiert=\(p.markiert?.prefix(8) ?? "-") stelle=\(stelle) aktiv=\(p.aktive().count) geoeffnet=\(geoeffnet?.prefix(8) ?? "-")")
+                    print("uebersichttest \(i) \(s): ansicht=\(p.ansicht.rawValue) projekt=\(p.offen.map(Projekte.name) ?? "-") reiter=\(p.imProjekt.rawValue) sessions=\(folge.count) markiert=\(p.markiert?.prefix(8) ?? "-") stelle=\(stelle) aktiv=\(p.aktive().count) geoeffnet=\(geoeffnet?.prefix(8) ?? "-") auswahl=\(p.auswahl.count) kontext=\(folge.filter { p.kontext[$0.id] != nil }.count) ungelesen=\(folge.filter(p.ungelesen).count)")
                     geoeffnet = nil
                     let t = feld()
                     print("uebersichttest feld: fokus=\(t != nil) text=[\(t?.string ?? "-")] markiert=\(t.map { $0.selectedRange().length } ?? 0) entwurf=\(p.entwurfPfad != nil ? "[\(p.entwurfText)]" : "-") umbenennt=\(p.umbenennt?.prefix(8) ?? "-") umbenennText=[\(p.umbenennText)] neu=\(neu ?? "-")")

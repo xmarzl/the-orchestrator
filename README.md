@@ -34,6 +34,9 @@ Danach fehlt nur die Anweisung für die Notizdatei: [bruecke/notizdatei-anleitun
 
 **Projekte und Sessions**
 - Start in der Projekt-Übersicht: ein Projekt je Ordner, als Karte.
+- Die Kopfleiste ist überall gleich: links Logo oder Pfeil zurück, dann Plus und die Reiter, rechts die Suchleiste und die Glühbirne.
+- Oben heißen die Reiter „Projekte“ und „Aktiv“. Im Projekt heißen sie wie das Projekt, „Aktiv“ und „Resume“.
+- Plus oben fügt einen Ordner hinzu. Plus im Projekt startet eine neue Session oder legt eine Gruppe an.
 - Der Pfad erscheint unter dem Mauszeiger.
 - Karten per Drag and Drop anordnen.
 - Reiter „Aktiv“ oben: nur die Sessions, die warten oder arbeiten, aus allen Projekten. Vor dem Namen stehen Projekt und Gruppe.
@@ -41,31 +44,43 @@ Danach fehlt nur die Anweisung für die Notizdatei: [bruecke/notizdatei-anleitun
 - Im Projekt stehen die Sessions untereinander: wartet auf dich, arbeitet, fertig.
 - Neue Sessions starten als Hintergrund-Session: Sie überleben einen Neustart der App.
 - „Neue Session“ legt erst eine Zeile zum Benennen an. Enter oder „Starten“ startet die Session mit diesem Namen und öffnet sie.
-- In einer Gruppe steht der Gruppenname mit Bindestrich schon im Feld, zum Beispiel `Sprint 12-`.
+- In einer Gruppe steht der Gruppenname mit Bindestrich schon im Feld, zum Beispiel `Sprint 12 - `.
 - Beendete Sessions der letzten 7 Tage stehen zugeklappt darunter, ein Klick setzt sie fort.
 - Sessions anpinnen, in eigene Gruppen sortieren, Gruppen einklappen, neue Session direkt in einer Gruppe starten.
-- Gruppen per Drag and Drop anordnen.
-- Reiter „Alle“ und „Aktiv“ im Projekt: „Aktiv“ zeigt nur die wartenden und arbeitenden Sessions des Projekts, mit der Gruppe vor dem Namen.
+- Gruppen per Drag and Drop anordnen. Ein Zug ohne Ablegen ändert nichts.
+- Reiter „Aktiv“ im Projekt zeigt nur die wartenden und arbeitenden Sessions des Projekts, mit der Gruppe vor dem Namen.
+- Reiter „Resume“ im Projekt zeigt alle beendeten Sessions des Projekts, auch aus Gruppen. Ein Klick setzt sie fort.
+- Ein ungesendeter Prompt bleibt in der Session, auch nach dem Wechsel in die Übersicht. Dort steht dann blau „Entwurf“.
+- Jede Session zeigt ihren Kontext als Balken mit Prozent.
+- Ein blauer Punkt markiert eine neue Antwort seit dem letzten Öffnen.
+- Cmd+Klick wählt mehrere Sessions, Shift+Klick einen Bereich ab der zuletzt geklickten Session, Esc hebt die Auswahl auf.
+- Rechtsklick auf eine gewählte Session gilt für alle gewählten: Skill starten, in Gruppe legen, beenden, entfernen.
 - Umbenennen setzt den Cursor sofort ins Feld, der alte Name ist markiert.
 - Wischen mit zwei Fingern in einer Session führt zurück in die Übersicht. Die Session ist dort blau markiert.
 - Wischen nach rechts in der Übersicht führt zurück in die markierte Session.
 - Pfeil hoch und Pfeil runter wandern durch die Sessions, Enter und Pfeil rechts öffnen die markierte.
 - Rechtsklick: Skills, umbenennen, Session-ID kopieren, anpinnen, in Gruppe hinzufügen, beenden, aus der Liste entfernen.
-- Rechtsklick „Skills“: alle Skills der Session, auch aus Plugins. Ein Klick öffnet die Session und startet den Skill.
+- Rechtsklick „Skills“: alle Skills der Session, auch aus Plugins. Ein Klick startet den Skill in der Session, die Übersicht bleibt offen.
+- Der Stern neben einem Skill macht ihn zum Favoriten. Favoriten stehen oben in der Liste.
 - Umbenennen wirkt in Claude Code selbst: laufende Sessions über `/rename`, beendete über einen Namenseintrag im Verlauf.
 
 ![Projekt-Übersicht](docs/bilder/karten.png)
 ![Reiter Aktiv mit markierter Session](docs/bilder/aktiv.png)
 ![Projekt mit Gruppe und angepinnter Session](docs/bilder/projekt.png)
 ![Neue Session in einer Gruppe benennen](docs/bilder/neue-session.png)
+![Reiter Resume](docs/bilder/resume.png)
+![Zwei Sessions gewählt](docs/bilder/auswahl.png)
+![Menü für mehrere gewählte Sessions](docs/bilder/menue-auswahl.png)
 
 **Schnellsuche**
-- Cmd+K öffnet überall eine Suchleiste für Projekte, laufende und beendete Sessions und Gruppen.
+- Die Suchleiste oben oder Cmd+K öffnet die Suche für Projekte, laufende und beendete Sessions und Gruppen.
+- Tippfehler finden trotzdem: ab 4 Zeichen 1 Fehler, ab 7 Zeichen 2 Fehler (Levenshtein-Abstand).
 - Ohne Suchtext: zuerst wartende, dann zuletzt geöffnete, dann arbeitende Sessions.
 - Pfeiltasten wählen, Enter öffnet, Esc schließt, Cmd+1 … 9 springt direkt.
-- Aus der Liste entfernte Sessions stehen dort unter „Ausgeblendet“ und lassen sich wieder einblenden.
+- Der Schalter „Ausgeblendete“ sucht auch aus der Liste entfernte Sessions. Sie lassen sich dort wieder einblenden.
 
 ![Schnellsuche](docs/bilder/suche-text.png)
+![Suche mit ausgeblendeten Sessions](docs/bilder/suche-ausgeblendet.png)
 
 **Glühbirne**
 - Aus: alles ruhig.
@@ -190,9 +205,11 @@ LEITSTAND_PROBE=/tmp/probe.png LEITSTAND_START=session .build/debug/Leitstand "<
 `LEITSTAND_SENDETEST="<text>"` schickt Texte über das Eingabefeld, mehrere mit `|||` getrennt, `vorher [BILD:<pfad>] nachher` setzt ein Bild mitten in den Text, `PANEL:<antwort>|<text>` beantwortet vorher eine Frage im Panel, `ABLAGE:<pfad>|<text>` legt eine Datei wie beim Ziehen ab, `TIPPEN:<text>` schreibt nur ins Feld.
 `LEITSTAND_PROTOKOLL=1` meldet jede Sekunde, ob das Eingabefeld Claudes Zeile abdeckt.
 `LEITSTAND_EINSTELLUNGEN=<datei>` lässt das Einstellungsmenü eine andere Datei lesen und schreiben, `LEITSTAND_EINSTELLTEST="oeffnen|||setze:effortLevel=\"high\"|||standard:effortLevel"` prüft es ohne Klick.
-`LEITSTAND_UEBERSICHTTEST="aktiv|||runter|||projekt:<name>|||projektaktiv|||hoch|||rechts|||wisch:rechts|||zurueck:2"` prüft Reiter, Pfeiltasten, Wischen und die Rückkehr aus einer Session. Der Test öffnet keine echte Session. `skills:<n>` listet die Skills der n-ten sichtbaren Session. `gruppe:<name>`, `entwurf`, `entwurfgruppe:<name>`, `umbenennen:<n>`, `tippen:<text>`, `enter` und `esc` prüfen Benennen und Umbenennen. Neue Sessions startet der Test dabei nicht.
+`LEITSTAND_UEBERSICHTTEST="aktiv|||runter|||projekt:<name>|||projektaktiv|||hoch|||rechts|||wisch:rechts|||zurueck:2"` prüft Reiter, Pfeiltasten, Wischen und die Rückkehr aus einer Session. Der Test öffnet keine echte Session. `skills:<n>` listet die Skills der n-ten sichtbaren Session. `waehle:<n>`, `bereich:<n>`, `klick:<n>`, `shift:<n>` und `auswahlmenue` prüfen die Mehrfachauswahl. `projektresume` öffnet den Reiter „Resume“. `gruppe:<name>`, `entwurf`, `entwurfgruppe:<name>`, `umbenennen:<n>`, `tippen:<text>`, `enter` und `esc` prüfen Benennen und Umbenennen. Neue Sessions startet der Test dabei nicht.
 `LEITSTAND_START=session LEITSTAND_NAME=<name>` startet eine Probe-Session mit Namen.
-`LEITSTAND_SKILLTEST=<skill>` schickt in einer Probe-Session `/<skill>` wie aus dem Rechtsklick-Menü. `LEITSTAND_DIALOGTEST` wählt eine Option per Nummer oder Textanfang.
+`LEITSTAND_SKILLTEST=<skill>` schickt in einer Probe-Session `/<skill>` wie aus dem Rechtsklick-Menü. `LEITSTAND_SKILLHINTERGRUND=<skill>` startet den Skill in der ersten Hintergrund-Session des Ordners, ohne sie zu öffnen. `LEITSTAND_DIALOGTEST` wählt eine Option per Nummer oder Textanfang.
+`LEITSTAND_TASTENTEST="roh:links|||runter|||links"` schickt Tasten in eine offene Session: `roh:` direkt ins Terminal, sonst über den Tastenweg der App. `tippe:<text>`, `leeren`, `uebersicht` und `wieder` prüfen den Entwurf. `LEITSTAND_TASTENSTART=<s>` legt den Start fest. Probeläufe haben einen eigenen Prompt-Verlauf.
+`LEITSTAND_GRUPPENTEST=1` legt zwei Gruppen an und startet eine echte Session in der zweiten. Die Session danach selbst entfernen.
 
 ## Nächste Schritte
 
