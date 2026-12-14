@@ -104,6 +104,8 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
     var wischX: CGFloat = 0
     var wischY: CGFloat = 0
     var wischFertig = false
+    var wischAchse: Character? = nil   // 'x' oder 'y', je Geste einmal festgelegt
+    var scrollSumme: CGFloat = 0
     var sekunde = 0
     var befehleStand: Date? = nil
     var fehltSeit = 0   // so viele Prüfungen in Folge ohne Claudes Eingabezeile
@@ -312,15 +314,36 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
         wischWaechter = NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel]) { [weak self] e in
             MainActor.assumeIsolated {
                 guard let s = self, e.window === s.fenster, !s.suche.offen, !s.einstellungen.offen else { return e }
-                // Nur Gesten auf dem Trackpad: das Mausrad hat keine Phase, der Nachlauf nach dem Loslassen zählt nicht.
-                if e.phase == .began { s.wischX = 0; s.wischY = 0; s.wischFertig = false }
-                guard !e.phase.isEmpty, e.momentumPhase.isEmpty, !s.wischFertig else { return e }
-                s.wischX += e.scrollingDeltaX
-                s.wischY += e.scrollingDeltaY
+                if e.phase == .began || e.phase == .mayBegin { s.wischX = 0; s.wischY = 0; s.wischFertig = false; s.wischAchse = nil; s.scrollSumme = 0 }
+                // Mit Phase kommt die Geste vom Trackpad, ohne Phase vom Mausrad.
+                let trackpad = !e.phase.isEmpty || !e.momentumPhase.isEmpty
+                if trackpad, e.momentumPhase.isEmpty {
+                    s.wischX += e.scrollingDeltaX
+                    s.wischY += e.scrollingDeltaY
+                    if s.wischAchse == nil, abs(s.wischX) + abs(s.wischY) > 8 { s.wischAchse = abs(s.wischX) > abs(s.wischY) ? "x" : "y" }
+                }
+                // Übersicht: Scrollen nach oben oder unten bewegt die Markierung. Das Scrollen selbst folgt der Markierung.
+                // Der Nachlauf nach dem Loslassen wird verschluckt, sonst ruckelt die Liste weiter.
+                if !s.inSession, s.uebersichtFrei {
+                    if trackpad ? s.wischAchse == "y" : abs(e.scrollingDeltaY) >= abs(e.scrollingDeltaX) {
+                        if !e.momentumPhase.isEmpty { return nil }
+                        s.scrollSumme += e.scrollingDeltaY
+                        let schwelle: CGFloat = e.hasPreciseScrollingDeltas ? 28 : 1
+                        while abs(s.scrollSumme) >= schwelle {
+                            // Inhalt nach oben (negativ) heißt: weiter nach unten in der Liste.
+                            _ = s.projekte.scrollSchritt(runter: s.scrollSumme < 0)
+                            s.scrollSumme += s.scrollSumme < 0 ? schwelle : -schwelle
+                        }
+                        return nil
+                    }
+                }
+                // Wischen zur Seite: das Mausrad hat keine Phase, der Nachlauf nach dem Loslassen zählt nicht.
+                guard trackpad, e.momentumPhase.isEmpty, !s.wischFertig else { return e }
                 guard abs(s.wischX) > 140, abs(s.wischX) > 2.5 * abs(s.wischY) else { return e }
                 s.wischFertig = true
-                // Natürliches Scrollen: positives deltaX heißt Finger nach rechts. Ohne natürliches Scrollen umgekehrt.
-                let rechts = e.isDirectionInvertedFromDevice ? s.wischX > 0 : s.wischX < 0
+                // Rechts = tiefer hinein, links = zurück. Die Richtung folgt Marcells Beobachtung vom 14.12.:
+                // Die Geste, die der alte Code „rechts“ nannte, ist bei ihm „links“. Also gegenüber dem Vorzeichen von deltaX umgedreht.
+                let rechts = e.isDirectionInvertedFromDevice ? s.wischX < 0 : s.wischX > 0
                 return s.wischAusloesen(rechts: rechts) ? nil : e
             }
         }
@@ -505,11 +528,26 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
         }
     }
 
-    // Fertige Wischgeste. In der Session: zurück zur Übersicht. In der Übersicht: nach rechts zurück in die Session.
+    // Fertige Wischgeste, links = zurück, rechts = hinein.
+    // Session -> links -> Sessions des Projekts -> links -> Projektkarten.
+    // Karten -> rechts -> markiertes Projekt -> rechts -> markierte Session.
+    // Hoch und runter markiert dazwischen das Projekt oder die Session (Scroll in der Übersicht).
     func wischAusloesen(rechts: Bool) -> Bool {
-        if inSession { zurProjekt(); return true }
-        guard rechts, projekte.umbenennt == nil, projekte.benennt == nil, projekte.entwurfPfad == nil else { return false }
+        if inSession {
+            guard !rechts else { return false }
+            zurProjekt()
+            return true
+        }
+        guard uebersichtFrei else { return false }
+        if projekte.offen != nil { return rechts ? sessionWieder() : projekte.rausgehen() }
+        guard rechts else { return false }
+        if projekte.ansicht == .projekte { return projekte.hineingehen(vorgabe: aktuell.flatMap { ordner[$0] }) }
         return sessionWieder()
+    }
+
+    // Die Übersicht nimmt Gesten nur an, solange nirgends ein Name getippt wird.
+    var uebersichtFrei: Bool {
+        projekte.umbenennt == nil && projekte.benennt == nil && projekte.entwurfPfad == nil && !(fenster.firstResponder is NSText)
     }
 
     // Aus der Übersicht in die markierte Session, ohne Markierung in die zuletzt offene.
@@ -1387,6 +1425,7 @@ final class App: NSObject, NSApplicationDelegate {
             else if s.hasPrefix("klick:"), let n = Int(s.dropFirst(6)), n < p.sichtbareFolge().count { p.auswaehlen(p.sichtbareFolge()[n].id, bereich: false) }
             else if s.hasPrefix("shift:"), let n = Int(s.dropFirst(6)), n < p.sichtbareFolge().count { p.auswaehlen(p.sichtbareFolge()[n].id, bereich: true) }
             else if s.hasPrefix("wisch:") { _ = f.wischAusloesen(rechts: s == "wisch:rechts") }
+            else if s == "scroll:runter" || s == "scroll:hoch" { _ = p.scrollSchritt(runter: s == "scroll:runter") }
             else if s.hasPrefix("gruppe:"), let pfad = p.offen {
                 p.gruppeAnlegen(pfad)
                 if let g = p.gruppen[pfad]?.first { p.gruppeAendern(g.id, pfad: pfad) { $0.name = String(s.dropFirst(7)) } }
@@ -1432,7 +1471,7 @@ final class App: NSObject, NSApplicationDelegate {
                 MainActor.assumeIsolated {
                     let folge = p.sichtbareFolge()
                     let stelle = p.markiert.flatMap { m in folge.firstIndex { $0.id == m } }.map(String.init) ?? "-"
-                    print("uebersichttest \(i) \(s): ansicht=\(p.ansicht.rawValue) projekt=\(p.offen.map(Projekte.name) ?? "-") reiter=\(p.imProjekt.rawValue) sessions=\(folge.count) markiert=\(p.markiert?.prefix(8) ?? "-") stelle=\(stelle) aktiv=\(p.aktive().count) geoeffnet=\(geoeffnet?.prefix(8) ?? "-") auswahl=\(p.auswahl.count) kontext=\(folge.filter { p.kontext[$0.id] != nil }.count) ungelesen=\(folge.filter(p.ungelesen).count)")
+                    print("uebersichttest \(i) \(s): ansicht=\(p.ansicht.rawValue) projekt=\(p.offen.map(Projekte.name) ?? "-") karte=\(p.markiertProjekt.map(Projekte.name) ?? "-") reiter=\(p.imProjekt.rawValue) sessions=\(folge.count) markiert=\(p.markiert?.prefix(8) ?? "-") stelle=\(stelle) aktiv=\(p.aktive().count) geoeffnet=\(geoeffnet?.prefix(8) ?? "-") auswahl=\(p.auswahl.count) kontext=\(folge.filter { p.kontext[$0.id] != nil }.count) ungelesen=\(folge.filter(p.ungelesen).count)")
                     geoeffnet = nil
                     let t = feld()
                     print("uebersichttest feld: fokus=\(t != nil) text=[\(t?.string ?? "-")] markiert=\(t.map { $0.selectedRange().length } ?? 0) entwurf=\(p.entwurfPfad != nil ? "[\(p.entwurfText)]" : "-") umbenennt=\(p.umbenennt?.prefix(8) ?? "-") umbenennText=[\(p.umbenennText)] neu=\(neu ?? "-")")

@@ -71,6 +71,7 @@ public final class Projekte: ObservableObject {
     @Published public var ansicht: Ansicht = .projekte
     // Markierte Session: die zuletzt offene, Pfeiltasten wandern weiter, Enter öffnet.
     @Published public var markiert: String? = nil
+    @Published public var markiertProjekt: String? = nil   // markierte Karte in der Projektliste
     // Reiter im Projekt: alle Sessions, nur die wartenden und arbeitenden, oder beendete zum Fortsetzen.
     public enum ProjektReiter: String { case alle, aktiv, resume }
     @Published public var imProjekt: ProjektReiter = .alle
@@ -431,6 +432,38 @@ public final class Projekte: ObservableObject {
         }
     }
 
+    // Scrollen und Wischen nach oben oder unten bewegt die Markierung: in der Projektliste von Karte zu Karte,
+    // sonst von Session zu Session wie die Pfeiltasten.
+    public func scrollSchritt(runter: Bool) -> Bool {
+        if offen == nil && ansicht == .projekte {
+            guard !reihenfolge.isEmpty else { return false }
+            let i = markiertProjekt.flatMap { reihenfolge.firstIndex(of: $0) }
+            let n = i.map { runter ? min($0 + 1, reihenfolge.count - 1) : max($0 - 1, 0) } ?? (runter ? 0 : reihenfolge.count - 1)
+            markiertProjekt = reihenfolge[n]
+            return true
+        }
+        return taste(runter ? 125 : 126)
+    }
+
+    // Wischen in ein Projekt: die markierte Karte, sonst die Karte unter dem Mauszeiger, sonst die vom Aufrufer genannte.
+    public func hineingehen(vorgabe: String? = nil) -> Bool {
+        guard offen == nil, ansicht == .projekte else { return false }
+        guard let pfad = [markiertProjekt, hover, vorgabe, reihenfolge.first].compactMap({ $0 }).first(where: { reihenfolge.contains($0) }) else { return false }
+        auswahl = []
+        markiertProjekt = pfad
+        offen = pfad
+        return true
+    }
+
+    // Wischen aus einem Projekt: zurück zu den Karten, die Karte bleibt markiert.
+    public func rausgehen() -> Bool {
+        guard let pfad = offen else { return false }
+        auswahl = []
+        markiertProjekt = pfad
+        offen = nil
+        return true
+    }
+
     public func gruppeLoeschen(_ id: String, pfad: String) {
         gruppen[pfad]?.removeAll { $0.id == id }
         sichern()
@@ -653,10 +686,7 @@ struct NavKopf: View {
     var body: some View {
         HStack(spacing: 12) {
             if let pfad = p.offen {
-                PfeilKnopf {
-                    p.auswahl = []
-                    p.offen = nil
-                }
+                PfeilKnopf { _ = p.rausgehen() }
                 PlusKnopf(hilfe: "Neue Session oder Gruppe") {
                     Menue.zeigen([
                         MenuePunkt("Neue Session", symbol: "plus.bubble") { p.entwurfBeginnen(pfad, gruppe: nil) },
@@ -857,10 +887,12 @@ struct KartenAnsicht: View {
 
     var karten: some View {
         VStack(spacing: 0) {
+            ScrollViewReader { leser in
             ScrollView(.vertical) {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 240, maximum: 340), spacing: 16)], alignment: .leading, spacing: 16) {
                     ForEach(p.reihenfolge, id: \.self) { pfad in
                         ProjektKarte(p: p, pfad: pfad)
+                            .id(pfad)
                             .onDrag {
                                 p.zieht = pfad
                                 return NSItemProvider(object: pfad as NSString)
@@ -869,6 +901,9 @@ struct KartenAnsicht: View {
                     }
                 }
                 .padding(.horizontal, 24).padding(.bottom, 24)
+            }
+            .onAppear { if let m = p.markiertProjekt { leser.scrollTo(m) } }
+            .onChange(of: p.markiertProjekt) { m in if let m { withAnimation(.easeInOut(duration: 0.15)) { leser.scrollTo(m) } } }
             }
         }
     }
@@ -922,6 +957,7 @@ struct ProjektKarte: View {
         let warten = liste.filter(\.wartet).count
         let arbeiten = liste.filter(\.arbeitet).count
         let oben = p.hover == pfad
+        let mark = p.markiertProjekt == pfad
 
         // Kein Button: ein Button schluckt das Ziehen. Tippen öffnet, Ziehen ordnet um.
         VStack(alignment: .leading, spacing: 10) {
@@ -964,12 +1000,12 @@ struct ProjektKarte: View {
         .background(Farbe.karte)
         .overlay(
             RoundedRectangle(cornerRadius: 14)
-                .stroke(warten > 0 ? Status.wartet : (oben ? Farbe.text.opacity(0.45) : Farbe.linie), lineWidth: warten > 0 || oben ? 2 : 1)
+                .stroke(warten > 0 ? Status.wartet : (mark ? Farbe.text : (oben ? Farbe.text.opacity(0.45) : Farbe.linie)), lineWidth: warten > 0 || oben || mark ? 2 : 1)
         )
         .clipShape(RoundedRectangle(cornerRadius: 14))
         .shadow(color: .black.opacity(oben ? 0.12 : 0.04), radius: oben ? 10 : 3, y: oben ? 4 : 1)
         .contentShape(Rectangle())
-        .onTapGesture { p.offen = pfad }
+        .onTapGesture { p.markiertProjekt = pfad; p.offen = pfad }
         .onHover { drin in p.hover = drin ? pfad : (p.hover == pfad ? nil : p.hover) }
         .help(pfad)
         .rechtsKlick {
