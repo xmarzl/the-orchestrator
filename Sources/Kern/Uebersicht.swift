@@ -26,9 +26,11 @@ public struct AgentSession: Identifiable, Equatable {
     public var titel: String { name.isEmpty ? "Session \(kurz)" : name }
 
     // Projektordner. Ein Worktree unter `<projekt>/.claude/worktrees/<name>` gehört zu `<projekt>`, nicht zu einem eigenen Projekt.
-    public var projekt: String {
-        guard let r = cwd.range(of: "/.claude/worktrees/") else { return cwd }
-        return String(cwd[..<r.lowerBound])
+    public var projekt: String { AgentSession.projekt(von: cwd) }
+
+    public static func projekt(von pfad: String) -> String {
+        guard let r = pfad.range(of: "/.claude/worktrees/") else { return pfad }
+        return String(pfad[..<r.lowerBound])
     }
 
     public static func lesen(_ daten: Data) -> [AgentSession] {
@@ -180,12 +182,30 @@ public final class Projekte: ObservableObject {
     public init(reihenfolge: [String]? = nil) {
         speichern = reihenfolge == nil
         let d = UserDefaults.standard
-        self.reihenfolge = reihenfolge ?? (d.stringArray(forKey: "projektReihenfolge") ?? [])
+        let roh = reihenfolge ?? (d.stringArray(forKey: "projektReihenfolge") ?? [])
+        // Worktree-Pfade aus älteren Versionen auf den Projektordner abbilden, ohne Doppelte.
+        var gesehenPfade = Set<String>()
+        self.reihenfolge = roh.map { AgentSession.projekt(von: $0) }.filter { gesehenPfade.insert($0).inserted }
+        bereinigenOffen = reihenfolge == nil
         guard speichern else { return }
         sessionFolge = (d.dictionary(forKey: "sessionReihenfolge") as? [String: [String]]) ?? [:]
         angepinnt = (d.dictionary(forKey: "sessionAngepinnt") as? [String: [String]]) ?? [:]
-        ausgeblendet = Set(d.stringArray(forKey: "sessionAusgeblendet") ?? [])
         if let roh = d.data(forKey: "sessionGruppen"), let g = try? JSONDecoder().decode([String: [Gruppe]].self, from: roh) { gruppen = g }
+        // Worktree-Schlüssel auf das Projekt zusammenführen, Einträge des Projekts bleiben.
+        let vorher = (sessionFolge, angepinnt, gruppen)
+        // Projekt zuerst, dann die Worktrees nach Pfad. Arrays hängen an, Doppelte (gleiche ID) fallen weg.
+        func zusammen<E>(_ m: [String: [E]], id: (E) -> String) -> [String: [E]] {
+            var n: [String: [E]] = [:]
+            for (k, w) in m.sorted(by: { ($0.key == AgentSession.projekt(von: $0.key) ? 0 : 1, $0.key) < ($1.key == AgentSession.projekt(von: $1.key) ? 0 : 1, $1.key) }) {
+                var ids = Set((n[AgentSession.projekt(von: k)] ?? []).map(id))
+                n[AgentSession.projekt(von: k), default: []] += w.filter { ids.insert(id($0)).inserted }
+            }
+            return n
+        }
+        sessionFolge = zusammen(sessionFolge) { $0 }; angepinnt = zusammen(angepinnt) { $0 }; gruppen = zusammen(gruppen) { $0.id }
+        if vorher.0 != sessionFolge || vorher.1 != angepinnt || vorher.2 != gruppen { sichern() }
+        if self.reihenfolge != roh { d.set(self.reihenfolge, forKey: "projektReihenfolge") }
+        ausgeblendet = Set(d.stringArray(forKey: "sessionAusgeblendet") ?? [])
         favoriten = d.stringArray(forKey: "skillFavoriten") ?? []
         entwuerfe = (d.dictionary(forKey: "promptEntwuerfe") as? [String: String]) ?? [:]
         gesehen = (d.dictionary(forKey: "sessionGesehen") as? [String: Double]) ?? [:]
@@ -267,12 +287,27 @@ public final class Projekte: ObservableObject {
         // Eigener Name gilt, bis Claude Code ihn selbst meldet.
         for s in neu where namen[s.id] == s.name { namen[s.id] = nil }
         var r = reihenfolge
+        if bereinigenOffen && !neu.isEmpty {
+            bereinigenOffen = false
+            r = Projekte.bereinigt(r, mitSession: Set(neu.map(\.projekt)), existiert: existiert)
+        }
         for s in neu where !r.contains(s.projekt) { r.append(s.projekt) }
         if r != reihenfolge { reihenfolge = r; sichern() }
         if !geladen { geladen = true }
     }
 
-    public func hinzufuegen(_ pfad: String) {
+    // Entfernt Projekte ohne Session, deren Ordner nicht mehr existiert (etwa Testordner in tmp). Existierende Ordner bleiben.
+    // Pfade unter /Volumes bleiben (Volume evtl. nicht eingehängt).
+    public static func bereinigt(_ liste: [String], mitSession: Set<String>, existiert: (String) -> Bool) -> [String] {
+        liste.filter { mitSession.contains($0) || $0.hasPrefix("/Volumes/") || existiert($0) }
+    }
+
+    // Einmal beim ersten setzen, wenn die echten Sessions vorliegen. Nur für die gespeicherte Reihenfolge.
+    public var bereinigenOffen = false
+    public var existiert: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }
+
+    public func hinzufuegen(_ ordner: String) {
+        let pfad = AgentSession.projekt(von: ordner)
         if !reihenfolge.contains(pfad) { reihenfolge.insert(pfad, at: 0); sichern() }
     }
 

@@ -481,7 +481,7 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
         switch s.kind {
         case "background":
             starten(key: s.id, ordner: s.cwd, befehl: "attach \(q(s.kurz))")
-            titel[s.id] = s.name.isEmpty ? Projekte.name(s.cwd) : s.name
+            titel[s.id] = s.name.isEmpty ? Projekte.name(s.projekt) : s.name
             terminals[s.id]?.isHidden = !(inSession && aktuell == s.id)
             skillSenden(s.id, text, rest: 60)
         case "beendet":
@@ -525,7 +525,7 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
     // Kam sie aus dem Reiter „Aktiv“, geht es dorthin zurück, sonst in ihr Projekt.
     func zurProjekt() {
         if let k = aktuell {
-            if let o = ordner[k], !(projekte.ansicht == .aktiv && projekte.offen == nil) { projekte.offen = o }
+            if let o = ordner[k], !(projekte.ansicht == .aktiv && projekte.offen == nil) { projekte.offen = AgentSession.projekt(von: o) }
             projekte.markiert = k
         }
         zeigeUebersicht()
@@ -581,7 +581,7 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
             return
         }
         starten(key: s.id, ordner: s.cwd, befehl: s.kind == "background" ? "attach \(q(s.kurz))" : "--resume \(q(s.id))")
-        titel[s.id] = s.name.isEmpty ? Projekte.name(s.cwd) : s.name
+        titel[s.id] = s.name.isEmpty ? Projekte.name(s.projekt) : s.name
         zeigeSession(s.id)
     }
 
@@ -959,7 +959,7 @@ final class App: NSObject, NSApplicationDelegate {
         let f = neuesFenster()
         if let o = startOrdner {
             projekte.hinzufuegen(o)
-            if let r = resume { f.fortsetzen(r, ordner: o) } else { projekte.offen = o }
+            if let r = resume { f.fortsetzen(r, ordner: o) } else { projekte.offen = AgentSession.projekt(von: o) }
         }
     }
 
@@ -1032,7 +1032,7 @@ final class App: NSObject, NSApplicationDelegate {
         p.prompt = "Hinzufügen"
         if p.runModal() == .OK, let u = p.url {
             projekte.hinzufuegen(u.path)
-            projekte.offen = u.path
+            projekte.offen = AgentSession.projekt(von: u.path)
             vorn?.zeigeUebersicht()
         }
     }

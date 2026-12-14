@@ -69,7 +69,7 @@ public enum Verlauf {
     }
 
     // Titel je Verlaufsdatei. Abfrage und Resume-Liste laufen in verschiedenen Threads: Zugriff nur unter der Sperre.
-    nonisolated(unsafe) static var cache: [String: (zeit: Date, titel: String?)] = [:]
+    nonisolated(unsafe) static var cache: [String: (zeit: Date, titel: String?, cwd: String?)] = [:]
     static let sperre = NSLock()
 
     // Beendete Sessions der Projekte aus den letzten Tagen. Nur aus einem Hintergrund-Thread aufrufen.
@@ -85,9 +85,16 @@ public enum Verlauf {
 
     static func sitzungen(pfad: String, grenze: Date?, laufend: Set<String>) -> [AgentSession] {
         let fm = FileManager.default
-        let dir = "\(NSHomeDirectory())/.claude/projects/\(ordnerName(pfad))"
+        // Projektordner und die Ordner seiner Worktrees (<projekt>/.claude/worktrees/<name> heißt dort <projekt>--claude-worktrees-<name>).
+        let basis = "\(NSHomeDirectory())/.claude/projects"
+        let name = ordnerName(pfad)
+        let dateien = ((try? fm.contentsOfDirectory(atPath: basis)) ?? [])
+            .filter { $0 == name || $0.hasPrefix(name + "--claude-worktrees-") }
+            .sorted { ($0 == name ? 0 : 1, $0) < ($1 == name ? 0 : 1, $1) }
+            .flatMap { o in ((try? fm.contentsOfDirectory(atPath: "\(basis)/\(o)")) ?? []).map { ("\(basis)/\(o)", $0) } }
         var ergebnis: [AgentSession] = []
-        for datei in (try? fm.contentsOfDirectory(atPath: dir)) ?? [] where datei.hasSuffix(".jsonl") {
+        var gesehen = Set<String>()
+        for (dir, datei) in dateien where datei.hasSuffix(".jsonl") {
             let id = String(datei.dropLast(6))
             guard !laufend.contains(id), id.count == 36 else { continue }
             let voll = "\(dir)/\(datei)"
@@ -96,15 +103,23 @@ public enum Verlauf {
             sperre.lock()
             let alt = cache[voll]
             sperre.unlock()
-            let titel: String?
-            if let c = alt, c.zeit == zeit { titel = c.titel } else {
+            let titel: String?, gelesenCwd: String?
+            if let c = alt, c.zeit == zeit { titel = c.titel; gelesenCwd = c.cwd } else {
                 titel = titelLesen(voll)
+                gelesenCwd = dir.hasSuffix("/" + name) ? nil : cwdLesen(voll)
                 sperre.lock()
-                cache[voll] = (zeit, titel)
+                cache[voll] = (zeit, titel, gelesenCwd)
                 sperre.unlock()
             }
             guard let t = titel else { continue }   // ohne eigene Eingabe: keine echte Session
-            ergebnis.append(AgentSession(id: id, kurz: String(id.prefix(8)), name: t, cwd: pfad, kind: "beendet", state: "beendet",
+            // Echte cwd der Session (Worktree) aus dem Verlauf, damit resume dort läuft. Zuordnung geht über projekt.
+            if gelesenCwd == nil && !dir.hasSuffix("/" + name) { continue }   // Worktree-Verlauf ohne lesbare cwd
+            let cwd = gelesenCwd ?? pfad
+            guard AgentSession.projekt(von: cwd) == pfad else { continue }
+            // Gelöschter Worktree: Öffnen würde scheitern. Gleiche ID: der Projektordner gewinnt (steht zuerst).
+            if cwd != pfad && !fm.fileExists(atPath: cwd) { continue }
+            guard gesehen.insert(id).inserted else { continue }
+            ergebnis.append(AgentSession(id: id, kurz: String(id.prefix(8)), name: t, cwd: cwd, kind: "beendet", state: "beendet",
                                          startedAt: zeit.timeIntervalSince1970))
         }
         return ergebnis
@@ -119,6 +134,31 @@ public enum Verlauf {
         _ = try? h.seekToEnd()
         h.write(zeile + Data("\n".utf8))
         return true
+    }
+
+    // Erster Wert von "cwd":"..." als Teilstring, ohne die Zeile als JSON zu parsen (die erste Zeile kann ein Bild über 64 KB sein).
+    public static func cwdAus(_ daten: Data) -> String? {
+        guard let r = daten.range(of: Data("\"cwd\":\"".utf8)) else { return nil }
+        var ende = r.upperBound, maskiert = false
+        while ende < daten.endIndex {
+            let b = daten[ende]
+            if maskiert { maskiert = false } else if b == 0x5C { maskiert = true } else if b == 0x22 {
+                let roh = Data("\"".utf8) + daten[r.upperBound..<ende] + Data("\"".utf8)
+                return try? JSONSerialization.jsonObject(with: roh, options: .fragmentsAllowed) as? String
+            }
+            ende += 1
+        }
+        return nil
+    }
+
+    // Erst 64 KB, nur wenn dort keine cwd steht bis 1 MB.
+    static func cwdLesen(_ pfad: String) -> String? {
+        guard let h = FileHandle(forReadingAtPath: pfad) else { return nil }
+        defer { try? h.close() }
+        var daten = h.readData(ofLength: 65_536)
+        if let c = cwdAus(daten) { return c }
+        daten += h.readData(ofLength: 1_048_576 - 65_536)
+        return cwdAus(daten)
     }
 
     // Titel: letzter eigener Name (/rename), sonst der Anfang der ersten Eingabe.

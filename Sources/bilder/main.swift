@@ -881,9 +881,21 @@ do {
     let punkte = ["a", "b", "c", "d"].map { n in MenuePunkt(n, favorit: n == "c") {} }
     pruef(Menue.reihenfolge(punkte) == ["c", "a", "b", "d"], "Favorit oben")
     pruef(Menue.reihenfolge(punkte, sterne: ["d": true, "c": false]) == ["d", "a", "b", "c"], "Stern umgeschaltet")
+    // Reihenfolge laden: toter Pfad ohne Session verschwindet, lebender ohne Session und Pfad mit Session bleiben.
+    pruef(Projekte.bereinigt(["/tot/a", "/lebt", "/tot/b"], mitSession: ["/tot/b"], existiert: { $0 == "/lebt" }) == ["/lebt", "/tot/b"], "tote Projekte")
+    // Echter Ablauf: erstes setzen mit Sessions bereinigt die gespeicherte Reihenfolge.
+    let pb = Projekte(reihenfolge: ["/tot/a", "/lebt", "/tot/b", "/Volumes/weg/c"])
+    pb.bereinigenOffen = true
+    pb.existiert = { $0 == "/lebt" }
+    pb.setzen([AgentSession(id: "z1", kurz: "z1", name: "", cwd: "/tot/b/.claude/worktrees/w", kind: "background", state: "done", startedAt: 1)])
+    pruef(pb.reihenfolge == ["/lebt", "/tot/b", "/Volumes/weg/c"], "setzen bereinigt \(pb.reihenfolge)")
+    // cwd aus einer Verlaufszeile lesen, auch hinter einem Bild über 64 KB.
+    let bild = #"{"type":"user","image":""# + String(repeating: "A", count: 70_000) + #"","cwd":"/p/.claude/worktrees/x\\y","n":1}"#
+    pruef(Verlauf.cwdAus(Data(bild.utf8)) == #"/p/.claude/worktrees/x\y"#, "cwd nach Bild")
+    pruef(Verlauf.cwdAus(Data(#"{"type":"x"}"#.utf8)) == nil, "ohne cwd")
     // Auswahl: Cmd+Klick nimmt dazu und heraus, Shift+Klick nimmt den Bereich.
     let pt = Projekte(reihenfolge: [web])
-    pt.setzen(pr.sessions.filter { $0.cwd == web })
+    pt.setzen(pr.sessions.filter { $0.projekt == web })
     pt.offen = web
     let folge = pt.sichtbareFolge().map(\.id)
     pt.auswaehlen(folge[0], bereich: false)
