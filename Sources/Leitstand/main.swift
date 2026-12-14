@@ -67,6 +67,9 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
     let eingabe = EingabeZustand()
     var eingabeView: NSView!
     var eingabeMin: NSLayoutConstraint!
+    // Unterkante des Terminals. Wächst das Feld über Claudes Eingabebereich hinaus, rückt sie um ganze Zeilen nach oben.
+    var terminalUnten: NSLayoutConstraint!
+    var textBeobachter: Any?
     var tastenWaechter: Any?
     // Schnellsuche (Cmd+K) als Überlagerung über allem. Hängt nur im Fenster, solange sie offen ist.
     let suche: Suche
@@ -173,6 +176,8 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
         dialogZ.senden = { [weak self] tasten in self?.terminal?.send(txt: tasten) }
         dialogZ.imTerminal = { [weak self] in self?.reiter.waehlen(.terminal) }
         eingabe.senden = { [weak self] text in self?.senden(text) }
+        // Höhe gleich nach jeder Textänderung anpassen, nicht erst beim nächsten Takt.
+        textBeobachter = eingabe.$text.sink { [weak self] _ in DispatchQueue.main.async { self?.fussPruefen() } }
         eingabe.taste = { [weak self] folge in self?.terminal?.send(txt: folge) }
         eingabe.zurueck = { [weak self] in
             guard let s = self else { return }
@@ -192,6 +197,7 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
         fussDecke.layer?.backgroundColor = NSColor.white.cgColor
         fussDecke.isHidden = true
         fussHoehe = fussDecke.heightAnchor.constraint(equalToConstant: 24)
+        terminalUnten = terminalHalter.bottomAnchor.constraint(equalTo: inhalt.bottomAnchor)
         NSLayoutConstraint.activate([
             rechts.topAnchor.constraint(equalTo: inhalt.topAnchor),
             rechts.bottomAnchor.constraint(equalTo: inhalt.bottomAnchor),
@@ -218,7 +224,7 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
             terminalHalter.topAnchor.constraint(equalTo: reiterLeiste.bottomAnchor, constant: 4),
             terminalHalter.leadingAnchor.constraint(equalTo: inhalt.leadingAnchor, constant: 6),
             terminalHalter.trailingAnchor.constraint(equalTo: rechts.leadingAnchor),
-            terminalHalter.bottomAnchor.constraint(equalTo: inhalt.bottomAnchor),
+            terminalUnten,
             fussDecke.leadingAnchor.constraint(equalTo: inhalt.leadingAnchor),
             fussDecke.trailingAnchor.constraint(equalTo: rechts.leadingAnchor),
             fussDecke.bottomAnchor.constraint(equalTo: inhalt.bottomAnchor),
@@ -412,6 +418,7 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
             NSLayoutConstraint.deactivate(inhaltUnten)
             inhaltUnten[unten].isActive = true
         }
+        if eingabeView.isHidden, terminalUnten.constant != 0 { terminalUnten.constant = 0 }
         if !term {
             if !fussDecke.isHidden { fussDecke.isHidden = true }
             if eingabeMin.constant != 60 { eingabeMin.constant = 60 }
@@ -788,6 +795,13 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
         ceil(CTFontGetAscent(f) + CTFontGetDescent(f) + CTFontGetLeading(f))
     }
 
+    // So viel rückt das Terminal nach oben, wenn das Feld höher ist als Claudes Eingabebereich. Immer ganze Zeilen:
+    // dann bleibt Claudes Bereich gleich hoch, und die Zeile über dem Feld ist ganz sichtbar.
+    static func terminalAbzug(feld: CGFloat, claude: CGFloat, zeile: CGFloat) -> CGFloat {
+        guard zeile > 0, feld > claude + 0.5 else { return 0 }
+        return ceil((feld - claude - 0.5) / zeile) * zeile
+    }
+
     func fussPruefen() {
         guard inSession, let t = terminal, let p = Fenster.puffer(t), p.rows > 2 else {
             if !fussDecke.isHidden { fussDecke.isHidden = true }
@@ -801,7 +815,12 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
             eingabeGesehen = true
             // Genau ab Claudes oberem Rand. Ein Zuschlag schnitt die Zeile darüber an (Hinweise wie „Auto-update failed“).
             let h = ceil(t.bounds.height - CGFloat(oben) * zh)
-            if reiter.aktiv == .terminal, abs(eingabeMin.constant - h) > 0.5 { eingabeMin.constant = h }
+            if reiter.aktiv == .terminal {
+                // Feld höher als Claudes Bereich: Terminal um ganze Zeilen kürzen, Feld reicht genau bis Claudes oberen Rand.
+                let abzug = Fenster.terminalAbzug(feld: eingabeView.intrinsicContentSize.height, claude: h, zeile: zh)
+                if abs(terminalUnten.constant + abzug) > 0.5 { terminalUnten.constant = -abzug }
+                if abs(eingabeMin.constant - (h + abzug)) > 0.5 { eingabeMin.constant = h + abzug }
+            }
             if eingabeView.isHidden {
                 eingabeView.isHidden = false
                 if fenster.firstResponder === t || fenster.firstResponder === fenster { eingabe.fokus() }
