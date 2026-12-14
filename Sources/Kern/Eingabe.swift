@@ -75,7 +75,12 @@ public final class EingabeZustand: ObservableObject {
     public var hatFokus: Bool { feld.map { $0.window?.firstResponder === $0 } ?? false }
 
     // Taste aus dem Terminal weiterreichen, sobald dort getippt wird.
+    // Strg-Tasten aus dem Terminal gehen alle als Byte an Claude, auch die Emacs-Tasten des Felds.
     public func tasteWeiter(_ e: NSEvent) {
+        if let folge = EingabeText.ctrlFolge(e) {
+            taste?(folge)
+            return
+        }
         fokus()
         feld?.keyDown(with: e)
     }
@@ -333,8 +338,12 @@ public final class EingabeText: NSTextView {
         }
     }
 
+    // Emacs-Tasten bearbeiten im Feld weiter das Feld: Strg+A/E Zeilenanfang/-ende, K Rest löschen,
+    // P/N Zeile hoch/runter, F/B Zeichen vor/zurück, H/D Zeichen löschen. Alle anderen Strg-Tasten gehen als Byte an Claude.
+    static let emacsImFeld: Set<String> = ["a", "e", "k", "p", "n", "f", "b", "h", "d"]
+
     override public func keyDown(with e: NSEvent) {
-        if let folge = EingabeText.ctrlFolge(e) {
+        if let folge = EingabeText.ctrlFolge(e), !EingabeText.emacsImFeld.contains(e.charactersIgnoringModifiers?.lowercased() ?? "") {
             z?.taste?(folge)
             return
         }

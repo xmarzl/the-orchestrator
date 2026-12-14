@@ -1123,12 +1123,21 @@ final class App: NSObject, NSApplicationDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + start) { MainActor.assumeIsolated { schritt(0) } }
     }
 
-    // Strg+X, Strg+S, Strg+C, Esc, Strg+B über den Tastenweg des Eingabefelds an einen echten PTY.
+    // Strg+X, Strg+S, Strg+C, Esc, Strg+B über den Tastenweg aus dem Terminal (tasteWeiter) an einen echten PTY.
     // Dort läuft statt Claude „head -c 5“ im Raw-Modus und schreibt die Bytes unverändert in die Datei.
+    // Danach Feldtest: Strg+A, Strg+E, Strg+K direkt im fokussierten Feld bearbeiten den Text und senden kein Byte,
+    // Strg+X im Feld geht als Byte an einen zweiten PTY („head -c 1“, erwartet 18).
     func bytetest(_ f: Fenster, _ datei: String) {
         let pty = LocalProcessTerminalView(frame: NSRect(x: 0, y: 0, width: 400, height: 200))
         pty.startProcess(executable: "/bin/sh", args: ["-c", "stty raw -echo; head -c 5 > \(f.q(datei))"], environment: nil, execName: nil)
+        let feldDatei = datei + ".feld"
+        let pty2 = LocalProcessTerminalView(frame: NSRect(x: 0, y: 0, width: 400, height: 200))
+        pty2.startProcess(executable: "/bin/sh", args: ["-c", "stty raw -echo; head -c 1 > \(f.q(feldDatei))"], environment: nil, execName: nil)
         f.eingabe.taste = { [weak pty] folge in pty?.send(txt: folge) }
+        func taste(_ z: String, _ ohne: String, _ code: UInt16, _ mods: NSEvent.ModifierFlags) -> NSEvent? {
+            NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: mods, timestamp: ProcessInfo.processInfo.systemUptime,
+                             windowNumber: f.fenster.windowNumber, context: nil, characters: z, charactersIgnoringModifiers: ohne, isARepeat: false, keyCode: code)
+        }
         let tasten: [(String, String, UInt16, NSEvent.ModifierFlags)] = [
             ("\u{18}", "x", 7, .control), ("\u{13}", "s", 1, .control), ("\u{03}", "c", 8, .control),
             ("\u{1b}", "\u{1b}", 53, []), ("\u{02}", "b", 11, .control)]
@@ -1136,18 +1145,35 @@ final class App: NSObject, NSApplicationDelegate {
             MainActor.assumeIsolated {
                 f.eingabe.fokus()
                 print("bytetest: feldFokus=\(f.eingabe.hatFokus)")
-                for (z, ohne, code, mods) in tasten {
-                    if let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: mods, timestamp: ProcessInfo.processInfo.systemUptime,
-                                                windowNumber: f.fenster.windowNumber, context: nil, characters: z, charactersIgnoringModifiers: ohne, isARepeat: false, keyCode: code) {
-                        f.eingabe.tasteWeiter(e)
-                    }
-                }
+                for (z, ohne, code, mods) in tasten { if let e = taste(z, ohne, code, mods) { f.eingabe.tasteWeiter(e) } }
             }
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
-            let d = FileManager.default.contents(atPath: datei) ?? Data()
-            print("bytetest: bytes=" + d.map { String(format: "%02x", $0) }.joined(separator: " "))
-            _ = pty
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+            MainActor.assumeIsolated {
+                f.eingabe.taste = { [weak pty2] folge in pty2?.send(txt: folge) }
+                f.eingabe.fokus()
+                guard let tv = f.fenster.firstResponder as? NSTextView else { print("feldtest: kein Feldfokus"); return }
+                func stand() -> String { "text=[\(tv.string)] cursor=\(tv.selectedRange().location)" }
+                tv.string = "eins zwei"
+                tv.setSelectedRange(NSRange(location: 4, length: 0))
+                print("feldtest: vorher \(stand())")
+                for (z, ohne, code, name) in [("\u{01}", "a", UInt16(0), "Strg+A"), ("\u{05}", "e", 14, "Strg+E")] {
+                    if let e = taste(z, ohne, code, .control) { tv.keyDown(with: e) }
+                    print("feldtest: \(name) \(stand())")
+                }
+                tv.setSelectedRange(NSRange(location: 4, length: 0))
+                if let e = taste("\u{0b}", "k", 40, .control) { tv.keyDown(with: e) }
+                print("feldtest: Strg+K ab 4 \(stand())")
+                if let e = taste("\u{18}", "x", 7, .control) { tv.keyDown(with: e) }
+                print("feldtest: Strg+X \(stand())")
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
+            for (name, pfad) in [("bytetest: bytes=", datei), ("feldtest: bytes=", feldDatei)] {
+                let d = FileManager.default.contents(atPath: pfad) ?? Data()
+                print(name + d.map { String(format: "%02x", $0) }.joined(separator: " "))
+            }
+            _ = pty; _ = pty2
         }
     }
 
