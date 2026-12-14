@@ -997,6 +997,7 @@ do {
 }
 MainActor.assumeIsolated {
     let dz = DialogZustand()
+    dz.imTerminal = {}   // Terminal-Karte zeigt „Im Terminal“, im Chat fehlt der Knopf
     dz.zeigen(TerminalDialog.lesen(bildschirmFreigabe))
     precondition(dz.dialog != nil, "Karte zeigt den Dialog")
     png(DialogKarte(dz).background(Color.white), 760, 470, "dialog-karte")
@@ -1078,3 +1079,4 @@ do {
     try? FileManager.default.removeItem(atPath: ordner)
     print("Selbsttest Einstellungen \(geprueft)/\(geprueft) grün")
 }
+MainActor.assumeIsolated { chatSelbsttest(ziel) }

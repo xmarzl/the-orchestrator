@@ -147,6 +147,24 @@ Danach fehlt nur die Anweisung für die Notizdatei: [bruecke/notizdatei-anleitun
 
 ![Einstellungsmenü](docs/bilder/einstellungen.png)
 
+**Chat-Ansicht (optional)**
+- Zweite Ansicht je Session, ohne Terminal: `claude -p` mit stream-json, ein eigenes Eingabefeld, keine TUI-Eingabezeile darunter.
+- Aus per Standard. Einstellungsmenü (Cmd+,), Gruppe „The Orchestrator“, Zeile „Chat-Ansicht“. `LEITSTAND_CHAT=1` schaltet sie nur für einen Lauf an.
+- Bei „an“ steht in der Kopfleiste der Umschalter Terminal | Chat. Standard je Session bleibt Terminal.
+- Chat-Liste: Text mit Markdown, Tool-Aufrufe zugeklappt, Subagenten als Karte mit ihren Zeilen darin, Hooks als eine Zeile.
+- Eingabefeld wie im Terminal: Entwurf, Verlauf mit Pfeil hoch, Vorschläge mit `/`, Bild einfügen oder ziehen. Senden während Claude arbeitet reiht die Nachricht ein.
+- Unterbrechen mit Stopp-Knopf, Esc oder Ctrl+C.
+- Berechtigungsfrage als Karte: Ja, Ja immer, Nein. „Ja immer“ gilt für diesen Prozess und wird in `.claude/settings.local.json` des Ordners gespeichert.
+- Kontext-Balken aus der `usage` der letzten Antwort, 5h und 7 Tage aus `rate_limit_event`.
+- Umschalten einer laufenden Session: Terminal schließen, Hintergrund-Session mit `claude stop` anhalten, Chat-Prozess mit `--resume`. Zurück: Chat schließen, Session im Hintergrund fortsetzen, anhängen. Nur wenn Claude nicht arbeitet.
+- Panel, Notizdatei und Hooks laufen wie im Terminal (gleiche Session-ID).
+- Nicht im Chat: Hintergrund-Sessions (`--bg` und `-p` schließen sich aus), Menüs von Claude als Text, `/resume`.
+- Bericht und Testplan: `docs/chat-ansicht/bericht.md`.
+
+![Chat-Ansicht mit Subagent und MCP-Aufruf](docs/bilder/chat-ansicht.png)
+![Berechtigungsfrage im Chat](docs/bilder/chat-karte.png)
+![Umschalter in der Kopfleiste](docs/bilder/kopf-umschalter.png)
+
 **Panel rechts**
 - 6 Blöcke: Selbst entschieden, Entscheidung zu treffen, Unklarheiten / Ungeprüft, Ausstehende Fragen, ToDo, ToDo AI.
 - Klick auf einen Punkt hakt ihn ab und öffnet ein Antwortfeld.
@@ -219,6 +237,7 @@ LEITSTAND_PROBE=/tmp/probe.png LEITSTAND_START=session .build/debug/Leitstand "<
 `LEITSTAND_SKILLTEST=<skill>` schickt in einer Probe-Session `/<skill>` wie aus dem Rechtsklick-Menü. `LEITSTAND_SKILLHINTERGRUND=<skill>` startet den Skill in der ersten Hintergrund-Session des Ordners, ohne sie zu öffnen. `LEITSTAND_DIALOGTEST` wählt eine Option per Nummer oder Textanfang.
 `LEITSTAND_TASTENTEST="roh:links|||runter|||links"` schickt Tasten in eine offene Session: `roh:` direkt ins Terminal, sonst über den Tastenweg der App. `tippe:<text>`, `leeren`, `uebersicht` und `wieder` prüfen den Entwurf. `terminal` wählt den Reiter Terminal, `zug:<zeile>` markiert per Maus einen Teil der Zeile. `LEITSTAND_TASTENSTART=<s>` legt den Start fest. Probeläufe haben einen eigenen Prompt-Verlauf.
 `LEITSTAND_BYTETEST=<datei>` schickt Ctrl+X, Ctrl+S, Ctrl+C, Esc und Ctrl+B über den Tastenweg aus dem Terminal an einen PTY mit `head -c 5` und gibt die angekommenen Bytes aus, erwartet `18 13 03 1b 02`. Danach schickt er Ctrl+A, Ctrl+E, Ctrl+K und Ctrl+X ins fokussierte Feld, zeigt Text und Cursor und erwartet am zweiten PTY nur `18`.
+`LEITSTAND_START=chat` öffnet einen Chat im Startordner (ohne Fenster, ohne Fokus). `LEITSTAND_CHAT=1` schaltet die Chat-Ansicht an. `LEITSTAND_CHATSENDEN="<text>"` sendet nach 2 s, `LEITSTAND_CHATANTWORT=<nr>` beantwortet Berechtigungskarten mit dieser Option, `LEITSTAND_CHATUNTERBRECHEN=<sek>` drückt Stopp, `LEITSTAND_CHATRESUME=<id>` setzt eine Session fort, `LEITSTAND_CHATREPLAY=<mitschnitt.ndjson>` spielt statt zu starten einen Mitschnitt ein, `LEITSTAND_CHATMITSCHNITT=<datei>` schreibt jede Zeile mit. `LEITSTAND_TESTMODELL=1` nimmt Haiku, `LEITSTAND_TESTMODUS=default` den Berechtigungsmodus. `.build/debug/chatspike` testet Protokoll und Modell ohne Fenster (`--replay-modell`, `--headless`).
 `LEITSTAND_GRUPPENTEST=1` legt zwei Gruppen an und startet eine echte Session in der zweiten. Die Session danach selbst entfernen.
 
 ## Nächste Schritte

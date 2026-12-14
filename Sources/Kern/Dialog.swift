@@ -226,11 +226,13 @@ public struct DialogKarte: View {
                             .clipShape(Capsule())
                         if !d.titel.isEmpty { Text(d.titel).font(.system(size: 14, weight: .semibold)).lineLimit(1) }
                         Spacer(minLength: 8)
-                        Text("Im Terminal")
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundColor(Farbe.leise)
-                            .contentShape(Rectangle())
-                            .onTapGesture { z.terminal() }
+                        if z.imTerminal != nil {
+                            Text("Im Terminal")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundColor(Farbe.leise)
+                                .contentShape(Rectangle())
+                                .onTapGesture { z.terminal() }
+                        }
                     }
                     ForEach(Array(d.zeilen.enumerated()), id: \.offset) { _, zeile in
                         if zeile.code {

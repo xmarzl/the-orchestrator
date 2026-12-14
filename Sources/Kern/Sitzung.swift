@@ -43,6 +43,7 @@ public final class Sitzung: ObservableObject {
     @Published public var claudeSek: Double = 0
     @Published public var aktivSek: Double = 0
     @Published public var kopiert = false
+    @Published public var ansicht = "terminal"
     // Klick in der Kopfleiste: "modus", "modell" oder "effort". Das Fenster schickt die passende Taste ins Terminal.
     public var aktion: ((String) -> Void)?
 

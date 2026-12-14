@@ -61,6 +61,7 @@ public struct KopfLeiste: View {
             .focusable(false)
             .help(s.sessionID)
             .layoutPriority(1)
+            AnsichtUmschalter(s)
 
             // Dropdown: Berechtigungsmodus wählen. Der Knopf trägt die Farbe des Modus.
             wahlKnopf(modusText, Auswahl.eintrag(Auswahl.modi, s.modus)) {

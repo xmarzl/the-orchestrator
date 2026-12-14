@@ -95,6 +95,10 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
 
     // Ein Terminal je geöffneter Session. Beim Wechsel zur Übersicht laufen sie weiter.
     var terminals: [String: LocalProcessTerminalView] = [:]
+    // Chat-Ansicht (optional je Session, Logik in ChatWechsel.swift): Modell und View je Session-ID, Fläche der Views.
+    var chats: [String: ChatModell] = [:]
+    var chatViews: [String: NSView] = [:]
+    let chatHalter = NSView()
     var titel: [String: String] = [:]
     var ordner: [String: String] = [:]
     var aktuell: String? = nil
@@ -188,9 +192,10 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
         eingabe.panel = { [weak self] in self?.sitzung.panelJSON() }
         eingabe.panelGesendet = { [weak self] in self?.sitzung.alleGesendet() }
         inhalt.registerForDraggedTypes([.fileURL, .png, .tiff])
-        inhalt.annehmen = { [weak self] in self.map { $0.inSession && !$0.eingabeView.isHidden } ?? false }
-        inhalt.ablegen = { [weak self] pb in self?.eingabe.ablegen(pb) ?? false }
+        inhalt.annehmen = { [weak self] in self.map { $0.inSession && ($0.chat != nil || !$0.eingabeView.isHidden) } ?? false }
+        inhalt.ablegen = { [weak self] pb in self?.aktiveEingabe.ablegen(pb) ?? false }
         sessionViews = [kopf, terminalHalter, rechts, reiterLeiste, reiterInhalt]
+        chatEinhaengen(kopf: kopf, rechts: rechts)
         uebersicht.translatesAutoresizingMaskIntoConstraints = false
         // Deckt die Zeile unter der Eingabe ab (Vim-Modus, Berechtigungsmodus): das steht schon in der Kopfleiste.
         fussDecke.wantsLayer = true
@@ -410,6 +415,7 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
     // Reiter Terminal: Terminal sichtbar, Eingabefeld über Claudes Eingabezeile. Sonst die Liste, Eingabefeld darunter.
     func anordnen() {
         guard inSession else { return }
+        if chatAnordnen() { return }
         let term = reiter.aktiv == .terminal
         if terminalHalter.isHidden == term { terminalHalter.isHidden = !term }
         if reiterInhalt.isHidden != term { reiterInhalt.isHidden = term }
@@ -445,18 +451,19 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
         guard inSession, aktuell != nil else { return }
         if sekunde % 5 == 1 {
             sitzung.markieren()
-            sessionAbgleichen()
+            if chat == nil { sessionAbgleichen() }
         }
         sitzung.laden()
+        chat?.kopf(in: sitzung)
         mitschrift.laden(sessionID: sitzung.sessionID, ordner: aktuell.flatMap { ordner[$0] } ?? "")
         let bp = "\(Sitzung.basis)/\(sitzung.sessionID).befehle.json"
         if let m = (try? FileManager.default.attributesOfItem(atPath: bp)[.modificationDate]) as? Date, m != befehleStand,
            let l = Befehle.ausDatei(bp) {
             befehleStand = m
-            eingabe.befehle = l
+            aktiveEingabe.befehle = l
         }
         let offen = sitzung.rueck.haken.values.filter { $0 == "an" }.count
-        if eingabe.panelAntworten != offen { eingabe.panelAntworten = offen }
+        if aktiveEingabe.panelAntworten != offen { aktiveEingabe.panelAntworten = offen }
         // Aktiv zählt nur, während dieses Fenster vorne ist und die Session zu sehen ist.
         if NSApp.isActive, fenster.isKeyWindow { sitzung.aktivTick(1) }
     }
@@ -551,9 +558,9 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
 
     // Ungesendeten Prompt der offenen Session aufheben. Leeres Feld löscht den Entwurf.
     func entwurfSichern() {
-        guard let k = aktuell, terminals[k] != nil else { return }
-        let b = eingabe.bildZustand
-        projekte.entwurfMerken(k, text: eingabe.text, bilder: b.pfade, zaehler: b.zaehler)
+        guard let k = aktuell, terminals[k] != nil || chats[k] != nil else { return }
+        let b = aktiveEingabe.bildZustand
+        projekte.entwurfMerken(k, text: aktiveEingabe.text, bilder: b.pfade, zaehler: b.zaehler)
     }
 
     func zeigeSession(_ key: String) {
@@ -579,13 +586,14 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
         befehleStand = nil
         eingabe.setzen(projekte.entwuerfe[key] ?? "")
         if let b = projekte.entwurfBilder[key] { eingabe.bilderLaden(b.pfade, zaehler: b.zaehler) } else { eingabe.bilderLeeren() }
+        chatZeigen(key)
         fussPruefen()
         tastaturZurueck()
     }
 
     // Session aus der Projektansicht öffnen: Hintergrund-Sessions per attach, andere per resume.
     func oeffnen(_ s: AgentSession) {
-        if terminals[s.id] != nil { return zeigeSession(s.id) }
+        if terminals[s.id] != nil || chats[s.id] != nil { return zeigeSession(s.id) }
         if s.kind == "beendet" {
             // Beendete Session im Hintergrund fortsetzen (gleiche ID), dann anhängen.
             hintergrund(ordner: s.cwd, fortsetzen: s.id, titel: s.name)
@@ -682,6 +690,7 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
     func aktion(_ was: String) {
         let teile = was.split(separator: ":", maxSplits: 1).map(String.init)
         let art = teile.first ?? "", wert = teile.count > 1 ? teile[1] : ""
+        if chatAktion(art, wert) { return }
         switch art {
         case "uebersicht": zurProjekt()
         case "modell": sitzung.befehl("model", wert)
@@ -704,6 +713,7 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
     // Tastatur dorthin, wo geschrieben werden soll: ins eigene Eingabefeld, bei Claudes Dialogen ins Terminal.
     func tastaturZurueck() {
         guard inSession else { return }
+        if let c = chat { c.eingabe.fokus(); return }
         if !eingabeView.isHidden { eingabe.fokus() } else if let t = terminal { fenster.makeFirstResponder(t) }
     }
 
@@ -920,6 +930,7 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
         if let k = sucheWaechter { NSEvent.removeMonitor(k) }
         if let k = wischWaechter { NSEvent.removeMonitor(k) }
         for t in terminals.values { t.terminate() }
+        chatsSchliessen()
         try? FileManager.default.removeItem(atPath: "\(Sitzung.basis)/fenster-\(sitzung.fenster).session")
         App.fenster.removeAll { $0 === self }
     }
@@ -1191,6 +1202,7 @@ final class App: NSObject, NSApplicationDelegate {
         let ordner = startOrdner ?? NSHomeDirectory()
         if start == "session" { f.neueSession(in: ordner, name: ProcessInfo.processInfo.environment["LEITSTAND_NAME"]) }
         if start == "sichtbar" { f.sichtbarStarten(ordner: ordner, titel: "Probe") }
+        if start == "chat" { f.chatTest(ordner: ordner) }
         if start.hasPrefix("attach:") {
             let kurz = String(start.dropFirst(7))
             f.oeffnen(AgentSession(id: kurz, kurz: kurz, name: "", cwd: ordner, kind: "background", state: "", startedAt: 0))

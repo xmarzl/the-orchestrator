@@ -281,12 +281,12 @@ public struct EinstellungenAnsicht: View {
         let suche = !z.text.trimmingCharacters(in: .whitespaces).isEmpty
         return ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: 2) {
-                ForEach([Einstellungen.gesetzt] + Einstellungen.gruppen, id: \.self) { g in
+                ForEach([AppEinstellungen.gruppe, Einstellungen.gesetzt] + Einstellungen.gruppen, id: \.self) { g in
                     let aktiv = !suche && z.gruppe == g
                     HStack(spacing: 8) {
                         Text(g).font(.system(size: 13, weight: aktiv ? .semibold : .regular)).lineLimit(1)
                         Spacer(minLength: 4)
-                        Text("\(z.anzahl(g))").font(.system(size: 11, weight: .semibold)).foregroundColor(Farbe.leise)
+                        Text("\(g == AppEinstellungen.gruppe ? 1 : z.anzahl(g))").font(.system(size: 11, weight: .semibold)).foregroundColor(Farbe.leise)
                     }
                     .padding(.horizontal, 10).frame(height: 30)
                     .background(aktiv ? Farbe.karte : (z.hover == "g:" + g ? Farbe.karte.opacity(0.6) : Color.clear))
@@ -299,7 +299,7 @@ public struct EinstellungenAnsicht: View {
                         z.feld?.stringValue = ""
                         z.gruppe = g
                     }
-                    if g == Einstellungen.gesetzt { Rectangle().fill(Farbe.linie).frame(height: 1).padding(.vertical, 6) }
+                    if g == Einstellungen.gesetzt || g == AppEinstellungen.gruppe { Rectangle().fill(Farbe.linie).frame(height: 1).padding(.vertical, 6) }
                 }
             }
             .padding(10)
@@ -312,7 +312,9 @@ public struct EinstellungenAnsicht: View {
         let suche = !z.text.trimmingCharacters(in: .whitespaces).isEmpty
         return ScrollView(.vertical) {
             LazyVStack(alignment: .leading, spacing: 0) {
-                if l.isEmpty {
+                if !suche && z.gruppe == AppEinstellungen.gruppe {
+                    AppEinstellungenListe()
+                } else if l.isEmpty {
                     Text(suche ? "Keine Treffer" : "Keine Einstellung gesetzt")
                         .font(.system(size: 13, weight: .semibold)).foregroundColor(Farbe.leise)
                         .frame(maxWidth: .infinity).frame(height: 80)
