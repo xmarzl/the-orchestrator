@@ -213,6 +213,18 @@ public struct DialogKarte: View {
     @ObservedObject var z: DialogZustand
     public init(_ z: DialogZustand) { self.z = z }
 
+    // Höchstens so hoch ist der Inhaltsbereich. Länger = Scrollen im Bereich, Knöpfe bleiben im Fenster.
+    static let maxInhaltHoehe: CGFloat = 240
+
+    // Aufeinanderfolgende Zeilen gleicher Art ein Block: ein Diff mit 40 Zeilen wird ein Code-Block statt 40 Karten.
+    public static func gruppen(_ zeilen: [TerminalDialog.Zeile]) -> [(text: String, code: Bool)] {
+        var g: [(text: String, code: Bool)] = []
+        for z in zeilen {
+            if let l = g.last, l.code == z.code { g[g.count - 1].text += "\n" + z.text } else { g.append((z.text, z.code)) }
+        }
+        return g
+    }
+
     public var body: some View {
         VStack(spacing: 0) {
             if let d = z.dialog {
@@ -232,22 +244,30 @@ public struct DialogKarte: View {
                             .contentShape(Rectangle())
                             .onTapGesture { z.terminal() }
                     }
-                    ForEach(Array(d.zeilen.enumerated()), id: \.offset) { _, zeile in
-                        if zeile.code {
-                            Text(zeile.text)
-                                .font(.system(size: 12.5, design: .monospaced))
-                                .lineLimit(6)
-                                .textSelection(.enabled)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .padding(.horizontal, 10).padding(.vertical, 8)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(Farbe.flaeche)
-                                .clipShape(RoundedRectangle(cornerRadius: 8))
-                        } else {
-                            Text(zeile.text).font(.system(size: 12.5)).foregroundColor(Farbe.leise)
-                                .textSelection(.enabled)
-                                .fixedSize(horizontal: false, vertical: true)
+                    // Inhalt (Diff, Befehl) in einem scrollbaren Bereich: Frage und Knöpfe bleiben immer sichtbar.
+                    if !d.zeilen.isEmpty {
+                        ScrollView(.vertical, showsIndicators: true) {
+                            VStack(alignment: .leading, spacing: 10) {
+                                ForEach(Array(Self.gruppen(d.zeilen).enumerated()), id: \.offset) { _, g in
+                                    if g.code {
+                                        Text(g.text)
+                                            .font(.system(size: 12.5, design: .monospaced))
+                                            .textSelection(.enabled)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                            .padding(.horizontal, 10).padding(.vertical, 8)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                            .background(Farbe.flaeche)
+                                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                                    } else {
+                                        Text(g.text).font(.system(size: 12.5)).foregroundColor(Farbe.leise)
+                                            .textSelection(.enabled)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                    }
+                                }
+                            }
                         }
+                        .frame(maxHeight: Self.maxInhaltHoehe)
                     }
                     if !d.frage.isEmpty { Text(d.frage).font(.system(size: 14, weight: .semibold)) }
                     VStack(alignment: .leading, spacing: 6) {
