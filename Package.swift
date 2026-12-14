@@ -11,5 +11,6 @@ let package = Package(
         .target(name: "Kern", path: "Sources/Kern"),
         .executableTarget(name: "Leitstand", dependencies: ["Kern", "SwiftTerm"], path: "Sources/Leitstand"),
         .executableTarget(name: "bilder", dependencies: ["Kern"], path: "Sources/bilder"),
+        .executableTarget(name: "chatspike", dependencies: ["Kern"], path: "Sources/chatspike"),
     ]
 )
