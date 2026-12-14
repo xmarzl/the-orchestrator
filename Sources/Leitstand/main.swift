@@ -1104,6 +1104,34 @@ final class App: NSObject, NSApplicationDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + start) { MainActor.assumeIsolated { schritt(0) } }
     }
 
+    // Strg+X, Strg+S, Strg+C, Esc, Strg+B über den Tastenweg des Eingabefelds an einen echten PTY.
+    // Dort läuft statt Claude „head -c 5“ im Raw-Modus und schreibt die Bytes unverändert in die Datei.
+    func bytetest(_ f: Fenster, _ datei: String) {
+        let pty = LocalProcessTerminalView(frame: NSRect(x: 0, y: 0, width: 400, height: 200))
+        pty.startProcess(executable: "/bin/sh", args: ["-c", "stty raw -echo; head -c 5 > \(f.q(datei))"], environment: nil, execName: nil)
+        f.eingabe.taste = { [weak pty] folge in pty?.send(txt: folge) }
+        let tasten: [(String, String, UInt16, NSEvent.ModifierFlags)] = [
+            ("\u{18}", "x", 7, .control), ("\u{13}", "s", 1, .control), ("\u{03}", "c", 8, .control),
+            ("\u{1b}", "\u{1b}", 53, []), ("\u{02}", "b", 11, .control)]
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+            MainActor.assumeIsolated {
+                f.eingabe.fokus()
+                print("bytetest: feldFokus=\(f.eingabe.hatFokus)")
+                for (z, ohne, code, mods) in tasten {
+                    if let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: mods, timestamp: ProcessInfo.processInfo.systemUptime,
+                                                windowNumber: f.fenster.windowNumber, context: nil, characters: z, charactersIgnoringModifiers: ohne, isARepeat: false, keyCode: code) {
+                        f.eingabe.tasteWeiter(e)
+                    }
+                }
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
+            let d = FileManager.default.contents(atPath: datei) ?? Data()
+            print("bytetest: bytes=" + d.map { String(format: "%02x", $0) }.joined(separator: " "))
+            _ = pty
+        }
+    }
+
     // Probemodus für Tests: kein sichtbares Fenster, kein Fokus. Wartet und zeichnet das Fenster als PNG.
     // LEITSTAND_START=session startet dazu eine frische Session im Startordner, projekt öffnet die Projektansicht.
     func probe(_ bild: String) {
@@ -1151,6 +1179,7 @@ final class App: NSObject, NSApplicationDelegate {
             }
         }
         if let schritte = ProcessInfo.processInfo.environment["LEITSTAND_TASTENTEST"] { tastentest(f, schritte.components(separatedBy: "|||")) }
+        if let datei = ProcessInfo.processInfo.environment["LEITSTAND_BYTETEST"] { bytetest(f, datei) }
         if let wahl = ProcessInfo.processInfo.environment["LEITSTAND_DIALOGTEST"] {
             // Live-Test der Dialog-Karte: wartet auf einen erkannten Auswahldialog und klickt die Option mit dieser Nummer.
             var erledigt = false
@@ -1607,8 +1636,9 @@ final class App: NSObject, NSApplicationDelegate {
         eintrag(bearbeiten, "Einfügen", #selector(NSText.paste(_:)), "v")
         eintrag(bearbeiten, "Alles auswählen", #selector(NSText.selectAll(_:)), "a")
         let fensterM = NSMenu(title: "Fenster")
-        eintrag(fensterM, "Nächster Tab", #selector(NSWindow.selectNextTab(_:)), "\t", .control)
-        eintrag(fensterM, "Vorheriger Tab", #selector(NSWindow.selectPreviousTab(_:)), "\t", [.control, .shift])
+        // Strg gehört Claude Code, Tabs wechseln deshalb mit Cmd+Option+Pfeil.
+        eintrag(fensterM, "Nächster Tab", #selector(NSWindow.selectNextTab(_:)), String(UnicodeScalar(UInt16(NSRightArrowFunctionKey))!), [.command, .option])
+        eintrag(fensterM, "Vorheriger Tab", #selector(NSWindow.selectPreviousTab(_:)), String(UnicodeScalar(UInt16(NSLeftArrowFunctionKey))!), [.command, .option])
         for m in [app, ablage, bearbeiten, fensterM] {
             let i = NSMenuItem()
             i.submenu = m
