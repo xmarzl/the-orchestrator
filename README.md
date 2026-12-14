@@ -108,6 +108,7 @@ Danach fehlt nur die Anweisung für die Notizdatei: [bruecke/notizdatei-anleitun
 - Zeigt Claude eine Rückfrage oder Auswahl, springt die Ansicht aufs Terminal und danach zurück.
 - Eigenes Eingabefeld statt Claudes Eingabezeile. Claudes eigene Zeile nimmt keinen Text mehr an, auch kein Diktat.
   - Enter sendet, Shift+Enter macht eine neue Zeile.
+  - Wächst das Feld, wird das Terminal um ganze Zeilen kürzer. Die Zeile darüber bleibt ganz sichtbar.
   - Pfeil links im leeren Feld führt zurück. Unsichtbare Zeichen zählen nicht als Text, ihre Codes landen in `~/.claude/leitstand/eingabe-unsichtbar.log`.
   - `/` schlägt alle Befehle der Session vor, auch Skills, Plugins und MCP, mit Beschreibung.
   - `@` schlägt Dateien des Projektordners vor.
@@ -115,7 +116,7 @@ Danach fehlt nur die Anweisung für die Notizdatei: [bruecke/notizdatei-anleitun
   - Bilder und Dateien lassen sich irgendwo auf das Session-Fenster ziehen und landen im Eingabefeld.
   - Pfeil hoch holt frühere Eingaben, Pfeil links im leeren Feld führt zurück zum Projekt.
   - `!befehl` läuft als Shell-Befehl wie in Claude Code.
-  - Esc unterbricht Claude, Shift+Tab schaltet den Modus, Ctrl+O, Ctrl+T und Ctrl+B gehen an Claude.
+  - Esc unterbricht Claude, Shift+Tab schaltet den Modus. Ctrl+A, E, K, P, N, F, B, H und D bearbeiten im Feld das Feld. Alle anderen Ctrl-Tasten gehen unverändert an Claude, auch Chords wie Ctrl+X Ctrl+S. Hat das Terminal den Fokus, gehen alle Ctrl-Tasten an Claude.
 - Rückfragen per Klick: Freigaben, Auswahlfragen und Plan-Freigaben erscheinen als Karte über dem Eingabefeld.
   - Freigabe: Erlauben oder Ablehnen, mit optionaler Rückmeldung.
   - Auswahlfrage: Optionen mit Haken oder eigene Antwort.
@@ -169,7 +170,7 @@ open "dist/The Orchestrator.app"
 Das Skript baut die App, zeichnet die Bilder in `docs/bilder` neu und erzeugt das App-Icon.
 `zsh werkzeuge/release.sh` baut ohne neue Bilder und packt `dist/The-Orchestrator-<VERSION>.zip` für die Releases. Es zeigt Pfad und SHA-256 und lädt nichts hoch.
 
-Tasten: Cmd+0 Projekte, Cmd+N Ordner hinzufügen, Cmd+T neuer Tab, Ctrl+Tab nächster Tab.
+Tasten: Cmd+0 Projekte, Cmd+N Ordner hinzufügen, Cmd+T neuer Tab, Cmd+Option+Pfeil rechts und links nächster und vorheriger Tab. Ctrl bleibt Claude Code vorbehalten, bis auf die Bearbeitungstasten im Eingabefeld.
 
 ## Einrichten
 
@@ -216,6 +217,7 @@ LEITSTAND_PROBE=/tmp/probe.png LEITSTAND_START=session .build/debug/Leitstand "<
 `LEITSTAND_START=session LEITSTAND_NAME=<name>` startet eine Probe-Session mit Namen.
 `LEITSTAND_SKILLTEST=<skill>` schickt in einer Probe-Session `/<skill>` wie aus dem Rechtsklick-Menü. `LEITSTAND_SKILLHINTERGRUND=<skill>` startet den Skill in der ersten Hintergrund-Session des Ordners, ohne sie zu öffnen. `LEITSTAND_DIALOGTEST` wählt eine Option per Nummer oder Textanfang.
 `LEITSTAND_TASTENTEST="roh:links|||runter|||links"` schickt Tasten in eine offene Session: `roh:` direkt ins Terminal, sonst über den Tastenweg der App. `tippe:<text>`, `leeren`, `uebersicht` und `wieder` prüfen den Entwurf. `terminal` wählt den Reiter Terminal, `zug:<zeile>` markiert per Maus einen Teil der Zeile. `LEITSTAND_TASTENSTART=<s>` legt den Start fest. Probeläufe haben einen eigenen Prompt-Verlauf.
+`LEITSTAND_BYTETEST=<datei>` schickt Ctrl+X, Ctrl+S, Ctrl+C, Esc und Ctrl+B über den Tastenweg aus dem Terminal an einen PTY mit `head -c 5` und gibt die angekommenen Bytes aus, erwartet `18 13 03 1b 02`. Danach schickt er Ctrl+A, Ctrl+E, Ctrl+K und Ctrl+X ins fokussierte Feld, zeigt Text und Cursor und erwartet am zweiten PTY nur `18`.
 `LEITSTAND_GRUPPENTEST=1` legt zwei Gruppen an und startet eine echte Session in der zweiten. Die Session danach selbst entfernen.
 
 ## Nächste Schritte

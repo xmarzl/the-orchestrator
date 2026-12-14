@@ -67,6 +67,9 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
     let eingabe = EingabeZustand()
     var eingabeView: NSView!
     var eingabeMin: NSLayoutConstraint!
+    // Unterkante des Terminals. Wächst das Feld über Claudes Eingabebereich hinaus, rückt sie um ganze Zeilen nach oben.
+    var terminalUnten: NSLayoutConstraint!
+    var textBeobachter: Any?
     var tastenWaechter: Any?
     // Schnellsuche (Cmd+K) als Überlagerung über allem. Hängt nur im Fenster, solange sie offen ist.
     let suche: Suche
@@ -173,6 +176,8 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
         dialogZ.senden = { [weak self] tasten in self?.terminal?.send(txt: tasten) }
         dialogZ.imTerminal = { [weak self] in self?.reiter.waehlen(.terminal) }
         eingabe.senden = { [weak self] text in self?.senden(text) }
+        // Höhe gleich nach jeder Textänderung anpassen, nicht erst beim nächsten Takt.
+        textBeobachter = eingabe.$text.sink { [weak self] _ in DispatchQueue.main.async { self?.fussPruefen() } }
         eingabe.taste = { [weak self] folge in self?.terminal?.send(txt: folge) }
         eingabe.zurueck = { [weak self] in
             guard let s = self else { return }
@@ -192,6 +197,7 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
         fussDecke.layer?.backgroundColor = NSColor.white.cgColor
         fussDecke.isHidden = true
         fussHoehe = fussDecke.heightAnchor.constraint(equalToConstant: 24)
+        terminalUnten = terminalHalter.bottomAnchor.constraint(equalTo: inhalt.bottomAnchor)
         NSLayoutConstraint.activate([
             rechts.topAnchor.constraint(equalTo: inhalt.topAnchor),
             rechts.bottomAnchor.constraint(equalTo: inhalt.bottomAnchor),
@@ -218,7 +224,7 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
             terminalHalter.topAnchor.constraint(equalTo: reiterLeiste.bottomAnchor, constant: 4),
             terminalHalter.leadingAnchor.constraint(equalTo: inhalt.leadingAnchor, constant: 6),
             terminalHalter.trailingAnchor.constraint(equalTo: rechts.leadingAnchor),
-            terminalHalter.bottomAnchor.constraint(equalTo: inhalt.bottomAnchor),
+            terminalUnten,
             fussDecke.leadingAnchor.constraint(equalTo: inhalt.leadingAnchor),
             fussDecke.trailingAnchor.constraint(equalTo: rechts.leadingAnchor),
             fussDecke.bottomAnchor.constraint(equalTo: inhalt.bottomAnchor),
@@ -412,6 +418,7 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
             NSLayoutConstraint.deactivate(inhaltUnten)
             inhaltUnten[unten].isActive = true
         }
+        if eingabeView.isHidden, terminalUnten.constant != 0 { terminalUnten.constant = 0 }
         if !term {
             if !fussDecke.isHidden { fussDecke.isHidden = true }
             if eingabeMin.constant != 60 { eingabeMin.constant = 60 }
@@ -788,6 +795,13 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
         ceil(CTFontGetAscent(f) + CTFontGetDescent(f) + CTFontGetLeading(f))
     }
 
+    // So viel rückt das Terminal nach oben, wenn das Feld höher ist als Claudes Eingabebereich. Immer ganze Zeilen:
+    // dann bleibt Claudes Bereich gleich hoch, und die Zeile über dem Feld ist ganz sichtbar.
+    static func terminalAbzug(feld: CGFloat, claude: CGFloat, zeile: CGFloat) -> CGFloat {
+        guard zeile > 0, feld > claude + 0.5 else { return 0 }
+        return ceil((feld - claude - 0.5) / zeile) * zeile
+    }
+
     func fussPruefen() {
         guard inSession, let t = terminal, let p = Fenster.puffer(t), p.rows > 2 else {
             if !fussDecke.isHidden { fussDecke.isHidden = true }
@@ -801,7 +815,12 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
             eingabeGesehen = true
             // Genau ab Claudes oberem Rand. Ein Zuschlag schnitt die Zeile darüber an (Hinweise wie „Auto-update failed“).
             let h = ceil(t.bounds.height - CGFloat(oben) * zh)
-            if reiter.aktiv == .terminal, abs(eingabeMin.constant - h) > 0.5 { eingabeMin.constant = h }
+            if reiter.aktiv == .terminal {
+                // Feld höher als Claudes Bereich: Terminal um ganze Zeilen kürzen, Feld reicht genau bis Claudes oberen Rand.
+                let abzug = Fenster.terminalAbzug(feld: eingabeView.intrinsicContentSize.height, claude: h, zeile: zh)
+                if abs(terminalUnten.constant + abzug) > 0.5 { terminalUnten.constant = -abzug }
+                if abs(eingabeMin.constant - (h + abzug)) > 0.5 { eingabeMin.constant = h + abzug }
+            }
             if eingabeView.isHidden {
                 eingabeView.isHidden = false
                 if fenster.firstResponder === t || fenster.firstResponder === fenster { eingabe.fokus() }
@@ -1104,6 +1123,60 @@ final class App: NSObject, NSApplicationDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + start) { MainActor.assumeIsolated { schritt(0) } }
     }
 
+    // Strg+X, Strg+S, Strg+C, Esc, Strg+B über den Tastenweg aus dem Terminal (tasteWeiter) an einen echten PTY.
+    // Dort läuft statt Claude „head -c 5“ im Raw-Modus und schreibt die Bytes unverändert in die Datei.
+    // Danach Feldtest: Strg+A, Strg+E, Strg+K direkt im fokussierten Feld bearbeiten den Text und senden kein Byte,
+    // Strg+X im Feld geht als Byte an einen zweiten PTY („head -c 1“, erwartet 18).
+    func bytetest(_ f: Fenster, _ datei: String) {
+        let pty = LocalProcessTerminalView(frame: NSRect(x: 0, y: 0, width: 400, height: 200))
+        pty.startProcess(executable: "/bin/sh", args: ["-c", "stty raw -echo; head -c 5 > \(f.q(datei))"], environment: nil, execName: nil)
+        let feldDatei = datei + ".feld"
+        let pty2 = LocalProcessTerminalView(frame: NSRect(x: 0, y: 0, width: 400, height: 200))
+        pty2.startProcess(executable: "/bin/sh", args: ["-c", "stty raw -echo; head -c 1 > \(f.q(feldDatei))"], environment: nil, execName: nil)
+        f.eingabe.taste = { [weak pty] folge in pty?.send(txt: folge) }
+        func taste(_ z: String, _ ohne: String, _ code: UInt16, _ mods: NSEvent.ModifierFlags) -> NSEvent? {
+            NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: mods, timestamp: ProcessInfo.processInfo.systemUptime,
+                             windowNumber: f.fenster.windowNumber, context: nil, characters: z, charactersIgnoringModifiers: ohne, isARepeat: false, keyCode: code)
+        }
+        let tasten: [(String, String, UInt16, NSEvent.ModifierFlags)] = [
+            ("\u{18}", "x", 7, .control), ("\u{13}", "s", 1, .control), ("\u{03}", "c", 8, .control),
+            ("\u{1b}", "\u{1b}", 53, []), ("\u{02}", "b", 11, .control)]
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+            MainActor.assumeIsolated {
+                f.eingabe.fokus()
+                print("bytetest: feldFokus=\(f.eingabe.hatFokus)")
+                for (z, ohne, code, mods) in tasten { if let e = taste(z, ohne, code, mods) { f.eingabe.tasteWeiter(e) } }
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+            MainActor.assumeIsolated {
+                f.eingabe.taste = { [weak pty2] folge in pty2?.send(txt: folge) }
+                f.eingabe.fokus()
+                guard let tv = f.fenster.firstResponder as? NSTextView else { print("feldtest: kein Feldfokus"); return }
+                func stand() -> String { "text=[\(tv.string)] cursor=\(tv.selectedRange().location)" }
+                tv.string = "eins zwei"
+                tv.setSelectedRange(NSRange(location: 4, length: 0))
+                print("feldtest: vorher \(stand())")
+                for (z, ohne, code, name) in [("\u{01}", "a", UInt16(0), "Strg+A"), ("\u{05}", "e", 14, "Strg+E")] {
+                    if let e = taste(z, ohne, code, .control) { tv.keyDown(with: e) }
+                    print("feldtest: \(name) \(stand())")
+                }
+                tv.setSelectedRange(NSRange(location: 4, length: 0))
+                if let e = taste("\u{0b}", "k", 40, .control) { tv.keyDown(with: e) }
+                print("feldtest: Strg+K ab 4 \(stand())")
+                if let e = taste("\u{18}", "x", 7, .control) { tv.keyDown(with: e) }
+                print("feldtest: Strg+X \(stand())")
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
+            for (name, pfad) in [("bytetest: bytes=", datei), ("feldtest: bytes=", feldDatei)] {
+                let d = FileManager.default.contents(atPath: pfad) ?? Data()
+                print(name + d.map { String(format: "%02x", $0) }.joined(separator: " "))
+            }
+            _ = pty; _ = pty2
+        }
+    }
+
     // Probemodus für Tests: kein sichtbares Fenster, kein Fokus. Wartet und zeichnet das Fenster als PNG.
     // LEITSTAND_START=session startet dazu eine frische Session im Startordner, projekt öffnet die Projektansicht.
     func probe(_ bild: String) {
@@ -1151,6 +1224,7 @@ final class App: NSObject, NSApplicationDelegate {
             }
         }
         if let schritte = ProcessInfo.processInfo.environment["LEITSTAND_TASTENTEST"] { tastentest(f, schritte.components(separatedBy: "|||")) }
+        if let datei = ProcessInfo.processInfo.environment["LEITSTAND_BYTETEST"] { bytetest(f, datei) }
         if let wahl = ProcessInfo.processInfo.environment["LEITSTAND_DIALOGTEST"] {
             // Live-Test der Dialog-Karte: wartet auf einen erkannten Auswahldialog und klickt die Option mit dieser Nummer.
             var erledigt = false
@@ -1607,8 +1681,9 @@ final class App: NSObject, NSApplicationDelegate {
         eintrag(bearbeiten, "Einfügen", #selector(NSText.paste(_:)), "v")
         eintrag(bearbeiten, "Alles auswählen", #selector(NSText.selectAll(_:)), "a")
         let fensterM = NSMenu(title: "Fenster")
-        eintrag(fensterM, "Nächster Tab", #selector(NSWindow.selectNextTab(_:)), "\t", .control)
-        eintrag(fensterM, "Vorheriger Tab", #selector(NSWindow.selectPreviousTab(_:)), "\t", [.control, .shift])
+        // Strg gehört Claude Code, Tabs wechseln deshalb mit Cmd+Option+Pfeil.
+        eintrag(fensterM, "Nächster Tab", #selector(NSWindow.selectNextTab(_:)), String(UnicodeScalar(UInt16(NSRightArrowFunctionKey))!), [.command, .option])
+        eintrag(fensterM, "Vorheriger Tab", #selector(NSWindow.selectPreviousTab(_:)), String(UnicodeScalar(UInt16(NSLeftArrowFunctionKey))!), [.command, .option])
         for m in [app, ablage, bearbeiten, fensterM] {
             let i = NSMenuItem()
             i.submenu = m

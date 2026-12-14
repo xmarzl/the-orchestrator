@@ -75,7 +75,12 @@ public final class EingabeZustand: ObservableObject {
     public var hatFokus: Bool { feld.map { $0.window?.firstResponder === $0 } ?? false }
 
     // Taste aus dem Terminal weiterreichen, sobald dort getippt wird.
+    // Strg-Tasten aus dem Terminal gehen alle als Byte an Claude, auch die Emacs-Tasten des Felds.
     public func tasteWeiter(_ e: NSEvent) {
+        if let folge = EingabeText.ctrlFolge(e) {
+            taste?(folge)
+            return
+        }
         fokus()
         feld?.keyDown(with: e)
     }
@@ -321,12 +326,24 @@ public final class EingabeText: NSTextView {
         return s.range(of: "\n", options: [], range: NSRange(location: ab, length: s.length - ab)).location == NSNotFound
     }
 
-    // Ctrl-Kürzel von Claude Code gehen ans Terminal: C abbrechen, O Verlauf, T Aufgaben, B Hintergrund, L neu zeichnen.
-    static let ctrlAnClaude: [String: String] = ["c": "\u{03}", "o": "\u{0f}", "t": "\u{14}", "b": "\u{02}", "l": "\u{0c}"]
+    // Strg gehört Claude Code: Strg+Buchstabe und Strg+@ [ \ ] ^ _ gehen als Steuerbyte ans Terminal,
+    // auch Chords wie Strg+X Strg+S (0x18 0x13). App-Kürzel laufen nur über Cmd.
+    public static func ctrlFolge(_ e: NSEvent) -> String? {
+        guard e.modifierFlags.intersection([.control, .command, .option]) == .control,
+              let s = e.charactersIgnoringModifiers?.unicodeScalars, s.count == 1, let v = s.first?.value else { return nil }
+        switch v {
+        case 0x61...0x7A: return String(UnicodeScalar(UInt8(v - 0x60)))   // a … z
+        case 0x40...0x5F: return String(UnicodeScalar(UInt8(v - 0x40)))   // @ A … Z [ \ ] ^ _
+        default: return nil
+        }
+    }
+
+    // Emacs-Tasten bearbeiten im Feld weiter das Feld: Strg+A/E Zeilenanfang/-ende, K Rest löschen,
+    // P/N Zeile hoch/runter, F/B Zeichen vor/zurück, H/D Zeichen löschen. Alle anderen Strg-Tasten gehen als Byte an Claude.
+    static let emacsImFeld: Set<String> = ["a", "e", "k", "p", "n", "f", "b", "h", "d"]
 
     override public func keyDown(with e: NSEvent) {
-        if e.modifierFlags.contains(.control), !e.modifierFlags.contains(.command),
-           let k = e.charactersIgnoringModifiers?.lowercased(), let folge = EingabeText.ctrlAnClaude[k] {
+        if let folge = EingabeText.ctrlFolge(e), !EingabeText.emacsImFeld.contains(e.charactersIgnoringModifiers?.lowercased() ?? "") {
             z?.taste?(folge)
             return
         }

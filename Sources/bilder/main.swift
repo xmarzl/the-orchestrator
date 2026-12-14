@@ -157,6 +157,19 @@ precondition(Bloecke.istWFrage("Welche Sprache zuerst übersetzen?") && !Bloecke
 pruefe(EingabeZustand.leer("") && EingabeZustand.leer(" \n\t") && EingabeZustand.leer("\u{00A0}"), "Leerraum ist leer")
 pruefe(EingabeZustand.leer("\u{200B}") && EingabeZustand.leer("\u{FEFF}") && EingabeZustand.leer("\u{FFFC}") && EingabeZustand.leer("\u{F702}"), "unsichtbare Zeichen sind leer")
 pruefe(!EingabeZustand.leer("a") && !EingabeZustand.leer("\u{200B}x") && !EingabeZustand.leer("[Bild 1]") && !EingabeZustand.leer("ü"), "sichtbarer Text ist nicht leer")
+// Das Eingabefeld meldet seine Höhe: wächst mit den Zeilen, schrumpft beim Löschen. Daran kürzt die App das Terminal.
+let hz = EingabeZustand()
+let hv = NSHostingView(rootView: EingabeAnsicht(hz))
+hv.frame = NSRect(x: 0, y: 0, width: 900, height: 400)
+func feldHoehe(_ text: String) -> CGFloat {
+    hz.text = text
+    RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+    hv.layoutSubtreeIfNeeded()
+    return hv.intrinsicContentSize.height
+}
+let h0 = feldHoehe(""), h11 = feldHoehe(Array(repeating: "test", count: 11).joined(separator: "\n")), hLeer = feldHoehe("")
+print("feldhoehe leer=\(h0) elf=\(h11) wieder=\(hLeer)")
+pruefe(h0 > 0 && h11 > h0 + 100 && abs(hLeer - h0) < 0.5, "Feldhöhe wächst und schrumpft")
 print("Selbsttest \(geprueft)/\(geprueft) grün")
 
 let s = Sitzung(fenster: "bild", ordner: "/tmp", sessionID: "3f9c2a71-5b8e-4d2c-9a1f-7e6b0c4d2e18")
