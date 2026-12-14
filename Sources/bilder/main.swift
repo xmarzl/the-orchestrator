@@ -1007,6 +1007,17 @@ MainActor.assumeIsolated {
     precondition(gesendet == "1" && dz.dialog == nil, "Klick sendet die Ziffer")
     dz.zeigen(TerminalDialog.lesen(bildschirmFreigabe))
     precondition(dz.dialog == nil, "gleicher Dialog nach dem Klick keine zweite Karte")
+
+    // Langer Diff (Edit file): ein Code-Block im Scrollbereich, Knöpfe bleiben sichtbar.
+    var lang = [randLinie, " Edit file", " nextcloud.py", strichLinie]
+    for i in 100..<130 { lang.append(" \(i) " + (i % 3 == 0 ? "+" : " ") + "    zeile\(i) = wert(\(i))") }
+    lang += [strichLinie, " Do you want to make this edit to nextcloud.py?", " ❯ 1. Yes", "   2. Yes, allow all edits during this session", "   3. No", "", " esc to cancel", String(repeating: "─", count: 70) + " name ─"]
+    let ld = TerminalDialog.lesen(lang)
+    precondition(ld != nil && ld!.zeilen.count >= 30, "langer Diff wird gelesen")
+    precondition(DialogKarte.gruppen(ld!.zeilen).count <= 2, "Diff-Zeilen werden ein Block")
+    let lz = DialogZustand()
+    lz.zeigen(ld)
+    png(DialogKarte(lz).background(Color.white), 760, 560, "dialog-karte-lang")
 }
 
 // MARK: - Einstellungsmenü: JSON mit Reihenfolge und Schreiben nur der Abweichungen (Wegwerf-Dateien)
