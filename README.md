@@ -62,7 +62,8 @@ Danach fehlt nur die Anweisung für die Notizdatei: [bruecke/notizdatei-anleitun
 - Wischen nach rechts in der Übersicht führt zurück in die markierte Session.
 - Pfeil hoch und Pfeil runter wandern durch die Sessions, Enter und Pfeil rechts öffnen die markierte.
 - Sessions in einem Worktree (`<projekt>/.claude/worktrees/<name>`) stehen beim Projekt davor, nicht in einem eigenen Projekt.
-- Pfeil zurück aus einer Worktree-Session führt ins Projekt. Gespeicherte Reihenfolge, Gruppen und Pins werden beim Laden auf den Projektordner zusammengeführt. Verläufe aus Worktree-Ordnern erscheinen unter Beendet und Resume, gelöschte Worktrees nicht. Tote Projekte ohne Session mit fehlendem Ordner verschwinden aus der gespeicherten Reihenfolge.
+- Pfeil zurück aus einer Worktree-Session führt ins Projekt. Gespeicherte Reihenfolge, Gruppen und Pins werden beim Laden auf den Projektordner zusammengeführt. Verläufe aus Worktree-Ordnern erscheinen unter Beendet und Resume, gelöschte Worktrees nicht.
+- Projekte entstehen nur von Hand (Plus oben oder Startordner). Sessions in Ordnern ohne Projekt erscheinen nur unter „Aktiv“ mit dem Ordnernamen, ohne Karte. Pfeil zurück führt dann nach „Aktiv“.
 - Rechtsklick: Skills, umbenennen, Session-ID kopieren, anpinnen, in Gruppe hinzufügen, beenden, aus der Liste entfernen.
 - Rechtsklick „Skills“: alle Skills der Session, auch aus Plugins. Ein Klick startet den Skill in der Session, die Übersicht bleibt offen.
 - Der Stern neben einem Skill macht ihn zum Favoriten. Favoriten stehen oben in der Liste.

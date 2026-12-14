@@ -186,7 +186,6 @@ public final class Projekte: ObservableObject {
         // Worktree-Pfade aus älteren Versionen auf den Projektordner abbilden, ohne Doppelte.
         var gesehenPfade = Set<String>()
         self.reihenfolge = roh.map { AgentSession.projekt(von: $0) }.filter { gesehenPfade.insert($0).inserted }
-        bereinigenOffen = reihenfolge == nil
         guard speichern else { return }
         sessionFolge = (d.dictionary(forKey: "sessionReihenfolge") as? [String: [String]]) ?? [:]
         angepinnt = (d.dictionary(forKey: "sessionAngepinnt") as? [String: [String]]) ?? [:]
@@ -281,30 +280,19 @@ public final class Projekte: ObservableObject {
         if let roh = try? JSONEncoder().encode(gruppen) { d.set(roh, forKey: "sessionGruppen") }
     }
 
-    // Neue Ordner aus der Session-Liste hängen hinten an. Die eigene Reihenfolge bleibt.
+    // Projekte entstehen nur von Hand (Plus, Startordner). Sessions in Ordnern ohne Projekt erscheinen nur unter „Aktiv“.
     public func setzen(_ neu: [AgentSession]) {
         if neu != sessions { sessions = neu }
         // Eigener Name gilt, bis Claude Code ihn selbst meldet.
         for s in neu where namen[s.id] == s.name { namen[s.id] = nil }
-        var r = reihenfolge
-        if bereinigenOffen && !neu.isEmpty {
-            bereinigenOffen = false
-            r = Projekte.bereinigt(r, mitSession: Set(neu.map(\.projekt)), existiert: existiert)
-        }
-        for s in neu where !r.contains(s.projekt) { r.append(s.projekt) }
-        if r != reihenfolge { reihenfolge = r; sichern() }
         if !geladen { geladen = true }
     }
 
-    // Entfernt Projekte ohne Session, deren Ordner nicht mehr existiert (etwa Testordner in tmp). Existierende Ordner bleiben.
-    // Pfade unter /Volumes bleiben (Volume evtl. nicht eingehängt).
-    public static func bereinigt(_ liste: [String], mitSession: Set<String>, existiert: (String) -> Bool) -> [String] {
-        liste.filter { mitSession.contains($0) || $0.hasPrefix("/Volumes/") || existiert($0) }
+    // Projekte mit aktiven Sessions: erst die Karten in ihrer Reihenfolge, dann Ordner ohne Karte.
+    public func aktiveProjekte() -> [String] {
+        let pfade = Set(sessions.filter { $0.wartet || $0.arbeitet }.map(\.projekt))
+        return reihenfolge.filter { pfade.contains($0) } + pfade.subtracting(reihenfolge).sorted()
     }
-
-    // Einmal beim ersten setzen, wenn die echten Sessions vorliegen. Nur für die gespeicherte Reihenfolge.
-    public var bereinigenOffen = false
-    public var existiert: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }
 
     public func hinzufuegen(_ ordner: String) {
         let pfad = AgentSession.projekt(von: ordner)
@@ -799,7 +787,7 @@ struct MeldungsListe: View {
     @ObservedObject var p: Projekte
 
     var body: some View {
-        let aktiv = p.reihenfolge.filter { pfad in p.sessions.contains { $0.projekt == pfad && ($0.wartet || $0.arbeitet) } }
+        let aktiv = p.aktiveProjekte()
         ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: 6) {
                 if aktiv.isEmpty {

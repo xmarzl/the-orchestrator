@@ -532,7 +532,11 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
     // Kam sie aus dem Reiter „Aktiv“, geht es dorthin zurück, sonst in ihr Projekt.
     func zurProjekt() {
         if let k = aktuell {
-            if let o = ordner[k], !(projekte.ansicht == .aktiv && projekte.offen == nil) { projekte.offen = AgentSession.projekt(von: o) }
+            if let o = ordner[k], !(projekte.ansicht == .aktiv && projekte.offen == nil) {
+                // Ordner ohne eigenes Projekt haben keine Karte: zurück geht es nach „Aktiv“.
+                let pfad = AgentSession.projekt(von: o)
+                if projekte.reihenfolge.contains(pfad) { projekte.offen = pfad } else { projekte.ansicht = .aktiv; projekte.offen = nil }
+            }
             projekte.markiert = k
         }
         zeigeUebersicht()

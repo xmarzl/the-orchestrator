@@ -894,14 +894,15 @@ do {
     let punkte = ["a", "b", "c", "d"].map { n in MenuePunkt(n, favorit: n == "c") {} }
     pruef(Menue.reihenfolge(punkte) == ["c", "a", "b", "d"], "Favorit oben")
     pruef(Menue.reihenfolge(punkte, sterne: ["d": true, "c": false]) == ["d", "a", "b", "c"], "Stern umgeschaltet")
-    // Reihenfolge laden: toter Pfad ohne Session verschwindet, lebender ohne Session und Pfad mit Session bleiben.
-    pruef(Projekte.bereinigt(["/tot/a", "/lebt", "/tot/b"], mitSession: ["/tot/b"], existiert: { $0 == "/lebt" }) == ["/lebt", "/tot/b"], "tote Projekte")
-    // Echter Ablauf: erstes setzen mit Sessions bereinigt die gespeicherte Reihenfolge.
-    let pb = Projekte(reihenfolge: ["/tot/a", "/lebt", "/tot/b", "/Volumes/weg/c"])
-    pb.bereinigenOffen = true
-    pb.existiert = { $0 == "/lebt" }
-    pb.setzen([AgentSession(id: "z1", kurz: "z1", name: "", cwd: "/tot/b/.claude/worktrees/w", kind: "background", state: "done", startedAt: 1)])
-    pruef(pb.reihenfolge == ["/lebt", "/tot/b", "/Volumes/weg/c"], "setzen bereinigt \(pb.reihenfolge)")
+    // Projekte entstehen nur von Hand: Sessions in neuen Ordnern legen keine Karte an, bestehende Karten bleiben.
+    let pb = Projekte(reihenfolge: ["/tot/a", "/lebt"])
+    pb.setzen([
+        AgentSession(id: "z1", kurz: "z1", name: "", cwd: "/lebt/.claude/worktrees/w", kind: "background", state: "working", startedAt: 1),
+        AgentSession(id: "z2", kurz: "z2", name: "", cwd: "/fremd", kind: "background", state: "working", startedAt: 2),
+    ])
+    pruef(pb.reihenfolge == ["/tot/a", "/lebt"], "setzen legt keine Karte an \(pb.reihenfolge)")
+    pruef(pb.aktiveProjekte() == ["/lebt", "/fremd"], "Aktiv: Karte zuerst, Ordner ohne Karte danach \(pb.aktiveProjekte())")
+    pruef(Projekte(reihenfolge: ["/lebt/.claude/worktrees/w", "/lebt"]).reihenfolge == ["/lebt"], "Worktree-Pfad wird Projekt")
     // cwd aus einer Verlaufszeile lesen, auch hinter einem Bild über 64 KB.
     let bild = #"{"type":"user","image":""# + String(repeating: "A", count: 70_000) + #"","cwd":"/p/.claude/worktrees/x\\y","n":1}"#
     pruef(Verlauf.cwdAus(Data(bild.utf8)) == #"/p/.claude/worktrees/x\y"#, "cwd nach Bild")
