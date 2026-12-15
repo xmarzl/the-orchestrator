@@ -214,7 +214,7 @@ public final class EingabeZustand: ObservableObject {
         }
         let wort = s.substring(with: NSRange(location: anfang, length: cursor - anfang))
         var neu: [Vorschlag] = []
-        if anfang == 0, wort.hasPrefix("/") {
+        if wort.hasPrefix("/") {   // an jedem Wortanfang, nicht nur am Textanfang
             let such = wort.dropFirst().lowercased()
             // Plugin-Skills heißen „plugin:skill“: der Teil nach dem Doppelpunkt zählt wie ein Anfang („/finish“ findet „meinplugin:finish“).
             func anfang(_ n: String) -> Bool { n.lowercased().hasPrefix(such) || (n.split(separator: ":").last.map { $0.lowercased().hasPrefix(such) } ?? false) }
@@ -343,6 +343,11 @@ public final class EingabeText: NSTextView {
     static let emacsImFeld: Set<String> = ["a", "e", "k", "p", "n", "f", "b", "h", "d"]
 
     override public func keyDown(with e: NSEvent) {
+        // Strg+J = neue Zeile im Feld wie Shift+Enter. Als Byte ans Terminal ließe es Claudes eigenes Eingabefeld wachsen und schöbe dieses Feld aus dem Fenster.
+        if e.modifierFlags.intersection([.control, .command, .option]) == .control, e.charactersIgnoringModifiers?.lowercased() == "j" {
+            insertNewlineIgnoringFieldEditor(nil)
+            return
+        }
         if let folge = EingabeText.ctrlFolge(e), !EingabeText.emacsImFeld.contains(e.charactersIgnoringModifiers?.lowercased() ?? "") {
             z?.taste?(folge)
             return
