@@ -286,6 +286,11 @@ png(HStack(alignment: .top, spacing: 12) {
     Auswahl.vorschau(Auswahl.modelle, aktuell: "fable").frame(width: 190)
     Auswahl.vorschau(Auswahl.efforts, aktuell: "medium").frame(width: 190)
 }.padding(12), 630, 210, "dropdowns")
+MainActor.assumeIsolated {
+    precondition(UpdateInfo.neuer("0.19.0", als: "0.18.7") && UpdateInfo.neuer("0.18.10", als: "0.18.9") && UpdateInfo.neuer("1.0", als: "0.99.9"), "Update: neuere Version erkannt")
+    precondition(!UpdateInfo.neuer("0.18.7", als: "0.18.7") && !UpdateInfo.neuer("0.18.2", als: "0.18.7") && !UpdateInfo.neuer("abc", als: "0.18.7"), "Update: gleiche, ältere und ungültige Version nicht")
+    UpdatePruefung.geteilt.vorfuehren(installiert: "0.18.7", neu: "0.19.0")
+}
 png(UebersichtAnsicht(pr), 1100, 420, "karten")
 png(RechteSpalte(s, pr), 450, 900, "rechts")
 // Alle 6 Blöcke offen: Knöpfe je Block, gewählte Option, Passt, Einspruch mit Feld, Ja mit eigenem Text.
@@ -661,9 +666,11 @@ while pos < bytes.count {
     stueckweise.hinzufuegen(Data(bytes[pos..<(pos + n)]))
     pos += n
 }
-precondition(leser.chat.map(\.vonNutzer) == [true, false, true, true], "Chat: \(leser.chat.map { ($0.vonNutzer, $0.text.prefix(20)) })")
-precondition(leser.chat[2].text == "/model haiku")
-precondition(leser.chat[1].text == antwort.trimmingCharacters(in: .whitespacesAndNewlines))
+precondition(leser.chat.map(\.vonNutzer) == [true, false, false, false, false, true, true], "Chat: \(leser.chat.map { ($0.vonNutzer, $0.text.prefix(20)) })")
+precondition(leser.chat[5].text == "/model haiku")
+precondition(leser.chat[4].text == antwort.trimmingCharacters(in: .whitespacesAndNewlines) && !leser.chat[4].zwischen)
+precondition(leser.chat.map(\.zwischen) == [false, true, true, true, false, false, false], "Zwischennachrichten eingeklappt: \(leser.chat.map(\.zwischen))")
+precondition(leser.chat[1].text == "Ich prüfe zuerst das Formular und die vorhandene Validierung.")
 precondition(leser.log.filter { !$0.vonNutzer }.count == 5 && leser.log.filter(\.vonNutzer).count == 3, "Log: \(leser.log.count)")
 precondition(leser.befehle.count == 9 && leser.befehle.filter(\.fehler).count == 1 && leser.offeneBefehle == 1, "Befehle: \(leser.befehle.count)")
 precondition(leser.befehle[0].titel == "/Users/demo/Projekte/website-relaunch/src/login/Formular.tsx")
@@ -680,9 +687,9 @@ precondition(abbruch.chat.map(\.text) == ["Frage", "Zwischenstand"] && !abbruch.
 var mitte = MitschriftLeser()
 mitte.hinzufuegen(nutzer("Erste") + text("Arbeite") + jz(["type": "attachment", "attachment": ["type": "queued_command", "prompt": "Noch etwas", "commandMode": "prompt"]])
                   + text("Fertig") + jz(["type": "system", "subtype": "stop_hook_summary"]))
-precondition(mitte.chat.map(\.text) == ["Erste", "Noch etwas", "Fertig"] && mitte.laeuft && mitte.nachStopHook, "Mitte")
+precondition(mitte.chat.map(\.text) == ["Erste", "Arbeite", "Noch etwas", "Fertig"] && mitte.laeuft && mitte.nachStopHook, "Mitte: \(mitte.chat.map(\.text))")
 mitte.abschliessen()
-precondition(mitte.chat.map(\.text) == ["Erste", "Noch etwas", "Fertig"] && !mitte.laeuft)
+precondition(mitte.chat.map(\.text) == ["Erste", "Arbeite", "Noch etwas", "Fertig"] && !mitte.laeuft)
 // Blockierender Stop-Hook: Claude schreibt nach der Antwort weiter. Beide Texte stehen im Chat (Bug 10.12.).
 var blockiert = MitschriftLeser()
 let stopHook = jz(["type": "system", "subtype": "stop_hook_summary"])

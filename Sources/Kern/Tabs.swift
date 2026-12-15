@@ -5,7 +5,7 @@ import AppKit
 // Das Terminal bleibt für Claudes Dialoge (Freigaben, Auswahlfragen): dann schaltet das Fenster selbst dorthin.
 
 public enum Reiter: String, CaseIterable {
-    case terminal, chat, befehle, agents, log
+    case chat, befehle, agents, log, terminal
 
     public var titel: String {
         switch self {
@@ -85,10 +85,11 @@ public struct ReiterLeiste: View {
 
     public var body: some View {
         HStack(spacing: 2) {
-            ForEach(Reiter.allCases, id: \.self) { knopf($0) }
+            ForEach(Reiter.allCases.filter { $0 != .terminal }, id: \.self) { knopf($0) }
             Spacer(minLength: 0)
+            knopf(.terminal)   // ganz rechts am Rand
         }
-        .padding(.horizontal, 8)
+        .padding(.leading, 8).padding(.trailing, 0)
         .frame(height: 34)
         .background(Farbe.karte)
         .overlay(Rectangle().fill(Farbe.linie).frame(height: 1), alignment: .bottom)
@@ -224,6 +225,7 @@ struct ChatZeile: View {
     let e: ChatEintrag
     @ObservedObject var z: AnsichtZustand
     var kopiert: Bool { z.kopiert == e.id }
+    var schluessel: String { "zw\(e.id)" }
 
     var body: some View {
         if e.vonNutzer {
@@ -240,8 +242,28 @@ struct ChatZeile: View {
                     Text(Uhr.text(e.zeit)).font(.system(size: 10, design: .monospaced)).foregroundColor(Farbe.leise)
                 }
             }
+        } else if e.zwischen && !z.offen.contains(schluessel) {
+            // Zwischennachricht mitten in der Runde: eine Zeile, Klick klappt auf.
+            HStack(spacing: 6) {
+                Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold))
+                Text(e.text.split(separator: "\n").first.map(String.init) ?? "").font(.system(size: 12)).lineLimit(1).truncationMode(.tail)
+            }
+            .foregroundColor(Farbe.leise)
+            .padding(.trailing, 40)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .onTapGesture { z.offen.insert(schluessel) }
         } else {
             VStack(alignment: .leading, spacing: 5) {
+                if e.zwischen {
+                    HStack(spacing: 6) {
+                        Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold))
+                        Text("Zwischennachricht").font(.system(size: 11, weight: .semibold))
+                    }
+                    .foregroundColor(Farbe.leise)
+                    .contentShape(Rectangle())
+                    .onTapGesture { z.offen.remove(schluessel) }
+                }
                 MarkdownAnsicht(e.text)
                 HStack(spacing: 8) {
                     Text(Uhr.text(e.zeit)).font(.system(size: 10, design: .monospaced))
@@ -271,11 +293,11 @@ struct ChatZeile: View {
 struct ArbeitetZeile: View {
     let text: String?
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
             Circle().fill(Status.arbeitet).frame(width: 8, height: 8)
             Text("arbeitet").font(.system(size: 12, weight: .semibold)).foregroundColor(Status.arbeitet)
-            if let t = text?.split(separator: "\n").first {
-                Text(String(t)).font(.system(size: 12)).foregroundColor(Farbe.leise).lineLimit(1).truncationMode(.tail)
+            if let t = text {
+                Text(t).font(.system(size: 12)).foregroundColor(Farbe.leise).lineLimit(4).truncationMode(.tail)   // beim Schreiben ganz sichtbar, danach eingeklappt im Chat
             }
         }
     }

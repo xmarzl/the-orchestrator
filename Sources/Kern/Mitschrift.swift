@@ -11,6 +11,7 @@ public struct ChatEintrag: Identifiable, Equatable {
     public let vonNutzer: Bool
     public let text: String
     public let zeit: Date?
+    public var zwischen = false   // Zwischennachricht mitten in der Runde: im Chat eingeklappt
 }
 
 public struct LogEintrag: Identifiable, Equatable {
@@ -156,7 +157,7 @@ public struct MitschriftLeser {
         if auftrag == nil { auftrag = t }
         if let l = chat.last, l.vonNutzer, l.text == t { return }
         // Neue Runde ohne Rundenende davor (Abbruch, beendeter Prozess): letzte Antwort trotzdem zeigen.
-        if neueRunde, offen != nil { rundeEnde() }
+        if neueRunde, offen != nil { rundeEnde() } else if offen != nil { antwortFesthalten(zwischen: true) }
         chat.append(ChatEintrag(id: neu(), vonNutzer: true, text: t, zeit: zeit))
         log.append(LogEintrag(id: neu(), vonNutzer: true, text: t, zeit: zeit))
         if runde { laeuft = true }
@@ -182,6 +183,7 @@ public struct MitschriftLeser {
                 if let o = offen, !mid.isEmpty, o.nachricht == mid {
                     offen = (o.text + "\n\n" + t, o.zeit, mid)
                 } else {
+                    antwortFesthalten(zwischen: true)   // Claude schreibt eine neue Nachricht: die vorige war eine Zwischennachricht
                     offen = (t, zeit, mid)
                 }
                 stand += 1
@@ -204,6 +206,8 @@ public struct MitschriftLeser {
         befehle[i].ergebnis = Mitschrift.ergebnisText(b["content"])
         befehle[i].fehler = (b["is_error"] as? Bool) == true
         stand += 1
+        // Text vor einem Werkzeugaufruf ist erledigt, sobald das Werkzeug fertig ist: eingeklappt in den Chat.
+        if letzteMitWerkzeug, let o = offen, o.nachricht == nachrichtID { antwortFesthalten(zwischen: true) }
     }
 
     public mutating func abschliessen() {
@@ -211,9 +215,9 @@ public struct MitschriftLeser {
         rundeEnde()
     }
 
-    mutating func antwortFesthalten() {
+    mutating func antwortFesthalten(zwischen: Bool = false) {
         guard let o = offen else { return }
-        chat.append(ChatEintrag(id: neu(), vonNutzer: false, text: o.text, zeit: o.zeit))
+        chat.append(ChatEintrag(id: neu(), vonNutzer: false, text: o.text, zeit: o.zeit, zwischen: zwischen))
         offen = nil
         stand += 1
     }

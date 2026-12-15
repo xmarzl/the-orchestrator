@@ -325,5 +325,5 @@ public struct DialogKarte: View {
 
 // SwiftUI-Fläche, die versteckt keine Klicks fängt. NSHostingView.hitTest übergeht isHidden, versteckte Flächen lagen so über dem Terminal.
 public final class Huelle<Inhalt: View>: NSHostingView<Inhalt> {
-    public override func hitTest(_ point: NSPoint) -> NSView? { isHidden ? nil : super.hitTest(point) }
+    public override func hitTest(_ point: NSPoint) -> NSView? { isHidden || alphaValue < 0.01 ? nil : super.hitTest(point) }
 }

@@ -192,7 +192,7 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
         eingabe.panel = { [weak self] in self?.sitzung.panelJSON() }
         eingabe.panelGesendet = { [weak self] in self?.sitzung.alleGesendet() }
         inhalt.registerForDraggedTypes([.fileURL, .png, .tiff])
-        inhalt.annehmen = { [weak self] in self.map { $0.inSession && ($0.chat != nil || !$0.eingabeView.isHidden) } ?? false }
+        inhalt.annehmen = { [weak self] in self.map { $0.inSession && ($0.chat != nil || (!$0.eingabeView.isHidden && $0.reiter.aktiv != .terminal)) } ?? false }
         inhalt.ablegen = { [weak self] pb in self?.aktiveEingabe.ablegen(pb) ?? false }
         sessionViews = [kopf, terminalHalter, rechts, reiterLeiste, reiterInhalt]
         chatEinhaengen(kopf: kopf, rechts: rechts)
@@ -290,7 +290,7 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
                     s.eingabe.zurueck?()
                     return nil
                 }
-                guard !s.eingabeView.isHidden else { return e }
+                guard !s.eingabeView.isHidden, s.reiter.aktiv != .terminal else { return e }   // Reiter Terminal: reines Terminal ohne eigenes Feld
                 // Ebenso, wenn in einer Liste der Reiter markiert wurde: Zeichen gehen ins Eingabefeld, Cmd-Kürzel (Kopieren) bleiben.
                 let inListe = s.reiter.aktiv != .terminal && ((s.fenster.firstResponder as? NSView)?.isDescendant(of: s.reiterInhalt) ?? false)
                 guard s.fenster.firstResponder === t || (inListe && Fenster.istZeichen(e)) else { return e }
@@ -425,6 +425,9 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
             inhaltUnten[unten].isActive = true
         }
         if eingabeView.isHidden, terminalUnten.constant != 0 { terminalUnten.constant = 0 }
+        // Reiter Terminal: Claudes Eingabe pur. Das eigene Feld bleibt im Hintergrund, ist aber unsichtbar und fängt keine Klicks.
+        let feldAlpha: CGFloat = term ? 0 : 1
+        if eingabeView.alphaValue != feldAlpha { eingabeView.alphaValue = feldAlpha }
         if !term {
             if !fussDecke.isHidden { fussDecke.isHidden = true }
             if eingabeMin.constant != 60 { eingabeMin.constant = 60 }
@@ -714,7 +717,7 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
     func tastaturZurueck() {
         guard inSession else { return }
         if let c = chat { c.eingabe.fokus(); return }
-        if !eingabeView.isHidden { eingabe.fokus() } else if let t = terminal { fenster.makeFirstResponder(t) }
+        if !eingabeView.isHidden, reiter.aktiv != .terminal { eingabe.fokus() } else if let t = terminal { fenster.makeFirstResponder(t) }
     }
 
     // Text als Bracketed Paste an Claude, danach Enter. Bilder liegen schon in Claudes Eingabe (Ctrl+V beim Einfügen).
@@ -830,14 +833,12 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
             // Genau ab Claudes oberem Rand. Ein Zuschlag schnitt die Zeile darüber an (Hinweise wie „Auto-update failed“).
             let h = ceil(t.bounds.height - CGFloat(oben) * zh)
             if reiter.aktiv == .terminal {
-                // Feld höher als Claudes Bereich: Terminal um ganze Zeilen kürzen, Feld reicht genau bis Claudes oberen Rand.
-                let abzug = Fenster.terminalAbzug(feld: eingabeView.intrinsicContentSize.height, claude: h, zeile: zh)
-                if abs(terminalUnten.constant + abzug) > 0.5 { terminalUnten.constant = -abzug }
-                if abs(eingabeMin.constant - (h + abzug)) > 0.5 { eingabeMin.constant = h + abzug }
+                // Reines Terminal: nichts kürzen, Claudes Eingabe zeigt sich ganz.
+                if terminalUnten.constant != 0 { terminalUnten.constant = 0 }
             }
             if eingabeView.isHidden {
                 eingabeView.isHidden = false
-                if fenster.firstResponder === t || fenster.firstResponder === fenster { eingabe.fokus() }
+                if reiter.aktiv != .terminal, fenster.firstResponder === t || fenster.firstResponder === fenster { eingabe.fokus() }
             }
         } else if !eingabeView.isHidden, Fenster.agentsAnsicht(p) || fehltNochmal() >= 4 {
             // Erst nach 1 Sekunde ohne Eingabezeile ausblenden: beim Neuzeichnen fehlt sie kurz, Tippen darf dann nicht ins Terminal fallen.
@@ -848,11 +849,11 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
         // Dialog = Claudes Eingabezeile fehlt. Direkt nach dem Öffnen erst nach 4 s, sonst springt jeder Start kurz aufs Terminal.
         let istDialog = eingabeView.isHidden && (eingabeGesehen || Date().timeIntervalSince(angezeigtSeit) > 4)
         // Auswahldialog lesbar: eigene Karte, kein Sprung ins Terminal. Sonst wie bisher aufs Terminal.
-        dialogZ.zeigen(istDialog && rueckfrage.frage == nil && !Fenster.agentsAnsicht(p) ? TerminalDialog.lesen(Fenster.zeilen(p)) : nil)
+        dialogZ.zeigen(istDialog && reiter.aktiv != .terminal && rueckfrage.frage == nil && !Fenster.agentsAnsicht(p) ? TerminalDialog.lesen(Fenster.zeilen(p)) : nil)
         reiter.dialogSetzen(istDialog && dialogZ.dialog == nil)
         anordnen()
         let zeile = p.getLine(row: p.rows - 1)?.translateToString(trimRight: true) ?? ""
-        let decken = reiter.aktiv == .terminal && Fenster.istModusZeile(zeile)
+        let decken = false && Fenster.istModusZeile(zeile)   // Reines Terminal: Claudes Modus-Zeile bleibt sichtbar
         if decken {
             // Die Zeilen stehen von oben: die letzte beginnt bei (Zeilen − 1) × Zeilenhöhe. Alles darunter abdecken.
             let hoehe = t.bounds.height

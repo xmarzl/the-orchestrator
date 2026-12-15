@@ -672,6 +672,7 @@ struct PfeilKnopf: View {
 // Oben: „Projekte“ und „Aktiv“. Im Projekt: der Projektname und „Aktiv“.
 struct NavKopf: View {
     @ObservedObject var p: Projekte
+    @ObservedObject var u = UpdatePruefung.geteilt
 
     var body: some View {
         HStack(spacing: 12) {
@@ -700,6 +701,7 @@ struct NavKopf: View {
                     p.ansicht = .aktiv
                     if !(p.markiert.map { m in l.contains { $0.id == m } } ?? false) { p.markiert = l.first?.id }
                 }
+                VersionZeile(u: u).padding(.leading, 6).onAppear { u.starten() }
             }
             Spacer(minLength: 12)
             SuchLeiste { p.sucheOeffnen?() }

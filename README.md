@@ -35,7 +35,7 @@ Danach fehlt nur die Anweisung für die Notizdatei: [bruecke/notizdatei-anleitun
 **Projekte und Sessions**
 - Start in der Projekt-Übersicht: ein Projekt je Ordner, als Karte.
 - Die Kopfleiste ist überall gleich: links Logo oder Pfeil zurück, dann Plus und die Reiter, rechts die Suchleiste und die Glühbirne.
-- Oben heißen die Reiter „Projekte“ und „Aktiv“. Im Projekt heißen sie wie das Projekt, „Aktiv“ und „Resume“.
+- Oben heißen die Reiter „Projekte“ und „Aktiv“. Daneben stehen Version, GitHub-Link und „Open Source by Marcell Dirbach“. Gibt es eine neuere `VERSION` auf GitHub, erscheint ein orangefarbener Knopf „Neue Version“, der die Projektseite öffnet. Die App fragt dafür beim Start und alle 6 Stunden `raw.githubusercontent.com` ab und sendet sonst nichts. Im Projekt heißen sie wie das Projekt, „Aktiv“ und „Resume“.
 - Plus oben fügt einen Ordner hinzu. Plus im Projekt startet eine neue Session oder legt eine Gruppe an.
 - Der Pfad erscheint unter dem Mauszeiger.
 - Karten per Drag and Drop anordnen.
@@ -97,16 +97,18 @@ Danach fehlt nur die Anweisung für die Notizdatei: [bruecke/notizdatei-anleitun
 - Titelleiste: der volle Pfad des Session-Ordners.
 - Kopfleiste: Session-Name (zu lang: hinten mit „…“ gekürzt, Hover zeigt die Session-ID, Klick kopiert sie, ohne Namen steht die ID da), Berechtigungsmodus, Balken für Kontext, 5 Stunden, 7 Tage und Modell-Limit mit Reset-Zeit, Modell, Effort.
 - Modus, Modell und Effort sind Dropdowns, jeder Wert mit eigener Farbe.
-- Reiter über dem Terminal:
-  - Terminal: echtes Claude Code.
-    - Ziehen mit der Maus markiert Text, Cmd+C kopiert ihn.
-    - Option+Klick geht an Claude, das Mausrad auch.
-  - Chat: deine Nachrichten und Claudes letzte Antwort je Runde, mit Kopierknopf.
+- Reiter: Chat, Befehle, Agents, Log. Ganz rechts am Rand steht Terminal. Chat ist der Standard.
+  - Chat: deine Nachrichten und Claudes Antwort je Runde, mit Kopierknopf.
+    - Zwischennachrichten mitten in der Runde stehen als eigene Einträge, eine Zeile, eingeklappt. Klick klappt sie auf.
+    - Während Claude schreibt, steht der Text bei „arbeitet“ ganz da. Danach klappt er zu.
   - Befehle: Shell-Befehle mit Ergebnis, Fehler rot.
   - Agents: Subagenten der Session mit Zustand. Klick zeigt den Auftrag und die Reiter Log und Befehle des Agenten.
   - Log: alles, was Claude zwischendurch schreibt.
-- Quelle der Reiter ist Claudes Verlauf unter `~/.claude/projects`. Das Eingabefeld bleibt in jedem Reiter unten.
-- Zeigt Claude eine Rückfrage oder Auswahl, springt die Ansicht aufs Terminal und danach zurück.
+  - Terminal: reines Claude Code ohne eigenes Eingabefeld, als Rückfall.
+    - Ziehen mit der Maus markiert Text, Cmd+C kopiert ihn.
+    - Option+Klick geht an Claude, das Mausrad auch.
+- Quelle der Reiter ist Claudes Verlauf unter `~/.claude/projects`. Das Eingabefeld bleibt in allen Reitern außer Terminal unten.
+- Zeigt Claude eine Rückfrage oder Auswahl, die die App nicht lesen kann, springt die Ansicht aufs Terminal und danach zurück.
 - Eigenes Eingabefeld statt Claudes Eingabezeile. Claudes eigene Zeile nimmt keinen Text mehr an, auch kein Diktat.
   - Enter sendet, Shift+Enter macht eine neue Zeile.
   - Wächst das Feld, wird das Terminal um ganze Zeilen kürzer. Die Zeile darüber bleibt ganz sichtbar.
