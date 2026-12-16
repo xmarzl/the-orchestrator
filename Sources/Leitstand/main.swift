@@ -959,6 +959,7 @@ final class App: NSObject, NSApplicationDelegate {
             claude = p
             break
         }
+        Bilderablage.starten()   // Bilder in /tmp/theorchestrator/bilder, älter als 7 Tage werden gelöscht
         App.laufend = self
         projekte.sessionOeffnen = { [weak self] s in self?.vorn?.oeffnen(s) }
         projekte.verlaufLaden = { App.laufend?.verlaufAbfragen() }

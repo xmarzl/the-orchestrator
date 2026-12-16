@@ -42,7 +42,7 @@ public final class EingabeZustand: ObservableObject {
     static var verlaufPfad: String {
         ProcessInfo.processInfo.environment["LEITSTAND_PROBE"] != nil ? NSTemporaryDirectory() + "leitstand-probe-verlauf.json" : "\(Sitzung.basis)/verlauf.json"
     }
-    static var bilderOrdner: String { "\(Sitzung.basis)/bilder" }
+    public static var bilderOrdner: String { Bilderablage.ordner }
 
     // Ohne sichtbares Zeichen: Leerraum, Steuer- und Formatzeichen (Nullbreite-Leerzeichen), U+FFFC (Platzhalter von Diktat
     // und Anhängen) und Funktionstasten-Zeichen. Solcher Inhalt zählt nicht als Text: kein Entwurf, Pfeil links führt zurück.

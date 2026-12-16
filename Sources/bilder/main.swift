@@ -1032,6 +1032,53 @@ MainActor.assumeIsolated {
     png(DialogKarte(lz).background(Color.white), 760, 560, "dialog-karte-lang")
 }
 
+// MARK: - Bilderablage: neuer Ordner, Löschung nach 7 Tagen (Wegwerf-Ordner unter /tmp)
+
+MainActor.assumeIsolated {
+    var geprueft = 0
+    func pruef(_ ok: Bool, _ was: String) { precondition(ok, "Bilderablage: " + was); geprueft += 1 }
+    let fm = FileManager.default
+    let wurzel = NSTemporaryDirectory() + "orchestrator-bilderablage-\(getpid())"
+    let ordner = wurzel + "/theorchestrator/bilder"
+    try? fm.createDirectory(atPath: ordner, withIntermediateDirectories: true)
+    func datei(_ name: String, alter tage: Double, in o: String = ordner) -> String {
+        let p = "\(o)/\(name)"
+        fm.createFile(atPath: p, contents: Data("x".utf8))
+        try? fm.setAttributes([.modificationDate: Date().addingTimeInterval(-tage * 86_400)], ofItemAtPath: p)
+        return p
+    }
+    // Neuer Pfad wird genutzt: Bild einfügen legt die Datei unter /tmp/theorchestrator/bilder ab, nicht im Claude-Ordner.
+    pruef(EingabeZustand.bilderOrdner == "/tmp/theorchestrator/bilder", "Ablageort \(EingabeZustand.bilderOrdner)")
+    pruef(!EingabeZustand.bilderOrdner.contains(".claude"), "nicht im Claude-Ordner")
+    let ez = EingabeZustand()
+    let vorher = Set((try? fm.contentsOfDirectory(atPath: Bilderablage.ordner)) ?? [])
+    let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 4, pixelsHigh: 4, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                               colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+    ez.bildAblegen(rep.representation(using: .tiff, properties: [:])!)
+    let neu = Set((try? fm.contentsOfDirectory(atPath: Bilderablage.ordner)) ?? []).subtracting(vorher)
+    pruef(neu.count == 1 && neu.first!.hasSuffix(".png"), "eingefügtes Bild liegt im neuen Ordner (\(neu))")
+    for n in neu { try? fm.removeItem(atPath: "\(Bilderablage.ordner)/\(n)") }
+    // Löschung: 8 Tage alt weg, 6 Tage und neu bleiben, andere Ordner bleiben unberührt.
+    let alt8 = datei("alt8.png", alter: 8), alt30 = datei("alt30.png", alter: 30)
+    let jung6 = datei("jung6.png", alter: 6), neu0 = datei("neu0.png", alter: 0)
+    let fremd = datei("fremd.png", alter: 30, in: wurzel)
+    pruef(Bilderablage.aufraeumen(in: ordner) == 2, "genau 2 Dateien über 7 Tage gelöscht")
+    pruef(!fm.fileExists(atPath: alt8) && !fm.fileExists(atPath: alt30), "alte Bilder weg")
+    pruef(fm.fileExists(atPath: jung6) && fm.fileExists(atPath: neu0), "Bilder unter 7 Tagen bleiben")
+    pruef(Bilderablage.aufraeumen(in: wurzel) == 0 && fm.fileExists(atPath: fremd), "Ordner ohne „theorchestrator/bilder“ wird nie angefasst")
+    // Migration: PNG-Dateien wandern mit Änderungsdatum, der leere alte Ordner verschwindet, andere Dateien bleiben liegen.
+    let alt = wurzel + "/altclaude/bilder"
+    try? fm.createDirectory(atPath: alt, withIntermediateDirectories: true)
+    let m1 = datei("m1.png", alter: 3, in: alt)
+    let neuZiel = wurzel + "/migriert/theorchestrator/bilder"
+    pruef(Bilderablage.migrieren(von: alt, nach: neuZiel) == 1, "1 Bild verschoben")
+    pruef(fm.fileExists(atPath: neuZiel + "/m1.png") && !fm.fileExists(atPath: m1) && !fm.fileExists(atPath: alt), "Bild im neuen Ordner, alter Ordner entfernt")
+    let datum = (try? fm.attributesOfItem(atPath: neuZiel + "/m1.png")[.modificationDate]) as? Date
+    pruef(datum.map { abs($0.timeIntervalSinceNow + 3 * 86_400) < 120 } ?? false, "Änderungsdatum bleibt erhalten")
+    try? fm.removeItem(atPath: wurzel)
+    print("Selbsttest Bilderablage \(geprueft)/\(geprueft) grün")
+}
+
 // MARK: - Einstellungsmenü: JSON mit Reihenfolge und Schreiben nur der Abweichungen (Wegwerf-Dateien)
 
 do {
