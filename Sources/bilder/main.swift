@@ -631,6 +631,18 @@ let antwort = """
 | `Feld.tsx` | ungenutzter Import entfernt |
 """
 
+// Testbild für die Vorschau in der Nachricht: bunter Verlauf, 400 x 260.
+let vorschauBild = NSTemporaryDirectory() + "orchestrator-vorschau-test.png"
+do {
+    let b = NSImage(size: NSSize(width: 400, height: 260))
+    b.lockFocus()
+    NSGradient(colors: [NSColor.systemBlue, NSColor.systemPink, NSColor.systemOrange])!.draw(in: NSRect(x: 0, y: 0, width: 400, height: 260), angle: 25)
+    b.unlockFocus()
+    if let t = b.tiffRepresentation, let r = NSBitmapImageRep(data: t), let png = r.representation(using: .png, properties: [:]) {
+        try? png.write(to: URL(fileURLWithPath: vorschauBild))
+    }
+}
+
 var verlauf = ""
 verlauf += nutzer("Die Fehlermeldungen im Login sollen direkt unter dem Feld stehen.")
 verlauf += nutzer([["type": "text", "text": "Base directory for this skill: /demo"]], meta: true)
@@ -650,7 +662,7 @@ verlauf += rundeEnde
 verlauf += nutzer("<task-notification>\n<task-id>x</task-id>\n</task-notification>")
 verlauf += nutzer("<command-name>/model</command-name>\n<command-message>model</command-message>\n<command-args>haiku</command-args>")
 verlauf += nutzer("<local-command-stdout>Set model to Haiku</local-command-stdout>")
-verlauf += nutzer("Bitte auch die Fehlermeldung für das Passwortfeld\n\nRückmeldungen aus dem Panel (JSON):\n```json\n[{\"nr\": 1, \"antwort\": \"a) ja\"}, {\"nr\": 2, \"antwort\": \"b) nein\"}]\n```")
+verlauf += nutzer("Bitte auch die Fehlermeldung für das Passwortfeld \(vorschauBild)\n\nRückmeldungen aus dem Panel (JSON):\n```json\n[{\"nr\": 1, \"antwort\": \"a) ja\"}, {\"nr\": 2, \"antwort\": \"b) nein\"}]\n```")
 verlauf += text("Ich passe das Passwortfeld an und prüfe die Länge der Meldung.")
 verlauf += befehl("Bash", ["command": "npm test -- passwort", "description": "Passwort-Tests ausführen"], nil)
 verlauf += nutzer("Fremde Zeile", neben: true)
@@ -705,6 +717,28 @@ let panelTeile = PanelAnhang.trennen("Meine Antwort\n\nRückmeldungen aus dem Pa
 precondition(panelTeile.text == "Meine Antwort" && panelTeile.json == "[{\"nr\": 1}, {\"nr\": 2}]" && PanelAnhang.anzahl(panelTeile.json!) == 2, "Panel-Anhang: \(panelTeile)")
 precondition(PanelAnhang.trennen("Nur Text").json == nil && PanelAnhang.trennen("Nur Text").text == "Nur Text", "Ohne Anhang")
 precondition(PanelAnhang.trennen("Rückmeldungen aus dem Panel (JSON):\n```json\n[]\n```").text == "", "Nur Anhang")
+// Arbeitszeile aus dem Terminal.
+precondition(TerminalStatus.arbeitsZeile(["", "✶ Pollinating… (1m 54s · ↓ 824 tokens)", "", "───────", "❯ "]) == "Pollinating… (1m 54s · ↓ 824 tokens)", "Arbeitszeile erkannt")
+precondition(TerminalStatus.arbeitsZeile(["* Crunching… (12s)"]) == "Crunching… (12s)", "Arbeitszeile mit Stern")
+precondition(TerminalStatus.arbeitsZeile(["✻ Crunched for 28s · done Tuesday 12:20 PM", "❯ "]) == nil, "Fertig-Zeile ist keine Arbeit")
+precondition(TerminalStatus.arbeitsZeile(["Hallo Welt…", "(5s)"]) == nil, "Normaler Text ist keine Arbeit")
+// Bildpfade in Nachrichten: gefunden, mit Anführungszeichen, ohne Satzzeichen am Ende, Text ohne Pfade.
+precondition(BildPfade.finden("Schau /tmp/a/b.png und \"/tmp/c d/e.JPG\". Ende.") == ["/tmp/a/b.png", "/tmp/c d/e.JPG"], "Bildpfade: \(BildPfade.finden("Schau /tmp/a/b.png und \"/tmp/c d/e.JPG\". Ende."))")
+precondition(BildPfade.ohnePfade("Schau /tmp/a/b.png") == "Schau" && BildPfade.finden("kein Bild, nur /tmp/ordner/").isEmpty, "Bildpfade ohne Treffer")
+// Ausstehende Nachricht: erscheint sofort, verschwindet, sobald der Verlauf sie enthält (auch mit anderem Bildpfad-Text).
+MainActor.assumeIsolated {
+    let am = Mitschrift()
+    var ll = MitschriftLeser()
+    am.vorschau(ll, sitzung: "s-aus")
+    am.vormerken("Hallo Claude /tmp/x/bild.png")
+    precondition(am.ausstehend.count == 1, "Nachricht sofort ausstehend")
+    ll.hinzufuegen(Data(nutzer("Andere Nachricht").utf8))
+    am.vorschau(ll, sitzung: "s-aus")
+    precondition(am.ausstehend.count == 1, "Andere Nachricht im Verlauf löst nichts")
+    ll.hinzufuegen(Data(nutzer("Hallo Claude /tmp/x/bild.png").utf8))
+    am.vorschau(ll, sitzung: "s-aus")
+    precondition(am.ausstehend.isEmpty, "Nachricht im Verlauf: nicht mehr ausstehend")
+}
 // Lokaler Befehl (/model) steht als system-Zeile im Verlauf: im Chat sichtbar, keine Runde.
 var lokal = MitschriftLeser()
 lokal.hinzufuegen(jz(["type": "system", "subtype": "local_command", "content": "<command-name>/model</command-name>\n  <command-message>model</command-message>\n  <command-args></command-args>"])

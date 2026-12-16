@@ -24,6 +24,7 @@ public final class AnsichtZustand: ObservableObject {
     @Published var kopiert: Int? = nil
     @Published var agentTeil: Reiter = .log    // Detail eines Subagenten: Log oder Befehle
     @Published var auftragOffen = false
+    @Published var grossBild: String? = nil   // Bild in groß über dem Chat
     var unten: [String: Bool] = [:]            // je Liste: Nutzer steht unten (löst kein Neuzeichnen aus)
     var zaehler: [String: Int] = [:]           // je Liste: letzte Anzahl der Einträge (andere Session = weniger Einträge)
 }
@@ -228,12 +229,59 @@ enum Uhr {
 
 struct ChatAnsicht: View {
     @ObservedObject var m: Mitschrift
-    let z: AnsichtZustand
+    @ObservedObject var z: AnsichtZustand
+
+    var wartende: [Ausstehend] { m.ausstehend.filter { $0.sitzung == m.sitzungID } }
+    // Der Chat zeigt Arbeit, sobald der Verlauf, das Terminal oder eine eben gesendete Nachricht darauf hinweist.
+    var arbeitet: Bool { m.laeuft || m.terminalStatus != nil || !wartende.isEmpty }
 
     var body: some View {
-        FolgeListe(schluessel: "chat", anzahl: m.chat.count * 2 + (m.laeuft ? 1 : 0), abstand: 16, z: z) {
+        FolgeListe(schluessel: "chat", anzahl: (m.chat.count + wartende.count) * 2 + (arbeitet ? 1 : 0), abstand: 16, z: z) {
             ForEach(m.chat) { e in ChatZeile(e: e, z: z) }
-            if m.laeuft { ArbeitetZeile(text: m.zwischen) }
+            ForEach(wartende) { p in
+                VStack(alignment: .trailing, spacing: 2) {
+                    ChatZeile(e: ChatEintrag(id: p.id, vonNutzer: true, text: p.text, zeit: p.zeit), z: z)
+                    Text("wartet auf Claude").font(.system(size: 10, weight: .semibold)).foregroundColor(Farbe.leise)
+                }
+                .frame(maxWidth: .infinity, alignment: .trailing)
+            }
+            if arbeitet { ArbeitetZeile(text: m.terminalStatus ?? m.zwischen ?? (wartende.isEmpty ? nil : "wartet auf Claude")) }
+        }
+        .overlay { grossAnsicht }
+    }
+
+    // Klick auf eine Vorschau: das Bild groß über dem Chat, Klick schließt.
+    @ViewBuilder var grossAnsicht: some View {
+        if let pfad = z.grossBild, let bild = NSImage(contentsOfFile: pfad) {
+            ZStack(alignment: .topTrailing) {
+                Color.black.opacity(0.6).onTapGesture { z.grossBild = nil }
+                Image(nsImage: bild).resizable().scaledToFit()
+                    .padding(36)
+                    .shadow(color: .black.opacity(0.35), radius: 14)
+                    .onTapGesture { z.grossBild = nil }
+                Image(systemName: "xmark.circle.fill")
+                    .font(.system(size: 24)).foregroundColor(.white)
+                    .padding(14)
+                    .contentShape(Rectangle())
+                    .onTapGesture { z.grossBild = nil }
+            }
+        }
+    }
+}
+
+// Kleine Vorschau eines Bildes in einer Nachricht. Klick zeigt es groß.
+struct BildVorschau: View {
+    let pfad: String
+    @ObservedObject var z: AnsichtZustand
+    var body: some View {
+        if let b = BildCache.vorschau(pfad) {
+            Image(nsImage: b).resizable().scaledToFit()
+                .frame(maxHeight: 84)
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Farbe.linie))
+                .contentShape(Rectangle())
+                .onTapGesture { z.grossBild = pfad }
+                .help("Groß anzeigen")
         }
     }
 }
@@ -247,17 +295,22 @@ struct ChatZeile: View {
     var body: some View {
         if e.vonNutzer {
             let teile = PanelAnhang.trennen(e.text)
+            let bilder = BildPfade.finden(teile.text).filter { FileManager.default.fileExists(atPath: $0) }
+            let text = bilder.isEmpty ? teile.text : BildPfade.ohnePfade(teile.text)
             HStack {
                 Spacer(minLength: 90)
                 VStack(alignment: .trailing, spacing: 3) {
-                    if !teile.text.isEmpty || teile.json == nil {
-                        Text(teile.text)
+                    if !text.isEmpty || (teile.json == nil && bilder.isEmpty) {
+                        Text(text)
                             .font(.system(size: 13))
                             .textSelection(.enabled)
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(.horizontal, 12).padding(.vertical, 8)
                             .background(Farbe.hex(0xE6ECF8))
                             .clipShape(RoundedRectangle(cornerRadius: 12))
+                    }
+                    if !bilder.isEmpty {
+                        HStack(spacing: 6) { ForEach(bilder, id: \.self) { BildVorschau(pfad: $0, z: z) } }
                     }
                     if let json = teile.json { panelJSON(json) }
                     Text(Uhr.text(e.zeit)).font(.system(size: 10, design: .monospaced)).foregroundColor(Farbe.leise)

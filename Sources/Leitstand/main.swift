@@ -182,7 +182,7 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
         ])
         dialogZ.senden = { [weak self] tasten in self?.terminal?.send(txt: tasten) }
         dialogZ.imTerminal = { [weak self] in self?.reiter.waehlen(.terminal) }
-        eingabe.senden = { [weak self] text in self?.senden(text) }
+        eingabe.senden = { [weak self] text in self?.mitschrift.vormerken(text); self?.senden(text) }
         // Höhe gleich nach jeder Textänderung anpassen, nicht erst beim nächsten Takt.
         textBeobachter = eingabe.$text.sink { [weak self] _ in DispatchQueue.main.async { self?.fussPruefen() } }
         eingabe.taste = { [weak self] folge in self?.terminal?.send(txt: folge) }
@@ -288,7 +288,7 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
                 guard let s = self, e.window === s.fenster, s.inSession, !s.suche.offen, !s.einstellungen.offen, let t = s.terminal else { return e }
                 // Pfeil links, solange das eigene Feld noch fehlt: in den ersten Sekunden nach dem Öffnen oder bei leerer Eingabe Claudes.
                 // Claude öffnet sonst seine Agents-Ansicht. Die App geht stattdessen zurück zum Projekt.
-                if s.eingabeView.isHidden, s.fenster.firstResponder === t, e.keyCode == 123,
+                if s.eingabeView.isHidden || s.reiter.aktiv == .terminal, s.fenster.firstResponder === t, e.keyCode == 123,
                    e.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty, s.pfeilLinksAbfangen(t) {
                     s.eingabe.zurueck?()
                     return nil
@@ -697,7 +697,8 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
 
     func starten(key: String, ordner: String, befehl: String) {
         let t = OrchesterTerminal(frame: terminalHalter.bounds)
-        t.gesperrt = { [weak self] in self.map { !$0.eingabeView.isHidden && $0.aktuell == key } ?? false }
+        // Reiter Terminal: reines Terminal, Text und Einfügen gehen an Claude, nie ins eigene Feld.
+        t.gesperrt = { [weak self] in self.map { !$0.eingabeView.isHidden && $0.aktuell == key && $0.reiter.aktiv != .terminal } ?? false }
         t.textUmleiten = { [weak self] text in self?.eingabe.textWeiter(text) }
         t.einfuegenUmleiten = { [weak self] in self?.eingabe.einfuegen() }
         t.font = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
@@ -866,6 +867,9 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
             if !eingabeView.isHidden { eingabeView.isHidden = true }
             return
         }
+        // Arbeitet Claude, zeigt der Chat dieselbe Zeile wie das Terminal.
+        let arbeit = TerminalStatus.arbeitsZeile(Fenster.zeilen(p))
+        if mitschrift.terminalStatus != arbeit { mitschrift.terminalStatus = arbeit }
         // Eigenes Eingabefeld über Claudes Eingabebereich legen, solange es den gibt.
         let zh = Fenster.zeilenHoehe(t.font)
         if let oben = Fenster.eingabeZeile(p) {

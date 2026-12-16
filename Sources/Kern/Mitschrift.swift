@@ -354,6 +354,13 @@ public struct AgentInfo: Identifiable, Equatable {
 }
 
 // Verlauf der offenen Session für die Oberfläche. Gelesen wird im Hintergrund, veröffentlicht auf dem Hauptthread.
+public struct Ausstehend: Identifiable, Equatable {
+    public let id: Int
+    public let text: String
+    public let zeit: Date
+    public let sitzung: String
+}
+
 public final class Mitschrift: ObservableObject {
     @Published public private(set) var chat: [ChatEintrag] = []
     @Published public private(set) var log: [LogEintrag] = []
@@ -362,6 +369,11 @@ public final class Mitschrift: ObservableObject {
     @Published public private(set) var zwischen: String? = nil
     @Published public private(set) var agents: [AgentInfo] = []
     @Published public private(set) var sitzungID = ""
+    // Eigene Nachrichten, die gesendet sind, aber noch nicht im Verlauf stehen (Claude arbeitet, die Nachricht wartet in seiner Schlange).
+    @Published public private(set) var ausstehend: [Ausstehend] = []
+    // Arbeitszeile aus dem Terminal („Pollinating… (1m 54s)“), solange Claude dort arbeitet. Das Fenster setzt sie.
+    @Published public var terminalStatus: String? = nil
+    var vormerkZaehler = 0
     @Published public var agentOffen: String? = nil   // Subagent in der Detailansicht
 
     public var arbeitendeAgents: Int { agents.filter { $0.zustand == .arbeitet }.count }
@@ -423,6 +435,7 @@ public final class Mitschrift: ObservableObject {
     func uebernehmen(_ e: Ergebnis) {
         if let l = e.haupt {
             if l.chat != chat { chat = l.chat }
+            ausstehendAbgleichen(l.chat)
             if l.log != log { log = l.log }
             if l.befehle != befehle { befehle = l.befehle }
             if l.laeuft != laeuft { laeuft = l.laeuft }
@@ -432,6 +445,39 @@ public final class Mitschrift: ObservableObject {
             agents = a
             if let o = agentOffen, !a.contains(where: { $0.id == o }) { agentOffen = nil }
         }
+    }
+
+    // Die App hat diese Nachricht eben an Claude geschickt: sofort im Chat zeigen, bis sie im Verlauf steht.
+    public func vormerken(_ text: String) {
+        guard !sitzungID.isEmpty else { return }
+        vormerkZaehler += 1
+        ausstehend.append(Ausstehend(id: -vormerkZaehler, text: text, zeit: Date(), sitzung: sitzungID))
+    }
+
+    static func schluessel(_ t: String) -> String {
+        let ohne = BildPfade.ohnePfade(PanelAnhang.trennen(t).text)
+        return String(ohne.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ").lowercased().prefix(60))
+    }
+
+    static func gleich(_ a: String, _ b: String) -> Bool {
+        let k = schluessel(a)
+        if k != schluessel(b) { return false }
+        if !k.isEmpty { return true }
+        // Nachricht nur aus Bildern: gleiche Dateinamen
+        let na = Set(BildPfade.finden(a).map { ($0 as NSString).lastPathComponent })
+        return !na.isEmpty && na == Set(BildPfade.finden(b).map { ($0 as NSString).lastPathComponent })
+    }
+
+    // Steht die Nachricht im Verlauf (oder ist 15 Minuten alt), ist sie nicht mehr ausstehend.
+    func ausstehendAbgleichen(_ verlauf: [ChatEintrag]) {
+        guard !ausstehend.isEmpty else { return }
+        let eigene = verlauf.suffix(40).filter(\.vonNutzer)
+        var bleibt = ausstehend.filter { p in
+            Date().timeIntervalSince(p.zeit) < 900 && !eigene.contains { Mitschrift.gleich($0.text, p.text) }
+        }
+        // Zweimal dieselbe Nachricht: je Eintrag im Verlauf fällt nur ein ausstehender weg.
+        if bleibt.count < ausstehend.count - eigene.count, ausstehend.count > 1 { bleibt = ausstehend.filter { bleibt.contains($0) } }
+        if bleibt != ausstehend { ausstehend = bleibt }
     }
 
     // Nur für die Bildprüfung: Inhalt direkt setzen.

@@ -107,7 +107,10 @@ Danach fehlt nur die Anweisung für die Notizdatei: [bruecke/notizdatei-anleitun
 - Reiter: Chat, Befehle, Agents, Log. Ganz rechts am Rand steht Terminal. Chat ist der Standard.
   - Chat: deine Nachrichten und Claudes Antwort je Runde, mit Kopierknopf.
     - Panel-Rückmeldungen als JSON stehen unter deiner Nachricht eingeklappt ("Rückmeldungen aus dem Panel (2)"). Klick klappt das JSON auf.
-    - Zwischennachrichten mitten in der Runde stehen als eigene Einträge, eine Zeile, eingeklappt. Klick klappt sie auf.
+      - Eigene Nachrichten stehen sofort im Chat („wartet auf Claude“), auch wenn Claude gerade arbeitet und sie in der Schlange liegen.
+    - Bilder in Nachrichten erscheinen als Vorschau. Klick zeigt das Bild groß über dem Chat, Klick schließt.
+    - Arbeitet Claude, steht dieselbe Zeile wie im Terminal („Pollinating… (1m 54s)“) im Chat.
+  - Zwischennachrichten mitten in der Runde stehen als eigene Einträge, eine Zeile, eingeklappt. Klick klappt sie auf.
     - Während Claude schreibt, steht der Text bei „arbeitet“ ganz da. Danach klappt er zu.
   - Befehle: Shell-Befehle mit Ergebnis, Fehler rot.
   - Agents: Subagenten der Session mit Zustand. Klick zeigt den Auftrag und die Reiter Log und Befehle des Agenten.
