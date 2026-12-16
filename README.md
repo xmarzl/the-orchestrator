@@ -99,6 +99,7 @@ Danach fehlt nur die Anweisung für die Notizdatei: [bruecke/notizdatei-anleitun
 - Modus, Modell und Effort sind Dropdowns, jeder Wert mit eigener Farbe.
 - Reiter: Chat, Befehle, Agents, Log. Ganz rechts am Rand steht Terminal. Chat ist der Standard.
   - Chat: deine Nachrichten und Claudes Antwort je Runde, mit Kopierknopf.
+    - Panel-Rückmeldungen als JSON stehen unter deiner Nachricht eingeklappt ("Rückmeldungen aus dem Panel (2)"). Klick klappt das JSON auf.
     - Zwischennachrichten mitten in der Runde stehen als eigene Einträge, eine Zeile, eingeklappt. Klick klappt sie auf.
     - Während Claude schreibt, steht der Text bei „arbeitet“ ganz da. Danach klappt er zu.
   - Befehle: Shell-Befehle mit Ergebnis, Fehler rot.

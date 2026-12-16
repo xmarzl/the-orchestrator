@@ -229,16 +229,20 @@ struct ChatZeile: View {
 
     var body: some View {
         if e.vonNutzer {
+            let teile = PanelAnhang.trennen(e.text)
             HStack {
                 Spacer(minLength: 90)
                 VStack(alignment: .trailing, spacing: 3) {
-                    Text(e.text)
-                        .font(.system(size: 13))
-                        .textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.horizontal, 12).padding(.vertical, 8)
-                        .background(Farbe.hex(0xE6ECF8))
-                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                    if !teile.text.isEmpty || teile.json == nil {
+                        Text(teile.text)
+                            .font(.system(size: 13))
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.horizontal, 12).padding(.vertical, 8)
+                            .background(Farbe.hex(0xE6ECF8))
+                            .clipShape(RoundedRectangle(cornerRadius: 12))
+                    }
+                    if let json = teile.json { panelJSON(json) }
                     Text(Uhr.text(e.zeit)).font(.system(size: 10, design: .monospaced)).foregroundColor(Farbe.leise)
                 }
             }
@@ -277,6 +281,32 @@ struct ChatZeile: View {
                 .foregroundColor(Farbe.leise)
             }
             .padding(.trailing, 40)
+        }
+    }
+
+    // Panel-Rückmeldungen als JSON: standardmäßig eine Zeile, Klick klappt auf.
+    @ViewBuilder func panelJSON(_ json: String) -> some View {
+        let k = "pj\(e.id)"
+        let n = PanelAnhang.anzahl(json)
+        let offen = z.offen.contains(k)
+        VStack(alignment: .trailing, spacing: 4) {
+            HStack(spacing: 6) {
+                Image(systemName: offen ? "chevron.down" : "chevron.right").font(.system(size: 9, weight: .bold))
+                Text(n > 0 ? "Rückmeldungen aus dem Panel (\(n))" : "Rückmeldungen aus dem Panel").font(.system(size: 11, weight: .semibold))
+            }
+            .foregroundColor(Farbe.leise)
+            .contentShape(Rectangle())
+            .onTapGesture { if offen { z.offen.remove(k) } else { z.offen.insert(k) } }
+            if offen {
+                Text(json)
+                    .font(.system(size: 11.5, design: .monospaced))
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 10).padding(.vertical, 8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Farbe.flaeche)
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+            }
         }
     }
 
