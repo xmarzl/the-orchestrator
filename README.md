@@ -157,6 +157,9 @@ Danach fehlt nur die Anweisung für die Notizdatei: [bruecke/notizdatei-anleitun
 - Chat-Liste: Text mit Markdown, Tool-Aufrufe zugeklappt, Subagenten als Karte mit ihren Zeilen darin, Hooks als eine Zeile.
 - Eingabefeld wie im Terminal: Entwurf, Verlauf mit Pfeil hoch, Vorschläge mit `/`, Bild einfügen oder ziehen. Senden während Claude arbeitet reiht die Nachricht ein.
 - Unterbrechen mit Stopp-Knopf, Esc oder Ctrl+C.
+- Neue Session bei „an“: Plus-Knopf startet sie direkt als Chat (`--session-id`, ohne Terminal). Offene Chats stehen unter „Aktiv“ und im Projekt.
+- Zurückspulen: unter jeder eigenen Nachricht steht „Zurückspulen“, solange Claude frei ist. Das Gespräch geht auf den Stand vor dieser Nachricht, der Text steht wieder im Eingabefeld. Claude nimmt nur die jeweils letzte Nachricht zurück, die App spult deshalb Schritt für Schritt von hinten. Dateien bleiben, wie sie sind.
+- Zwischennachrichten (Text vor einem Werkzeugaufruf) stehen als eine Zeile, Klick klappt auf.
 - Berechtigungsfrage als Karte: Ja, Ja immer, Nein. „Ja immer“ gilt für diesen Prozess und wird in `.claude/settings.local.json` des Ordners gespeichert.
 - Kontext-Balken aus der `usage` der letzten Antwort, 5h und 7 Tage aus `rate_limit_event`.
 - Umschalten einer laufenden Session: Terminal schließen, Hintergrund-Session mit `claude stop` anhalten, Chat-Prozess mit `--resume`. Zurück: Chat schließen, Session im Hintergrund fortsetzen, anhängen. Nur wenn Claude nicht arbeitet.

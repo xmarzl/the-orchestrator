@@ -42,6 +42,7 @@ public enum ChatEreignis {
     case hook(name: String, event: String, ausgabe: String, exitCode: Int?)
     case aufgabe(toolId: String, typ: String, status: String)   // system/task_*
     case unterbrochen
+    case rewind(id: String, ok: Bool, grund: String, prefill: String)   // Antwort auf rewind_conversation
     case frageZurueck(id: String)                    // control_cancel_request: offene Frage verfällt
     case ergebnis(fehler: Bool, text: String)
     case stoerung(String)                            // stderr
@@ -128,12 +129,20 @@ public final class ChatProtokoll {
 
     // MARK: Schreiben
 
-    public func senden(_ text: String, bilder: [ChatBild] = []) {
+    public func senden(_ text: String, bilder: [ChatBild] = [], uuid: String? = nil) {
         let content: Any = bilder.isEmpty ? text
             : bilder.map { ["type": "image", "source": ["type": "base64", "media_type": $0.medienTyp,
                                                        "data": $0.daten.base64EncodedString()]] as [String: Any] }
               + [["type": "text", "text": text]]
-        schreibe(["type": "user", "message": ["role": "user", "content": content]])
+        var nachricht: [String: Any] = ["type": "user", "message": ["role": "user", "content": content]]
+        if let uuid { nachricht["uuid"] = uuid }
+        schreibe(nachricht)
+    }
+
+    // Gespräch auf den Stand vor dieser user-Nachricht zurücksetzen (nur die jeweils letzte geht, ältere schrittweise).
+    public func rewind(zu uuid: String, id: String) {
+        schreibe(["type": "control_request", "request_id": id,
+                  "request": ["subtype": "rewind_conversation", "target_message_uuid": uuid]])
     }
 
     public func antworten(_ frage: ChatFrage, entscheidung: ChatEntscheidung) {
@@ -316,7 +325,14 @@ public final class ChatProtokoll {
             return [.frageZurueck(id: m["request_id"] as? String ?? "")]
         case "control_response":
             let r = m["response"] as? [String: Any] ?? [:]
-            return (r["request_id"] as? String ?? "").hasPrefix("int-") ? [.unterbrochen] : []
+            let rid = r["request_id"] as? String ?? ""
+            if rid.hasPrefix("rw-") {
+                let inner = r["response"] as? [String: Any] ?? [:]
+                let ok = (r["subtype"] as? String) == "success" && (inner["rewound"] as? Bool) == true
+                let grund = (inner["reason"] as? String) ?? (inner["error"] as? String) ?? (r["error"] as? String) ?? "unbekannt"
+                return [.rewind(id: rid, ok: ok, grund: grund, prefill: inner["prefillText"] as? String ?? "")]
+            }
+            return rid.hasPrefix("int-") ? [.unterbrochen] : []
         case "result":
             var r: [ChatEreignis] = []
             if let mu = m["modelUsage"] as? [String: Any],

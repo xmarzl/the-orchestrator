@@ -97,6 +97,7 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
     var terminals: [String: LocalProcessTerminalView] = [:]
     // Chat-Ansicht (optional je Session, Logik in ChatWechsel.swift): Modell und View je Session-ID, Fläche der Views.
     var chats: [String: ChatModell] = [:]
+    var chatStart: [String: Double] = [:]   // Startzeit je Chat für die Übersicht
     var chatViews: [String: NSView] = [:]
     let chatHalter = NSView()
     var titel: [String: String] = [:]
@@ -610,6 +611,8 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
     // Neue Sessions laufen im Hintergrund: Sie überleben einen Neustart der App und stehen in der Projektansicht.
     // Mit Namen: Claude Code bekommt ihn beim Start (--name), die Liste zeigt ihn sofort.
     func neueSession(in ordner: String, gruppe: String? = nil, name: String? = nil) {
+        // Chat-Ansicht AN: neue Session ohne Terminal direkt als Chat.
+        if AppEinstellungen.shared.chatAnsicht { return chatNeu(ordner: ordner, gruppe: gruppe, name: name) }
         hintergrund(ordner: ordner, fortsetzen: nil, titel: name ?? Projekte.name(ordner), gruppe: gruppe, name: name)
     }
 
@@ -1019,8 +1022,11 @@ final class App: NSObject, NSApplicationDelegate {
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     self.abfrageLaeuft = false
-                    if !liste.isEmpty {
-                        self.projekte.setzen(liste + ende)
+                    // Chats laufen als eigener Prozess, `claude agents` kennt sie nicht: sie kommen aus dem Fenster dazu.
+                    let chatListe = App.fenster.flatMap { $0.chatSessions() }
+                    let chatIds = Set(chatListe.map(\.id))
+                    if !liste.isEmpty || !chatListe.isEmpty {
+                        self.projekte.setzen(liste.filter { !chatIds.contains($0.id) } + ende.filter { !chatIds.contains($0.id) } + chatListe)
                         self.projekte.zusatzSetzen(kontext: zusatz.kontext, antwort: zusatz.antwort)
                     }
                 }

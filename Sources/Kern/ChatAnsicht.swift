@@ -16,7 +16,7 @@ public struct ChatSitzungAnsicht: View {
         VStack(spacing: 0) {
             kopfzeile
             FolgeListe(schluessel: "chat-sitzung", anzahl: anzahl, abstand: 14, z: z) {
-                ForEach(modell.eintraege) { ChatEintragZeile(e: $0, z: z) }
+                ForEach(modell.eintraege) { e in ChatEintragZeile(e: e, z: z, spulen: modell.kannZurueckspulen(e) ? { modell.zurueckspulen(zu: $0) } : nil) }
                 if modell.arbeitet { ArbeitetZeile(text: nil) }
             }
             DialogKarte(modell.dialog).fixedSize(horizontal: false, vertical: true)
@@ -101,6 +101,7 @@ public struct ChatSitzungAnsicht: View {
 struct ChatEintragZeile: View {
     let e: ChatModell.Eintrag
     @ObservedObject var z: AnsichtZustand
+    var spulen: ((Int) -> Void)? = nil   // nil = kein Zurückspulen für diesen Eintrag
 
     var schluessel: String { "chat-sitzung/\(e.id)" }
     var offen: Bool { z.offen.contains(schluessel) }
@@ -114,10 +115,20 @@ struct ChatEintragZeile: View {
                 if e.wartet {
                     Text("wartet").font(.system(size: 10, weight: .semibold)).foregroundColor(Farbe.leise)
                 }
+                if let spulen {
+                    HStack(spacing: 4) {
+                        Image(systemName: "arrow.uturn.backward").font(.system(size: 9, weight: .bold))
+                        Text("Zurückspulen").font(.system(size: 10, weight: .semibold))
+                    }
+                    .foregroundColor(Farbe.leise)
+                    .contentShape(Rectangle())
+                    .onTapGesture { spulen(e.id) }
+                    .help("Gespräch auf den Stand vor dieser Nachricht setzen, der Text steht wieder im Eingabefeld")
+                }
             }
             .frame(maxWidth: .infinity, alignment: .trailing)
         case .claude:
-            ChatZeile(e: ChatEintrag(id: e.id, vonNutzer: false, text: e.text, zeit: nil), z: z)
+            ChatZeile(e: ChatEintrag(id: e.id, vonNutzer: false, text: e.text, zeit: nil, zwischen: e.zwischen), z: z)
         case .tool:
             if let b = e.befehl {
                 if b.werkzeug == "Agent" || b.werkzeug == "Task" || !e.kinder.isEmpty {

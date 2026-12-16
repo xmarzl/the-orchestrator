@@ -90,9 +90,29 @@ extension Fenster {
         ])
         chats[key] = m
         chatViews[key] = v
+        chatStart[key] = chatStart[key] ?? Date().timeIntervalSince1970
         ordner[key] = o
         titel[key] = name
         return m
+    }
+
+    // Neue Session direkt als Chat: eigener Prozess mit fester Session-ID, ohne Terminal und ohne Hintergrund-Session.
+    func chatNeu(ordner o: String, gruppe: String?, name: String?) {
+        let id = UUID().uuidString.lowercased()
+        let anzeige = name ?? Projekte.name(o)
+        if let g = gruppe { projekte.legen(id, inGruppe: g, pfad: o) }
+        if let n = name { projekte.namen[id] = n }
+        chatAnlegen(key: id, ordner: o, name: anzeige, resume: nil, zusatz: ["--session-id", id] + (name.map { ["--name", $0] } ?? []))
+        zeigeSession(id)
+        App.sofortAbfragen()
+    }
+
+    // Offene Chats als Sessions für die Übersicht (Aktiv, Projektliste).
+    func chatSessions() -> [AgentSession] {
+        chats.map { key, m in
+            AgentSession(id: key, kurz: String(key.prefix(8)), name: titel[key] ?? "", cwd: ordner[key] ?? m.ordner, kind: "interactive",
+                         state: m.dialog.dialog != nil ? "blocked" : (m.arbeitet ? "working" : "idle"), startedAt: chatStart[key] ?? Date().timeIntervalSince1970)
+        }
     }
 
     func chatEntfernen(_ key: String) {

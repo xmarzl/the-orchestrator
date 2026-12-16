@@ -57,6 +57,7 @@ func zeile(_ e: ChatEreignis) -> String? {
         return "hook \(event) name=\(name) exit=\(code.map(String.init) ?? "?") \(einzeilig(ausgabe))"
     case .aufgabe(let toolId, let typ, let status): return "aufgabe tool=\(toolId) typ=\(typ) status=\(status)"
     case .unterbrochen: return "unterbrochen"
+    case .rewind(let id, let ok, let grund, _): return "rewind id=\(id) ok=\(ok) grund=\(grund)"
     case .ergebnis(let fehler, let text): return "result fehler=\(fehler) \(einzeilig(text))"
     case .stoerung: return nil
     case .ende(let code): return "ende exit=\(code)"

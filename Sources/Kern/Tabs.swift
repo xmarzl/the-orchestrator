@@ -250,7 +250,7 @@ struct ChatZeile: View {
             // Zwischennachricht mitten in der Runde: eine Zeile, Klick klappt auf.
             HStack(spacing: 6) {
                 Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold))
-                Text(e.text.split(separator: "\n").first.map(String.init) ?? "").font(.system(size: 12)).lineLimit(1).truncationMode(.tail)
+                Text((e.text.split(separator: "\n").first.map(String.init) ?? "").replacingOccurrences(of: "**", with: "").replacingOccurrences(of: "`", with: "").trimmingCharacters(in: CharacterSet(charactersIn: "# "))).font(.system(size: 12)).lineLimit(1).truncationMode(.tail)
             }
             .foregroundColor(Farbe.leise)
             .padding(.trailing, 40)

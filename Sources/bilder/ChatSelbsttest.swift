@@ -52,6 +52,7 @@ func chatSelbsttest(_ ziel: String) {
     ]
     for l in zeilen { m.einspielen(l) }
 
+    ok(m.eintraege.first { $0.art == .claude }?.zwischen == true, "Text vor einem Werkzeugaufruf ist eine Zwischennachricht")
     let agent = m.eintraege.first { $0.art == .tool && $0.toolId == "toolu_A" }
     ok(agent?.kinder.count == 1, "Subagent hat genau 1 Kind (parent_tool_use_id)")
     ok(!m.eintraege.contains { $0.toolId == "toolu_S" }, "Subagent-Aufruf steht nicht in der Hauptliste")
@@ -77,6 +78,36 @@ func chatSelbsttest(_ ziel: String) {
                     "usage": ["input_tokens": 1], "modelUsage": ["claude-haiku-5-5": ["contextWindow": 200000]]]))
     ok(m.kopf.kontext == 5, "Kontext 5 % aus usage und contextWindow (ist \(m.kopf.kontext))")
     ok(!m.arbeitet, "Nach result arbeitet nichts mehr")
+
+    // Zurückspulen: nur die letzte Nachricht geht auf einmal, ältere Schritt für Schritt von hinten.
+    func fertig() { m.einspielen(z(["type": "result", "subtype": "success", "is_error": false, "result": "ok"])) }
+    func rewindAntwort(_ id: Int, ok antwort: Bool, grund: String = "", prefill: String = "") {
+        var inner: [String: Any] = ["rewound": antwort]
+        if !grund.isEmpty { inner["reason"] = grund }
+        if !prefill.isEmpty { inner["prefillText"] = prefill }
+        m.einspielen(z(["type": "control_response", "response": ["subtype": "success", "request_id": "rw-\(id)", "response": inner]]))
+    }
+    let vorher = m.eintraege.count
+    m.befehl("Eins"); fertig()
+    m.befehl("Zwei"); fertig()
+    m.befehl("Drei"); fertig()
+    let nutzer = m.eintraege.filter { $0.art == .nutzer }
+    ok(nutzer.count == 3 && nutzer.allSatisfy { $0.uuid != nil }, "Nutzernachrichten tragen eine uuid")
+    ok(m.kannZurueckspulen(nutzer[0]) && !m.arbeitet, "Zurückspulen möglich, wenn Claude frei ist")
+    m.zurueckspulen(zu: nutzer[0].id)
+    ok(m.arbeitet, "Während des Zurückspulens gesperrt")
+    rewindAntwort(nutzer[2].id, ok: true, prefill: "Drei")
+    ok(!m.eintraege.contains { $0.text == "Drei" } && m.eintraege.contains { $0.text == "Zwei" }, "Erster Schritt entfernt nur die letzte Nachricht")
+    rewindAntwort(nutzer[1].id, ok: true, prefill: "Zwei")
+    rewindAntwort(nutzer[0].id, ok: true, prefill: "Eins")
+    ok(!m.arbeitet && m.eintraege.count == vorher, "Nach 3 Schritten steht der Stand vor \"Eins\" (\(m.eintraege.count) statt \(vorher))")
+    ok(m.eingabe.text == "Eins", "Text der Ziel-Nachricht steht wieder im Eingabefeld (ist \(m.eingabe.text))")
+    // Ablehnung: kein Umbau, Hinweis, wieder frei.
+    m.befehl("Vier"); fertig()
+    let vier = m.eintraege.first { $0.text == "Vier" }!
+    m.zurueckspulen(zu: vier.id)
+    rewindAntwort(vier.id, ok: false, grund: "stale_target")
+    ok(!m.arbeitet && m.eintraege.contains { $0.text == "Vier" } && m.eintraege.last?.text.contains("stale_target") == true, "Ablehnung lässt den Verlauf stehen und meldet den Grund")
 
     // Einstellung Standard aus, Umschalter nur bei AN oder im Chat (E4).
     let d = UserDefaults(suiteName: "chat-selbsttest-\(UUID().uuidString)")!

@@ -24,6 +24,8 @@ public final class ChatModell: ObservableObject {
         public var text = ""               // nutzer, claude (Markdown), hinweis, hook (Name)
         public var detail = ""             // hook: Ausgabe
         public var wartet = false          // nutzer: steht in der Warteschlange (E3)
+        public var uuid: String?           // nutzer: uuid der Nachricht, Ziel für Zurückspulen
+        public var zwischen = false        // claude: Text vor einem Werkzeugaufruf, im Chat eingeklappt
         public var befehl: BefehlEintrag?  // tool: Titel und Ergebnis wie in BefehlZeile
         public var toolId: String?         // tool: tool_use id, Ziel für parent_tool_use_id
         public var kinder: [Eintrag] = []  // tool (Agent/Task): Zeilen des Subagenten
@@ -139,12 +141,72 @@ public final class ChatModell: ObservableObject {
 
     private func nachricht(_ text: String, bilder: [ChatBild]) {
         guard !beendet, !text.isEmpty else { return }
-        let id = neu(.nutzer) { $0.text = text; $0.wartet = arbeitet }
+        let uuid = UUID().uuidString.lowercased()
+        let id = neu(.nutzer) { $0.text = text; $0.wartet = arbeitet; $0.uuid = uuid }
         if arbeitet {
             warteschlange.append((id, text, bilder))
         } else {
             arbeitet = true
-            protokoll.senden(text, bilder: bilder)
+            protokoll.senden(text, bilder: bilder, uuid: uuid)
+        }
+    }
+
+    // MARK: Zurückspulen
+
+    // Gespräch auf den Stand vor dieser Nachricht setzen. Claude kann nur die jeweils letzte Nachricht zurücknehmen:
+    // von hinten Schritt für Schritt bis zum Ziel. Danach steht der Text der Nachricht wieder im Eingabefeld.
+    private var spulSchritte: [Eintrag] = []
+    private var spulVersuche = 0
+    private var spulText = ""
+
+    public func kannZurueckspulen(_ e: Eintrag) -> Bool {
+        !arbeitet && !beendet && e.art == .nutzer && e.uuid != nil && !e.wartet
+    }
+
+    public func zurueckspulen(zu id: Int) {
+        guard let ziel = eintraege.first(where: { $0.id == id }), kannZurueckspulen(ziel) else { return }
+        let nutzer = eintraege.filter { $0.art == .nutzer && $0.uuid != nil && !$0.wartet }
+        guard let i = nutzer.firstIndex(where: { $0.id == id }) else { return }
+        spulSchritte = Array(nutzer[i...].reversed())   // letzte zuerst
+        spulVersuche = 0
+        spulText = ziel.text
+        arbeitet = true   // sperrt das Senden bis zum Ende
+        spulNaechster()
+    }
+
+    private func spulNaechster() {
+        guard let s = spulSchritte.first, let u = s.uuid else { return spulFertig() }
+        protokoll.rewind(zu: u, id: "rw-\(s.id)")
+    }
+
+    private func spulFertig() {
+        spulSchritte = []
+        arbeitet = false
+        if !spulText.isEmpty { eingabe.setzen(spulText) }
+        spulText = ""
+        weiter()
+    }
+
+    private func spulAntwort(id: String, ok: Bool, grund: String, prefill: String) {
+        guard let s = spulSchritte.first, id == "rw-\(s.id)" else { return }
+        if ok {
+            if let i = eintraege.firstIndex(where: { $0.id == s.id }) { eintraege.removeSubrange(i...) }
+            if !prefill.isEmpty, spulSchritte.count == 1 { spulText = prefill }
+            spulSchritte.removeFirst()
+            spulVersuche = 0
+            spulNaechster()
+        } else if grund == "turn_running", spulVersuche < 8 {
+            // Direkt nach dem Ende eines Turns lehnt Claude noch ab: kurz warten und wiederholen.
+            spulVersuche += 1
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+                MainActor.assumeIsolated { self?.spulNaechster() }
+            }
+        } else {
+            spulSchritte = []
+            arbeitet = false
+            spulText = ""
+            neu(.hinweis) { $0.text = "Zurückspulen nicht möglich (\(grund))" }
+            weiter()
         }
     }
 
@@ -154,7 +216,7 @@ public final class ChatModell: ObservableObject {
         let n = warteschlange.removeFirst()
         _ = ChatModell.aendern(&eintraege, wo: { $0.id == n.id }) { $0.wartet = false }
         arbeitet = true
-        protokoll.senden(n.text, bilder: n.bilder)
+        protokoll.senden(n.text, bilder: n.bilder, uuid: eintraege.first(where: { $0.id == n.id })?.uuid)
     }
 
     public func unterbrechen() {
@@ -285,6 +347,8 @@ public final class ChatModell: ObservableObject {
             text(t, parent: parent)
         case .toolAufruf(let tid, let name, let input, let parent):
             if parent == nil { arbeitet = true }
+            // Der Text davor ist eine Zwischennachricht: eingeklappt, Klick klappt auf.
+            if let l = letzterText, l.parent == parent { _ = ChatModell.aendern(&eintraege, wo: { $0.id == l.id }) { $0.zwischen = true } }
             let dict = (try? JSONSerialization.jsonObject(with: Data(input.utf8))) as? [String: Any] ?? [:]
             let (titel, beschreibung) = Mitschrift.werkzeugTitel(name, dict)
             neu(.tool, parent: parent) {
@@ -322,6 +386,8 @@ public final class ChatModell: ObservableObject {
                 $0.text = name.isEmpty ? event : name
                 $0.detail = ausgabe.trimmingCharacters(in: .whitespacesAndNewlines)
             }
+        case .rewind(let id, let ok, let grund, let prefill):
+            spulAntwort(id: id, ok: ok, grund: grund, prefill: prefill)
         case .unterbrochen:
             unterbrochen = true
             neu(.hinweis) { $0.text = "Unterbrochen" }
