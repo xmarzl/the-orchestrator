@@ -1495,7 +1495,7 @@ final class App: NSObject, NSApplicationDelegate {
             else if s.hasPrefix("entwurfgruppe:"), let pfad = p.offen, let g = p.gruppen[pfad]?.first(where: { $0.name == s.dropFirst(14) }) { p.entwurfBeginnen(pfad, gruppe: g.id) }
             else if s.hasPrefix("umbenennen:"), let n = Int(s.dropFirst(11)), n < p.sichtbareFolge().count {
                 let z = p.sichtbareFolge()[n]
-                p.umbenennText = p.titel(z)
+                p.umbenennText = p.umbenennStart(z)
                 p.umbenennt = z.id
             }
             else if s.hasPrefix("tippen:") { feld().map { $0.insertText(String(s.dropFirst(7)), replacementRange: $0.selectedRange()) } }

@@ -49,6 +49,13 @@ Danach fehlt nur die Anweisung für die Notizdatei: [bruecke/notizdatei-anleitun
 - Sessions anpinnen, in eigene Gruppen sortieren, Gruppen einklappen, neue Session direkt in einer Gruppe starten.
 - Gruppen per Drag and Drop anordnen. Ein Zug ohne Ablegen ändert nichts.
 - Reiter „Aktiv“ im Projekt zeigt nur die wartenden und arbeitenden Sessions des Projekts, mit der Gruppe vor dem Namen.
+- Session-Namen folgen dem Schema `<Projekt> - <Ordner> - <Name>`. Ohne Ordner steht der Platzhalter `_` an seiner Stelle.
+  - Neue Session im Ordner: Das Feld nimmt nur den Namen, Projekt und Ordner setzt die App davor. Der Ordnername ist dort nicht änderbar.
+  - Neue Session oben ohne Ordner: Ein Anfang `<Ordnername> - ` wählt diesen Ordner.
+  - Session in einen Ordner ziehen, zwischen Ordnern ziehen oder herausziehen: der Name zieht mit (Ordner eingesetzt, ersetzt oder durch `_` ersetzt).
+  - Der Ordner steht im Namen: eine fortgesetzte Session liegt sofort wieder in ihrem Ordner.
+  - Alte Namen ohne Schema: Resume und Aktiv zeigen sie umgerechnet. Laufende Sessions bekommen das Schema einmal (Ordner aus dem alten Namensanfang oder der bisherigen Gruppe, sonst `_`).
+  - Im Projekt zeigt die Liste nur den Namen. Aktiv und Resume zeigen den ganzen Namen.
 - Reiter „Resume“ im Projekt zeigt die Verläufe des Projektordners wie `claude --resume`, die der Projektreiter nicht führt (ausgeblendete und aus Claudes Liste entfernte). Was im Projektreiter oder unter „Aktiv“ steht, fehlt in Resume.
   - Neueste zuerst, auch ausgeblendete und aus der Liste entfernte.
   - Ein Klick setzt die Session fort und blendet sie wieder ein.

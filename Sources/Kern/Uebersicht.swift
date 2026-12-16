@@ -111,25 +111,32 @@ public final class Projekte: ObservableObject {
     @Published public var entwurfText = ""
     public var entwurfVorgabe = ""
 
-    // In einer Gruppe steht der Gruppenname mit Bindestrich schon im Feld.
+    // Das Feld nimmt nur den Namen der Session. Projekt und Ordner setzt die App davor: „<Projekt> - <Ordner> - <Name>“.
     public func entwurfBeginnen(_ pfad: String, gruppe: String?) {
         nurAktivImProjekt = false
         if let gruppe { gruppeAendern(gruppe, pfad: pfad) { $0.zu = false } }
-        let name = gruppe.flatMap { g in gruppen[pfad]?.first { $0.id == g }?.name } ?? ""
-        entwurfVorgabe = name.isEmpty ? "" : name + " - "
-        entwurfText = entwurfVorgabe
+        entwurfVorgabe = ""
+        entwurfText = ""
         entwurfGruppe = gruppe
         entwurfPfad = pfad
     }
 
-    // Ohne eigenen Namen startet nichts.
+    // Ohne eigenen Namen startet nichts. Ohne Ordner (Plus oben) gilt ein Anfang „<Ordnername> - “ als Wahl dieses Ordners.
     public func entwurfFertig() {
         guard let pfad = entwurfPfad else { return }
-        let name = entwurfText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty, name != entwurfVorgabe.trimmingCharacters(in: .whitespaces) else { return NSSound.beep() }
-        let g = entwurfGruppe
+        var name = entwurfText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return NSSound.beep() }
+        var g = entwurfGruppe
+        if g == nil, let r = name.range(of: SessionName.trenner),
+           let treffer = gruppen[pfad]?.first(where: { !$0.name.isEmpty && SessionName.gleich($0.name, String(name[..<r.lowerBound])) }) {
+            g = treffer.id
+            name = String(name[r.upperBound...]).trimmingCharacters(in: .whitespaces)
+            guard !name.isEmpty else { return NSSound.beep() }
+        }
+        let gName = g.flatMap { id in gruppen[pfad]?.first { $0.id == id }?.name }
+        let voll = SessionName.voll(projekt: Projekte.name(pfad), gruppe: gName, name: name)
         entwurfAbbrechen()
-        if let g { neueSessionInGruppe?(pfad, g, name) } else { neueSession?(pfad, name) }
+        if let g { neueSessionInGruppe?(pfad, g, voll) } else { neueSession?(pfad, voll) }
     }
 
     public func entwurfAbbrechen() {
@@ -167,12 +174,86 @@ public final class Projekte: ObservableObject {
 
     public func titel(_ s: AgentSession) -> String { namen[s.id] ?? s.titel }
 
+    // Teile des Namens, wenn er dem Schema folgt und zum Projekt der Session passt.
+    public func teile(_ s: AgentSession) -> SessionName.Teile? {
+        guard let t = SessionName.teile(titel(s)), SessionName.gleich(t.projekt, Projekte.name(s.projekt)) else { return nil }
+        return t
+    }
+
+    // Beim Umbenennen steht nur der Name im Feld. Projekt und Ordner bleiben.
+    public func umbenennStart(_ s: AgentSession) -> String { teile(s)?.name ?? titel(s) }
+
     func umbenennenFertig(_ s: AgentSession) {
-        let neu = umbenennText.trimmingCharacters(in: .whitespacesAndNewlines)
+        var neu = umbenennText.trimmingCharacters(in: .whitespacesAndNewlines)
         umbenennt = nil
-        guard !neu.isEmpty, neu != s.name else { return }
+        guard !neu.isEmpty else { return }
+        if let t = teile(s), SessionName.teile(neu) == nil {
+            neu = SessionName.voll(projekt: Projekte.name(s.projekt), gruppe: t.gruppe, name: neu)
+        }
+        guard neu != titel(s), neu != s.name else { return }
         namen[s.id] = neu
         umbenennen?(s, neu)
+    }
+
+    // Name nach einem Wechsel des Ordners anpassen: Ordner ersetzt, eingesetzt oder (nil) durch den Platzhalter ersetzt.
+    func ordnerImNamen(_ id: String, ziel: String?, pfad: String) {
+        guard let s = sessions.first(where: { $0.id == id }) ?? verlaufAlle[pfad]?.first(where: { $0.id == id }) else { return }
+        let projekt = Projekte.name(pfad)
+        let gName = ziel.flatMap { z in gruppen[pfad]?.first { $0.id == z }?.name }
+        let aktuell = titel(s)
+        var basis = aktuell
+        if let t = SessionName.teile(aktuell), SessionName.gleich(t.projekt, projekt) {
+            basis = t.name
+        } else if let r = aktuell.range(of: SessionName.trenner),
+                  (gruppen[pfad] ?? []).contains(where: { !$0.name.isEmpty && SessionName.gleich($0.name, String(aktuell[..<r.lowerBound])) }) {
+            basis = String(aktuell[r.upperBound...])   // alter Name „<Ordner> - <Name>“
+        }
+        let neu = SessionName.voll(projekt: projekt, gruppe: gName, name: basis)
+        guard neu != aktuell else { return }
+        namen[id] = neu
+        umbenennen?(s, neu)
+    }
+
+    // Fallback für Namen ohne Schema („<Ordner> - <Name>“ oder frei): Ordner aus dem alten Namensanfang oder der bisherigen Gruppe, sonst Platzhalter.
+    public func normiert(_ s: AgentSession) -> (voll: String, gruppe: String?) {
+        let pfad = s.projekt
+        let aktuell = titel(s)
+        var gruppe: Gruppe? = nil
+        var name = aktuell
+        if let r = aktuell.range(of: SessionName.trenner),
+           let g = (gruppen[pfad] ?? []).first(where: { !$0.name.isEmpty && SessionName.gleich($0.name, String(aktuell[..<r.lowerBound])) }) {
+            gruppe = g
+            name = String(aktuell[r.upperBound...]).trimmingCharacters(in: .whitespaces)
+        } else if let id = gruppeVon(s.id, pfad: pfad) {
+            gruppe = (gruppen[pfad] ?? []).first { $0.id == id }
+        }
+        let gName = gruppe.flatMap { $0.name.isEmpty ? nil : $0.name }
+        return (SessionName.voll(projekt: Projekte.name(pfad), gruppe: gName, name: name), gName == nil ? nil : gruppe?.id)
+    }
+
+    // Nach Schema benannte Sessions wandern in ihren Ordner. Laufende Sessions ohne Schema bekommen es einmal (Name und Ordner).
+    var normiertGesehen: Set<String> = []
+
+    // Der Ordner steht im Namen: eine Session mit „<Projekt> - <Ordner> - …“ liegt wieder in diesem Ordner, auch nach Resume.
+    func ordnerAusNamen(_ liste: [AgentSession]) {
+        for s in liste {
+            guard let t = teile(s) else {
+                // Ohne Schema: laufende Session in einem bekannten Projekt einmal anpassen. Beendete zeigt der Resume-Reiter nur umgerechnet.
+                guard !s.beendet, !s.name.isEmpty, reihenfolge.contains(s.projekt), normiertGesehen.insert(s.id).inserted else { continue }
+                let n = normiert(s)
+                if n.voll != titel(s) { namen[s.id] = n.voll; umbenennen?(s, n.voll) }
+                if let g = n.gruppe, gruppeVon(s.id, pfad: s.projekt) != g { legen(s.id, inGruppe: g, ansEnde: true, pfad: s.projekt, umbenennen: false) }
+                continue
+            }
+            let pfad = s.projekt
+            let jetzt = gruppeVon(s.id, pfad: pfad)
+            if let gn = t.gruppe {
+                guard let g = (gruppen[pfad] ?? []).first(where: { !$0.name.isEmpty && SessionName.gleich($0.name, gn) }) else { continue }
+                if jetzt != g.id { legen(s.id, inGruppe: g.id, ansEnde: true, pfad: pfad, umbenennen: false) }
+            } else if jetzt != nil {
+                legen(s.id, inGruppe: nil, ansEnde: true, pfad: pfad, umbenennen: false)
+            }
+        }
     }
     public var ordnerWaehlen: (() -> Void)?
     public var sucheOeffnen: (() -> Void)?
@@ -285,6 +366,7 @@ public final class Projekte: ObservableObject {
         if neu != sessions { sessions = neu }
         // Eigener Name gilt, bis Claude Code ihn selbst meldet.
         for s in neu where namen[s.id] == s.name { namen[s.id] = nil }
+        ordnerAusNamen(neu)
         if !geladen { geladen = true }
     }
 
@@ -352,7 +434,8 @@ public final class Projekte: ObservableObject {
     }
 
     // Session in eine Gruppe legen (nil = wieder lose). Optional vor eine bestimmte Session.
-    public func legen(_ id: String, inGruppe ziel: String?, vor: String? = nil, ansEnde: Bool = false, pfad: String) {
+    public func legen(_ id: String, inGruppe ziel: String?, vor: String? = nil, ansEnde: Bool = false, pfad: String, umbenennen: Bool = true) {
+        let vorher = gruppeVon(id, pfad: pfad)
         var g = gruppen[pfad] ?? []
         for i in g.indices { g[i].sessions.removeAll { $0 == id } }
         if let ziel, let i = g.firstIndex(where: { $0.id == ziel }) {
@@ -367,6 +450,8 @@ public final class Projekte: ObservableObject {
         }
         gruppen[pfad] = g
         sichern()
+        // Nur bei einem Wechsel des Ordners: der Name zieht mit (Ordner ersetzt, eingesetzt oder entfernt).
+        if umbenennen, vorher != ziel { ordnerImNamen(id, ziel: ziel, pfad: pfad) }
     }
 
     public func gruppeAnlegen(_ pfad: String) {
@@ -578,7 +663,7 @@ public final class Projekte: ObservableObject {
                 NSPasteboard.general.setString(s.id, forType: .string)
             },
             MenuePunkt("Umbenennen", symbol: "pencil") { [weak self] in
-                self?.umbenennText = self?.titel(s) ?? s.titel
+                self?.umbenennText = self?.umbenennStart(s) ?? s.titel
                 self?.umbenennt = s.id
             },
             MenuePunkt(pin ? "Lösen" : "Anpinnen", symbol: pin ? "pin.slash" : "pin") { [weak self] in self?.pinUmschalten(s.id, pfad: pfad) },
@@ -1186,12 +1271,18 @@ struct AblageFlaeche: View {
 }
 
 struct SessionZeile: View {
-    // Projekt und Gruppe vor dem Namen. Die Gruppe entfällt, wenn der Name schon mit ihr beginnt.
+    // Alter Name ohne Schema: Projekt und Gruppe vor dem Namen. Die Gruppe entfällt, wenn der Name schon mit ihr beginnt.
     var vorne: String? {
         let titel = p.titel(s).lowercased()
         let g = gruppeZeigen ? p.gruppenName(s.id, pfad: s.projekt).flatMap { titel.hasPrefix($0.lowercased()) ? nil : $0 } : nil
         let teile = [projekt ? Projekte.name(s.projekt) : nil, g].compactMap { $0 }
         return teile.isEmpty ? nil : teile.joined(separator: " - ")
+    }
+
+    // Name nach Schema: in Aktiv und Resume ganz („Projekt - Ordner - Name“), im Projekt nur der Name.
+    var angezeigt: (vorne: String?, name: String) {
+        guard let t = p.teile(s) else { return projekt || gruppeZeigen ? (nil, p.normiert(s).voll) : (vorne, p.titel(s)) }
+        return (nil, projekt || gruppeZeigen ? p.titel(s) : t.name)
     }
 
     @ObservedObject var p: Projekte
@@ -1219,7 +1310,7 @@ struct SessionZeile: View {
                     .clipShape(RoundedRectangle(cornerRadius: 6))
                     .frame(maxWidth: 420)
             } else {
-                (Text(vorne.map { $0 + " - " } ?? "").foregroundColor(Farbe.leise) + Text(p.titel(s)))
+                (Text(angezeigt.vorne.map { $0 + " - " } ?? "").foregroundColor(Farbe.leise) + Text(angezeigt.name))
                     .font(.system(size: 13, weight: .semibold)).lineLimit(1)
             }
             Text(Zeit.wann(s.startedAt)).font(.system(size: 11)).foregroundColor(Farbe.leise).lineLimit(1)

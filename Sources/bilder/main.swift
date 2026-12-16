@@ -952,8 +952,56 @@ do {
     let g1 = pt.gruppen[web]![0].id
     pt.gruppeAendern(g1, pfad: web) { $0.name = "e4" }
     pt.entwurfBeginnen(web, gruppe: g1)
-    pruef(pt.entwurfText == "e4 - ", "Vorgabe \(pt.entwurfText)")
-    pt.entwurfAbbrechen()
+    pruef(pt.entwurfText == "" && pt.entwurfVorgabe == "", "In der Gruppe steht kein Ordnername im Feld \(pt.entwurfText)")
+    var gestartet: [(String, String?, String?)] = []
+    pt.neueSessionInGruppe = { o, g, n in gestartet.append((o, g, n)) }
+    pt.neueSession = { o, n in gestartet.append((o, nil, n)) }
+    pt.entwurfText = "Mikes Liste"
+    pt.entwurfFertig()
+    pruef(gestartet.last?.2 == "\(Projekte.name(web)) - e4 - Mikes Liste" && gestartet.last?.1 == g1, "Name mit Projekt und Ordner \(gestartet)")
+    pt.entwurfBeginnen(web, gruppe: nil)
+    pt.entwurfText = "Ohne Ordner"
+    pt.entwurfFertig()
+    pruef(gestartet.last?.2 == "\(Projekte.name(web)) - _ - Ohne Ordner" && gestartet.last?.1 == nil, "Ohne Ordner steht der Platzhalter \(gestartet)")
+    pt.entwurfBeginnen(web, gruppe: nil)
+    pt.entwurfText = "E4 - Gewählt per Kürzel"
+    pt.entwurfFertig()
+    pruef(gestartet.last?.2 == "\(Projekte.name(web)) - e4 - Gewählt per Kürzel" && gestartet.last?.1 == g1, "Oben getipptes Kürzel wählt den Ordner \(gestartet)")
+    // Name im Schema, Umzug zwischen Ordnern benennt um.
+    let pn = Projekte(reihenfolge: [web])
+    let pname = Projekte.name(web)
+    func sess(_ id: String, _ name: String, kind: String = "background") -> AgentSession {
+        AgentSession(id: id, kurz: id + "0000", name: name, cwd: web, kind: kind, state: "done", startedAt: 1796000000)
+    }
+    pn.setzen([sess("s1", "\(pname) - _ - Alpha"), sess("s2", "Altname ohne Schema")])
+    pn.gruppeAnlegen(web)
+    let ga = pn.gruppen[web]![0].id
+    pn.gruppeAendern(ga, pfad: web) { $0.name = "Mystic" }
+    pn.gruppeAnlegen(web)
+    let gb = pn.gruppen[web]![0].id
+    pn.gruppeAendern(gb, pfad: web) { $0.name = "Pink" }
+    var umbenannt: [String: String] = [:]
+    pn.umbenennen = { s, n in umbenannt[s.id] = n }
+    pn.legen("s1", inGruppe: ga, pfad: web)
+    pruef(umbenannt["s1"] == "\(pname) - Mystic - Alpha", "Rein in den Ordner setzt den Ordner an die Stelle \(umbenannt)")
+    pn.legen("s1", inGruppe: gb, pfad: web)
+    pruef(umbenannt["s1"] == "\(pname) - Pink - Alpha", "Von Ordner zu Ordner ersetzt den Ordner \(umbenannt)")
+    pn.legen("s1", inGruppe: nil, pfad: web)
+    pruef(umbenannt["s1"] == "\(pname) - _ - Alpha", "Aus dem Ordner nimmt den Ordner heraus, Platzhalter bleibt \(umbenannt)")
+    pn.legen("s2", inGruppe: ga, pfad: web)
+    pruef(umbenannt["s2"] == "\(pname) - Mystic - Altname ohne Schema", "Alter Name ohne Schema bekommt das Schema \(umbenannt)")
+    // Der Ordner steht im Namen: fortgesetzte Session liegt wieder im Ordner.
+    pn.setzen([sess("s3", "\(pname) - Pink - Beta", kind: "beendet")])
+    pruef(pn.gruppeVon("s3", pfad: web) == gb, "Session mit Ordner im Namen liegt im Ordner")
+    pn.setzen([sess("s3", "\(pname) - _ - Beta")])
+    pruef(pn.gruppeVon("s3", pfad: web) == nil, "Platzhalter im Namen nimmt die Session aus dem Ordner")
+    // Fallback: laufende Session ohne Schema bekommt Name und Ordner aus dem alten Namensanfang.
+    umbenannt = [:]
+    pn.setzen([sess("s4", "Pink - Altfall")])
+    pruef(umbenannt["s4"] == "\(pname) - Pink - Altfall" && pn.gruppeVon("s4", pfad: web) == gb, "Fallback für alten Namen mit Ordneranfang \(umbenannt)")
+    pruef(pn.normiert(sess("s5", "Frei benannt")).voll == "\(pname) - _ - Frei benannt", "Fallback ohne Ordner: Platzhalter")
+    // Schema-Parser
+    pruef(SessionName.teile("a - b - c - d")?.name == "c - d" && SessionName.teile("a - b") == nil && SessionName.teile("a -  - c") == nil, "Parser")
     pt.gruppen[web] = nil
     // Reiter Resume: beendete Sessions, auch aus Gruppen.
     pt.imProjekt = .resume

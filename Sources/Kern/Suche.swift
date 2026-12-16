@@ -183,7 +183,7 @@ public final class Suche: ObservableObject {
 
         func sessions(_ l: [AgentSession]) -> [Treffer] {
             l.compactMap { s in
-                gesamt(woerter, [(p.titel(s), 1), (Projekte.name(s.projekt), 0.6)], session: s).map { Treffer(art: .session(s), wert: $0) }
+                gesamt(woerter, [(p.umbenennStart(s), 1), (Projekte.name(s.projekt), 0.6)], session: s).map { Treffer(art: .session(s), wert: $0) }
             }
             .sorted { a, b in
                 guard case .session(let x) = a.art, case .session(let y) = b.art else { return false }
@@ -204,7 +204,7 @@ public final class Suche: ObservableObject {
             return (-a.wert, x.name, x.id) < (-b.wert, y.name, y.id)
         }
         let weg = versteckt.compactMap { s in
-            gesamt(woerter, [(p.titel(s), 1), (Projekte.name(s.projekt), 0.6)], session: s).map { Treffer(art: .ausgeblendet(s), wert: $0) }
+            gesamt(woerter, [(p.umbenennStart(s), 1), (Projekte.name(s.projekt), 0.6)], session: s).map { Treffer(art: .ausgeblendet(s), wert: $0) }
         }
         .sorted { $0.wert > $1.wert }
 
