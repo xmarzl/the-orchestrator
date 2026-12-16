@@ -194,6 +194,8 @@ public final class Projekte: ObservableObject {
 
     // Beim Umbenennen steht nur der Name im Feld. Projekt und Ordner bleiben.
     public func umbenennStart(_ s: AgentSession) -> String { teile(s)?.name ?? titel(s) }
+    // Ganzer Name „<Projekt> - <Ordner> - <Name>“ für Listen außerhalb des Projekts. Alte Namen ohne Schema werden umgerechnet, Projekt und Ordner stehen nie doppelt.
+    public func vollerName(_ s: AgentSession) -> String { teile(s) != nil ? titel(s) : normiert(s).voll }
 
     func umbenennenFertig(_ s: AgentSession) {
         var neu = umbenennText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1031,7 +1033,7 @@ struct OffenListe: View {
                 ForEach(liste) { s in
                     HStack(spacing: 8) {
                         RoundedRectangle(cornerRadius: 2).fill(Status.farbe(s)).frame(width: 5, height: 18)
-                        Text("\(Projekte.name(s.projekt)) - \(p.titel(s))").font(.system(size: 12, weight: .semibold)).lineLimit(1)
+                        Text(p.vollerName(s)).font(.system(size: 12, weight: .semibold)).lineLimit(1)
                         Spacer(minLength: 6)
                     }
                     .padding(.leading, 10).padding(.trailing, 10).frame(height: 28)

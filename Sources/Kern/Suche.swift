@@ -458,9 +458,8 @@ public struct SucheAnsicht: View {
     @ViewBuilder
     func sessionInhalt(_ s: AgentSession, gewaehlt: Bool) -> some View {
         RoundedRectangle(cornerRadius: 3).fill(Status.farbe(s)).frame(width: 6, height: 20).frame(width: 18)
-        Text(p.titel(s)).font(.system(size: 13, weight: .semibold)).lineLimit(1).layoutPriority(1)
+        Text(p.vollerName(s)).font(.system(size: 13, weight: .semibold)).lineLimit(1).layoutPriority(1)
             .opacity(s.beendet ? 0.7 : 1)
-        Text(Projekte.name(s.projekt)).font(.system(size: 12)).foregroundColor(Farbe.leise).lineLimit(1)
         Spacer(minLength: 8)
         if gewaehlt { Text(s.kurz).font(.system(size: 11, design: .monospaced)).foregroundColor(Farbe.leise).lineLimit(1) }
         Text(Status.text(s)).font(.system(size: 11, weight: .bold)).lineLimit(1)
@@ -499,8 +498,7 @@ public struct SucheAnsicht: View {
     @ViewBuilder
     func ausgeblendetInhalt(_ s: AgentSession) -> some View {
         Image(systemName: "eye.slash").font(.system(size: 12, weight: .semibold)).foregroundColor(Farbe.leise).frame(width: 18)
-        Text(p.titel(s)).font(.system(size: 13, weight: .semibold)).foregroundColor(Farbe.leise).lineLimit(1).layoutPriority(1)
-        Text(Projekte.name(s.projekt)).font(.system(size: 12)).foregroundColor(Farbe.leise).lineLimit(1)
+        Text(p.vollerName(s)).font(.system(size: 13, weight: .semibold)).foregroundColor(Farbe.leise).lineLimit(1).layoutPriority(1)
         Spacer(minLength: 8)
         HStack(spacing: 5) {
             Image(systemName: "eye").font(.system(size: 10, weight: .bold))
