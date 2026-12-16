@@ -1273,13 +1273,7 @@ struct GruppenKopf: View {
             Image(systemName: g.zu ? "chevron.right" : "chevron.down").font(.system(size: 11, weight: .bold)).frame(width: 14)
             Image(systemName: ziel ? "folder.fill.badge.plus" : "folder.fill").font(.system(size: 13))
                 .foregroundColor(warten > 0 ? Status.wartet : Farbe.hex(0x5B8DEF))
-            // Ganz links: grau = alle, grün = arbeiten, orange = warten (nur wenn > 0).
-            Text("\(liste.count)")
-                .font(.system(size: 12, weight: .bold, design: .monospaced))
-                .foregroundColor(Farbe.leise)
-                .padding(.horizontal, 8).padding(.vertical, 2)
-                .background(Farbe.karte)
-                .clipShape(Capsule())
+            // Ganz links nur grün = arbeiten und orange = warten (je nur wenn > 0). Die Gesamtzahl steht rechts.
             if arbeiten > 0 { Zahl(n: arbeiten, farbe: Status.arbeitet) }
             if warten > 0 { Zahl(n: warten, farbe: Status.wartet) }
             if p.benennt == g.id {
@@ -1291,11 +1285,11 @@ struct GruppenKopf: View {
                 Text(g.name.isEmpty ? "Gruppe" : g.name).font(.system(size: 13, weight: .bold)).lineLimit(1)
             }
             Spacer(minLength: 8)
-            // Ganz rechts: Gesamt-Aktivzeit des Ordners, einfache graue Zahl.
-            Text(Zeit.kurz(sekunden: p.aktivZeit(gruppe: g)))
+            // Ganz rechts: Anzahl der Sessions im Ordner, einfache graue Zahl ohne Pille.
+            Text("\(liste.count)")
                 .font(.system(size: 12, weight: .semibold, design: .monospaced))
                 .foregroundColor(Farbe.leise).lineLimit(1)
-                .help("Aktivzeit im Ordner")
+                .help("Sessions im Ordner")
         }
         .padding(.horizontal, 10).frame(height: 34)
         .background(ziel ? Farbe.hex(0xDCE6FB) : Farbe.hex(0xE6EAF2))
