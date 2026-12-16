@@ -498,7 +498,9 @@ public final class Mitschrift: ObservableObject {
     }
 
     static func schluessel(_ t: String) -> String {
-        let ohne = BildPfade.ohnePfade(PanelAnhang.trennen(t).text)
+        // Platzhalter für eingefügte Bilder („[Image #10]“, „[Bild 1]“) stehen mal im gesendeten Text, mal nicht im Verlauf.
+        let ohnePlatz = PanelAnhang.trennen(t).text.replacingOccurrences(of: #"\[(Image|Bild) ?#?\d+\]"#, with: "", options: .regularExpression)
+        let ohne = BildPfade.ohnePfade(ohnePlatz)
         return String(ohne.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ").lowercased().prefix(60))
     }
 

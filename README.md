@@ -50,6 +50,9 @@ Danach fehlt nur die Anweisung für die Notizdatei: [bruecke/notizdatei-anleitun
 - Gruppen per Drag and Drop anordnen. Ein Zug ohne Ablegen ändert nichts.
 - Reiter „Aktiv“ im Projekt zeigt nur die wartenden und arbeitenden Sessions des Projekts, mit der Gruppe vor dem Namen.
 - Aktivzeit: Die App zählt selbst, wie lange du in einer Session aktiv warst. Sie zählt nur bei vorderem Fenster und Eingaben (Tippen, Klicken, Scrollen) in den letzten 60 Sekunden. Die Zeit steht unten rechts („Aktiv“), in jeder Sessionzeile und als Summe rechts am Ordner.
+- Eine Session ist für dich abgeschlossen, wenn du sie aus der Liste wirfst. Claudes Zustand „fertig“ heißt deshalb „offen“. Rechts neben der Glühbirne steht ein eigener Bereich mit Pause-Symbol und der Zahl aller Sessions, die noch offen sind (nicht ausgeblendet, nicht arbeitend, nicht wartend). Ein Klick zeigt die Liste „Projekt - Name“.
+- Wischen nach rechts im Projekt öffnet nur eine markierte Session. Ist keine markiert, passiert nichts. Eine Markierung aus einem anderen Projekt gilt nicht.
+- Mehrere Befehle in einer Zeile („/ksms:finish /ksms:kimai 5 min“) gehen als getrennte Nachrichten hintereinander, wenn jeder Befehl bekannt ist.
 - Sessionzeilen haben feste Spalten mit Trennstrichen: Name, Start, Kontext, Aktiv, Status.
 - Am Ordner stehen links nur zwei Zähler als Pille: grün für arbeitende, orange für wartende Sessions (je nur bei Zahl über 0). Ganz rechts steht die Anzahl der Sessions im Ordner als einfache graue Zahl.
 - Große Verläufe: Der Chat lädt zuerst die letzten 8 MB der Verlaufsdatei. Ganz oben steht „Ältere Nachrichten laden“ (lädt auch selbst nach, sobald die Zeile ins Bild kommt). So lässt sich immer bis zur ersten Nachricht zurückscrollen.

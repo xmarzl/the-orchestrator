@@ -186,7 +186,17 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
         ])
         dialogZ.senden = { [weak self] tasten in self?.terminal?.send(txt: tasten) }
         dialogZ.imTerminal = { [weak self] in self?.reiter.waehlen(.terminal) }
-        eingabe.senden = { [weak self] text in self?.mitschrift.vormerken(text); self?.senden(text) }
+        eingabe.senden = { [weak self] text in
+            guard let self else { return }
+            // Zwei Befehle in einer Zeile gehen als zwei Nachrichten hintereinander, Claude reiht die zweite ein.
+            let teile = Befehle.trennen(text, bekannt: self.eingabe.befehle.map(\.name))
+            for (i, t) in teile.enumerated() {
+                self.mitschrift.vormerken(t)
+                if i == 0 { self.senden(t) } else {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.7 * Double(i)) { [weak self] in self?.senden(t) }
+                }
+            }
+        }
         // Höhe gleich nach jeder Textänderung anpassen, nicht erst beim nächsten Takt.
         textBeobachter = eingabe.$text.sink { [weak self] _ in
             self?.letzteEingabe = Date()
@@ -585,8 +595,19 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
         projekte.umbenennt == nil && projekte.benennt == nil && projekte.entwurfPfad == nil && !(fenster.firstResponder is NSText)
     }
 
-    // Aus der Übersicht in die markierte Session, ohne Markierung in die zuletzt offene.
+    // Aus der Übersicht in die markierte Session. Im offenen Projekt zählt nur eine Markierung, die dort steht
+    // (in der Liste oder als die Session, aus der man gerade zurückkam). Ohne sie passiert nichts.
+    // Ohne offenes Projekt (Reiter „Aktiv“) ohne Markierung in die zuletzt offene.
     func sessionWieder() -> Bool {
+        if let pfad = projekte.offen {
+            guard let m = projekte.markiert else { return false }
+            if let s = projekte.sichtbareFolge().first(where: { $0.id == m }) { projekte.sessionOeffnen?(s); return true }
+            // Rückkehr aus der Session: sie kann in einer zugeklappten Gruppe oder einem anderen Projektreiter stehen.
+            guard m == aktuell, let o = ordner[m], AgentSession.projekt(von: o) == pfad else { return false }
+            if let s = projekte.sessions.first(where: { $0.id == m }) { projekte.sessionOeffnen?(s); return true }
+            if terminals[m] != nil { zeigeSession(m); return true }
+            return false
+        }
         for id in [projekte.markiert, aktuell].compactMap({ $0 }) {
             if let s = projekte.sessions.first(where: { $0.id == id }) { projekte.sessionOeffnen?(s); return true }
             if terminals[id] != nil { zeigeSession(id); return true }

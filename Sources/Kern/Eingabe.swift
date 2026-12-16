@@ -580,6 +580,24 @@ public struct EingabeAnsicht: View {
 }
 
 public enum Befehle {
+    // Mehrere Befehle in einer Zeile („/finish /kimai 5 min“): Claude nähme den zweiten als Argument des ersten.
+    // Einzeilige Nachricht, die mit einem bekannten Befehl beginnt: vor jedem weiteren bekannten Befehl wird getrennt.
+    public static func trennen(_ text: String, bekannt: [String]) -> [String] {
+        let t = text.trimmingCharacters(in: .whitespaces)
+        guard t.hasPrefix("/"), !t.contains("\n"), !bekannt.isEmpty else { return [text] }
+        let namen = Set(bekannt.map { $0.lowercased() })
+        func istBefehl(_ wort: Substring) -> Bool { wort.hasPrefix("/") && namen.contains(wort.dropFirst().lowercased()) }
+        let woerter = t.split(separator: " ", omittingEmptySubsequences: true)
+        guard let erstes = woerter.first, istBefehl(erstes) else { return [text] }
+        var teile: [[Substring]] = [[]]
+        for (i, w) in woerter.enumerated() {
+            if i > 0, istBefehl(w) { teile.append([]) }
+            teile[teile.count - 1].append(w)
+        }
+        guard teile.count > 1 else { return [text] }
+        return teile.map { $0.joined(separator: " ") }
+    }
+
     // Rückfall, solange der Mod noch keine Liste geliefert hat: eingebaute Befehle, Skills und Commands aus ~/.claude und dem Projekt.
     static let eingebaut = [
         "add-dir", "agents", "clear", "compact", "config", "context", "cost", "doctor", "effort", "exit", "export",

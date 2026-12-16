@@ -59,7 +59,14 @@ public struct Gruppe: Codable, Equatable, Identifiable {
 public final class Projekte: ObservableObject {
     @Published public var sessions: [AgentSession] = []
     @Published public var reihenfolge: [String]
-    @Published public var offen: String? = nil      // geöffnetes Projekt, nil = Karten
+    // geöffnetes Projekt, nil = Karten. Beim Betreten bleibt keine Markierung aus einem anderen Projekt stehen
+    // (Klick, Wischen, Suche). Die Rückkehr aus einer Session markiert danach ihre Session neu (zurProjekt).
+    @Published public var offen: String? = nil {
+        didSet {
+            guard let pfad = offen, pfad != oldValue, let m = markiert else { return }
+            if sessions.first(where: { $0.id == m })?.projekt != pfad { markiert = nil }
+        }
+    }
     @Published public var hover: String? = nil
     @Published public var zieht: String? = nil
     @Published public var geladen = false
@@ -752,7 +759,7 @@ enum Status {
 
     static func farbe(_ s: AgentSession) -> Color { s.wartet ? wartet : s.arbeitet ? arbeitet : ruhig }
     static func text(_ s: AgentSession) -> String {
-        s.beendet ? "beendet" : s.wartet ? "wartet auf dich" : s.arbeitet ? "arbeitet" : s.state == "done" ? "fertig" : (s.state.isEmpty ? "bereit" : s.state)
+        s.beendet ? "beendet" : s.wartet ? "wartet auf dich" : s.arbeitet ? "arbeitet" : s.state == "done" ? "offen" : (s.state.isEmpty ? "bereit" : s.state)
     }
 }
 
@@ -893,9 +900,36 @@ public struct Gluehbirne: View {
     public init(_ p: Projekte) { self.p = p }
 
     public var body: some View {
+        HStack(spacing: 8) {
+            birne
+            offenBereich
+        }
+    }
+
+    // Eigene Fläche rechts neben der Glühbirne: Sessions, die weder arbeiten noch warten und nicht ausgeblendet sind. Bei 0 entfällt sie.
+    @ViewBuilder var offenBereich: some View {
+        let n = p.offeneSessions().count
+        if n > 0 {
+            HStack(spacing: 5) {
+                Image(systemName: "pause.circle")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundColor(Farbe.leise)
+                Zahl(n: n, farbe: Status.ruhig)
+            }
+            .padding(.horizontal, 10).frame(height: 32)
+            .background(Farbe.karte)
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Farbe.linie, lineWidth: 1))
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .contentShape(Rectangle())
+            .onTapGesture { Meldungen.offeneZeigen(p) }
+            .help("Offene Sessions: Claude ist fertig, die Session ist nicht ausgeblendet")
+        }
+    }
+
+    var birne: some View {
         let warten = p.sessions.filter(\.wartet).count
         let arbeiten = p.sessions.filter(\.arbeitet).count
-        TimelineView(.periodic(from: .now, by: 0.55)) { zeit in
+        return TimelineView(.periodic(from: .now, by: 0.55)) { zeit in
             let an = warten > 0 ? Int(zeit.date.timeIntervalSinceReferenceDate / 0.55) % 2 == 0 : arbeiten > 0
             HStack(spacing: 5) {
                 Image(systemName: an ? "lightbulb.fill" : "lightbulb")
@@ -974,6 +1008,51 @@ struct MeldungsListe: View {
     }
 }
 
+extension Projekte {
+    // Offene Sessions aller Projekte: nicht beendet, nicht ausgeblendet, weder arbeitend noch wartend (Claude ist fertig). Neueste zuerst.
+    public func offeneSessions() -> [AgentSession] {
+        sessions.filter { !$0.beendet && !$0.wartet && !$0.arbeitet && !ausgeblendet.contains($0.id) }
+            .sorted { $0.startedAt > $1.startedAt }
+    }
+}
+
+// Liste unter dem Bereich „offen“: eine Zeile je Session, „Projekt - Sessionname“. Klick öffnet die Session.
+struct OffenListe: View {
+    @ObservedObject var p: Projekte
+
+    var body: some View {
+        let liste = p.offeneSessions()
+        ScrollView(.vertical) {
+            VStack(alignment: .leading, spacing: 4) {
+                if liste.isEmpty {
+                    Text("Nichts offen").font(.system(size: 13, weight: .semibold)).foregroundColor(Farbe.leise)
+                        .frame(maxWidth: .infinity).padding(.vertical, 14)
+                }
+                ForEach(liste) { s in
+                    HStack(spacing: 8) {
+                        RoundedRectangle(cornerRadius: 2).fill(Status.farbe(s)).frame(width: 5, height: 18)
+                        Text("\(Projekte.name(s.projekt)) - \(p.titel(s))").font(.system(size: 12, weight: .semibold)).lineLimit(1)
+                        Spacer(minLength: 6)
+                    }
+                    .padding(.leading, 10).padding(.trailing, 10).frame(height: 28)
+                    .background(Farbe.karte)
+                    .clipShape(RoundedRectangle(cornerRadius: 7))
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        Auswahl.schliessen()
+                        p.sessionOeffnen?(s)
+                    }
+                }
+            }
+            .padding(8)
+        }
+        .background(Farbe.flaeche)
+        .overlay(RoundedRectangle(cornerRadius: 11).stroke(Farbe.linie))
+        .clipShape(RoundedRectangle(cornerRadius: 11))
+        .foregroundColor(Farbe.text)
+    }
+}
+
 struct Zahl: View {
     let n: Int
     let farbe: Color
@@ -995,6 +1074,12 @@ public enum Meldungen {
         let zeilen = aktiv + p.sessions.filter { $0.wartet || $0.arbeitet }.count
         let hoehe = min(460, CGFloat(max(1, zeilen)) * 36 + 30)
         Auswahl.panelZeigen(AnyView(MeldungsListe(p: p)), breite: 340, hoehe: hoehe, nachLinks: true)
+    }
+
+    // Liste der offenen Sessions (Bereich rechts neben der Glühbirne).
+    public static func offeneZeigen(_ p: Projekte) {
+        let hoehe = min(460, CGFloat(max(1, p.offeneSessions().count)) * 32 + 20)
+        Auswahl.panelZeigen(AnyView(OffenListe(p: p)), breite: 340, hoehe: hoehe, nachLinks: true)
     }
 }
 

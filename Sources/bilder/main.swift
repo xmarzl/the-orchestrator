@@ -738,6 +738,22 @@ do {
     MitschriftDatei.schritt = altSchritt
     try? FileManager.default.removeItem(atPath: gross)
 }
+// Mehrere Befehle in einer Zeile werden getrennt.
+let bek = ["ksms:finish", "ksms:kimai", "finish"]
+precondition(Befehle.trennen("/ksms:finish /ksms:kimai 5 min", bekannt: bek) == ["/ksms:finish", "/ksms:kimai 5 min"], "Zwei Befehle getrennt: \(Befehle.trennen("/ksms:finish /ksms:kimai 5 min", bekannt: bek))")
+precondition(Befehle.trennen("/finish nutze /skill dafür", bekannt: bek) == ["/finish nutze /skill dafür"], "Unbekannter Befehl im Text trennt nicht")
+precondition(Befehle.trennen("hallo /ksms:finish", bekannt: bek) == ["hallo /ksms:finish"] && Befehle.trennen("/finish a\n/ksms:kimai", bekannt: bek).count == 1, "Nur einzeilig und am Anfang")
+precondition(Befehle.trennen("/finish /ksms:kimai 5 min /ksms:finish", bekannt: bek).count == 3, "Drei Befehle")
+// Ausstehende Nachricht mit Bildplatzhaltern im gesendeten Text passt zum Verlaufstext ohne Platzhalter.
+MainActor.assumeIsolated {
+    let pm = Mitschrift()
+    var pl = MitschriftLeser()
+    pm.vorschau(pl, sitzung: "s-platz")
+    pm.vormerken("[Image #10] [Image #11]\n\nwenn ich zwei commands hintereinander eingebe")
+    pl.hinzufuegen(Data(nutzer("wenn ich zwei commands hintereinander eingebe", jetzt: true).utf8))
+    pm.vorschau(pl, sitzung: "s-platz")
+    precondition(pm.ausstehend.isEmpty, "Bildplatzhalter verhindern den Abgleich nicht")
+}
 // Panel-Rückmeldungen als JSON-Anhang: Text und JSON getrennt, ohne Anhang bleibt alles Text.
 let panelTeile = PanelAnhang.trennen("Meine Antwort\n\nRückmeldungen aus dem Panel (JSON):\n```json\n[{\"nr\": 1}, {\"nr\": 2}]\n```")
 precondition(panelTeile.text == "Meine Antwort" && panelTeile.json == "[{\"nr\": 1}, {\"nr\": 2}]" && PanelAnhang.anzahl(panelTeile.json!) == 2, "Panel-Anhang: \(panelTeile)")
