@@ -403,20 +403,16 @@ public final class Projekte: ObservableObject {
     public func aktive(in pfad: String) -> [AgentSession] { alle(in: pfad).filter { $0.wartet || $0.arbeitet } }
 
     // Reiter „Resume“: alle beendeten Sessions des Projekts, auch aus Gruppen. Neueste zuerst.
-    // Reiter Resume: alle Verläufe des Projekts wie claude --resume, auch ausgeblendete und aus Claudes Liste entfernte.
-    // Nur laufende und wartende Sessions fehlen, die stehen unter Aktiv.
+    // Reiter Resume: Verläufe des Projekts wie claude --resume, die im Projektreiter nicht stehen (ausgeblendete, aus Claudes Liste entfernte).
     @Published public var verlaufAlle: [String: [AgentSession]] = [:]
     public var verlaufLaden: (() -> Void)?
     public var resumePfad: String? { imProjekt == .resume ? offen : nil }
 
+    // Nur Verläufe, die der Projektreiter nicht schon führt (laufend, wartend, beendet, gepinnt, in Gruppen). Ausgeblendete und aus Claudes Liste entfernte bleiben hier.
     public func fortsetzbar(in pfad: String) -> [AgentSession] {
-        let bekannt = Dictionary(sessions.filter { !$0.beendet }.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let imProjekt = Set(mitBeendeten(in: pfad).map(\.id))
         let alle = verlaufAlle[pfad] ?? sessions.filter { $0.projekt == pfad && $0.beendet }.sorted { $0.startedAt > $1.startedAt }
-        // Bekannte Session behalten (Öffnen per attach), Zeit aus dem Verlauf: die Liste ist nach letzter Aktivität sortiert.
-        return alle.compactMap { v in
-            guard let s = bekannt[v.id] else { return v }
-            return s.wartet || s.arbeitet ? nil : AgentSession(id: s.id, kurz: s.kurz, name: s.name, cwd: s.cwd, kind: s.kind, state: s.state, startedAt: v.startedAt)
-        }
+        return alle.filter { !imProjekt.contains($0.id) }
     }
 
     // Sessions in der Reihenfolge, in der sie auf dem Bildschirm stehen. Pfeiltasten folgen ihr.

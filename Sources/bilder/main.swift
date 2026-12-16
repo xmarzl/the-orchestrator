@@ -345,7 +345,7 @@ if let g = ps.gruppen[web]?.first {
     ps.legen("a1", inGruppe: g.id, pfad: web)
 }
 ps.offen = web
-// Reiter „Resume“: alle Verläufe des Projekts wie claude --resume, auch ausgeblendete und entfernte.
+// Reiter „Resume“: Verläufe des Projekts wie claude --resume, die der Projektreiter nicht führt (ausgeblendete, entfernte).
 func verlauf(_ id: String, _ name: String, _ zeit: Double) -> AgentSession {
     AgentSession(id: id, kurz: id + "00000", name: name, cwd: web, kind: "beendet", state: "beendet", startedAt: zeit)
 }
@@ -958,7 +958,7 @@ do {
     // Reiter Resume: beendete Sessions, auch aus Gruppen.
     pt.imProjekt = .resume
     pruef(pt.sichtbareFolge().allSatisfy(\.beendet), "Resume nur beendete")
-    // Resume mit allen Verläufen wie claude --resume: auch ausgeblendete und aus Claudes Liste entfernte, ohne laufende.
+    // Resume mit Verläufen wie claude --resume: nur ausgeblendete und aus Claudes Liste entfernte, nichts aus dem Projektreiter.
     let laeuft = pt.sessions.first { $0.arbeitet }!
     let fertig = pt.sessions.first { !$0.beendet && !$0.arbeitet && !$0.wartet }!
     func eintrag(_ id: String, _ zeit: Double) -> AgentSession {
@@ -969,8 +969,8 @@ do {
     let rl = pt.sichtbareFolge()
     pruef(rl.first?.id == "weg", "entfernte und ausgeblendete Session steht in Resume \(rl.map(\.id))")
     pruef(!rl.contains { $0.id == laeuft.id }, "arbeitende Session fehlt in Resume")
-    let fz = rl.first { $0.id == fertig.id }
-    pruef(fz?.kind == fertig.kind && fz?.startedAt == 100, "bekannte Session öffnet wie bisher, Zeit aus dem Verlauf")
+    pruef(!rl.contains { $0.id == fertig.id }, "Session, die der Projektreiter führt, fehlt in Resume \(rl.map(\.id))")
+    pruef(rl.map(\.id) == ["weg"], "Resume nur mit Verläufen außerhalb des Projektreiters \(rl.map(\.id))")
     pt.einblenden("weg")
     pt.verlaufAlle = [:]
     pt.imProjekt = .alle

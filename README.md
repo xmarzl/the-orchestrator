@@ -49,7 +49,7 @@ Danach fehlt nur die Anweisung für die Notizdatei: [bruecke/notizdatei-anleitun
 - Sessions anpinnen, in eigene Gruppen sortieren, Gruppen einklappen, neue Session direkt in einer Gruppe starten.
 - Gruppen per Drag and Drop anordnen. Ein Zug ohne Ablegen ändert nichts.
 - Reiter „Aktiv“ im Projekt zeigt nur die wartenden und arbeitenden Sessions des Projekts, mit der Gruppe vor dem Namen.
-- Reiter „Resume“ im Projekt zeigt alle Sessions, die es im Projektordner je gab, wie `claude --resume`.
+- Reiter „Resume“ im Projekt zeigt die Verläufe des Projektordners wie `claude --resume`, die der Projektreiter nicht führt (ausgeblendete und aus Claudes Liste entfernte). Was im Projektreiter oder unter „Aktiv“ steht, fehlt in Resume.
   - Neueste zuerst, auch ausgeblendete und aus der Liste entfernte.
   - Ein Klick setzt die Session fort und blendet sie wieder ein.
 - Ein ungesendeter Prompt bleibt in der Session, auch nach dem Wechsel in die Übersicht. Dort steht dann blau „Entwurf“.
