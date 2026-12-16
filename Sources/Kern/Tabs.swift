@@ -237,6 +237,17 @@ struct ChatAnsicht: View {
 
     var body: some View {
         FolgeListe(schluessel: "chat", anzahl: (m.chat.count + wartende.count) * 2 + (arbeitet ? 1 : 0), abstand: 16, z: z) {
+            if m.abMitte {
+                HStack(spacing: 6) {
+                    Image(systemName: "arrow.up.circle").font(.system(size: 12, weight: .semibold))
+                    Text(m.laedtAeltere ? "lädt …" : "Ältere Nachrichten laden").font(.system(size: 12, weight: .semibold))
+                }
+                .foregroundColor(Farbe.leise)
+                .padding(.vertical, 4)
+                .contentShape(Rectangle())
+                .onTapGesture { m.aeltereLaden() }
+                .onAppear { m.aeltereLaden() }   // ganz oben angekommen: automatisch weiter zurück
+            }
             ForEach(m.chat) { e in ChatZeile(e: e, z: z) }
             ForEach(wartende) { p in
                 VStack(alignment: .trailing, spacing: 2) {
@@ -248,6 +259,7 @@ struct ChatAnsicht: View {
             if arbeitet { ArbeitetZeile(text: m.terminalStatus ?? m.zwischen ?? (wartende.isEmpty ? nil : "wartet auf Claude")) }
         }
         .overlay { grossAnsicht }
+        .onChange(of: m.sitzungID) { _ in z.offen = z.offen.filter { !$0.hasPrefix("zw") && !$0.hasPrefix("pj") } }   // ID-Nummern gelten je Session
     }
 
     // Klick auf eine Vorschau: das Bild groß über dem Chat, Klick schließt.

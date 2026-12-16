@@ -60,7 +60,7 @@ public struct MitschriftLeser {
     var werkzeugIndex: [String: Int] = [:]                            // tool_use_id → id des Eintrags
     var nachrichtID = ""
 
-    static let grenze = (chat: 400, log: 1200, befehle: 1200)
+    static let grenze = (chat: 6000, log: 12000, befehle: 12000)
     static let marken = ["\"type\":\"user\"", "\"type\":\"assistant\"", "\"type\":\"system\"", "\"queued_command\""].map { Data($0.utf8) }
 
     public init(nebenlinie: Bool = false) { self.nebenlinie = nebenlinie }
@@ -245,7 +245,10 @@ public final class MitschriftDatei {
     public private(set) var abMitte = false   // Start nach den ersten Bytes: der Anfang fehlt
     var offset: UInt64 = 0
     var verwerfen = false                     // Rest einer angeschnittenen Zeile überspringen
-    public static var anfang: UInt64 = 2 * 1024 * 1024
+    public static var anfang: UInt64 = 8 * 1024 * 1024      // zuerst nur das Ende der Datei, das geht schnell
+    public static var schritt: UInt64 = 16 * 1024 * 1024    // „Ältere laden“ holt so viele Bytes davor dazu
+    var startOffset: UInt64 = 0
+    var ganz = false                          // Datei ab Byte 0 gelesen
 
     public init(pfad: String, nebenlinie: Bool = false) {
         self.pfad = pfad
@@ -263,9 +266,11 @@ public final class MitschriftDatei {
             leser = MitschriftLeser(nebenlinie: leser.nebenlinie)
             offset = 0
             abMitte = false
+            ganz = false
         }
-        if offset == 0, groesse > Self.anfang {
+        if offset == 0, !ganz, groesse > Self.anfang {
             offset = groesse - Self.anfang
+            startOffset = offset
             abMitte = true
             verwerfen = true
         }
@@ -281,6 +286,25 @@ public final class MitschriftDatei {
         let vorher = leser.stand
         leser.hinzufuegen(d)
         return leser.stand != vorher
+    }
+
+    // Ältere Teile der Datei dazu: ab `schritt` Bytes früher neu einlesen, bis zum Ende. Nur auf der Mitschrift-Warteschlange aufrufen.
+    public func mehrLaden() {
+        guard abMitte, startOffset > 0 else { return }
+        let neuerStart = startOffset > Self.schritt ? startOffset - Self.schritt : 0
+        leser = MitschriftLeser(nebenlinie: leser.nebenlinie)
+        offset = neuerStart
+        startOffset = neuerStart
+        ganz = neuerStart == 0
+        abMitte = neuerStart > 0
+        verwerfen = neuerStart > 0
+        var runden = 0
+        while runden < 40 {
+            runden += 1
+            let ende = ((try? FileManager.default.attributesOfItem(atPath: pfad)[.size]) as? NSNumber)?.uint64Value ?? 0
+            if offset >= ende { break }
+            nachladen()
+        }
     }
 
     // Nach den Stop-Hooks 30 s Ruhe: die Runde ist vorbei, auch ohne Rundenende in der Datei.
@@ -370,6 +394,8 @@ public final class Mitschrift: ObservableObject {
     @Published public private(set) var zwischen: String? = nil
     @Published public private(set) var agents: [AgentInfo] = []
     @Published public private(set) var sitzungID = ""
+    @Published public private(set) var abMitte = false   // der Anfang des Verlaufs ist noch nicht geladen
+    @Published public private(set) var laedtAeltere = false
     // Eigene Nachrichten, die gesendet sind, aber noch nicht im Verlauf stehen (Claude arbeitet, die Nachricht wartet in seiner Schlange).
     @Published public private(set) var ausstehend: [Ausstehend] = []
     // Arbeitszeile aus dem Terminal („Pollinating… (1m 54s)“), solange Claude dort arbeitet. Das Fenster setzt sie.
@@ -408,6 +434,7 @@ public final class Mitschrift: ObservableObject {
     struct Ergebnis {
         var haupt: MitschriftLeser? = nil
         var agents: [AgentInfo]? = nil
+        var abMitte: Bool? = nil
     }
 
     public init() {}
@@ -419,7 +446,7 @@ public final class Mitschrift: ObservableObject {
         if sessionID != sitzungID {
             generation += 1
             sitzungID = sessionID
-            chat = []; log = []; befehle = []; laeuft = false; zwischen = nil; agents = []; agentOffen = nil
+            chat = []; log = []; befehle = []; laeuft = false; zwischen = nil; agents = []; agentOffen = nil; abMitte = false; laedtAeltere = false
         }
         guard !sessionID.isEmpty, !beschaeftigt else { return }
         beschaeftigt = true
@@ -435,6 +462,7 @@ public final class Mitschrift: ObservableObject {
     }
 
     func uebernehmen(_ e: Ergebnis) {
+        if let a = e.abMitte, a != abMitte { abMitte = a }
         if let l = e.haupt {
             if l.chat != chat { chat = l.chat }
             if l.log != log { log = l.log }
@@ -446,6 +474,17 @@ public final class Mitschrift: ObservableObject {
         if let a = e.agents, a != agents {
             agents = a
             if let o = agentOffen, !a.contains(where: { $0.id == o }) { agentOffen = nil }
+        }
+    }
+
+    // Ältere Nachrichten dazuladen (der Chat zeigt zuerst nur das Ende großer Verläufe).
+    public func aeltereLaden() {
+        guard abMitte, !laedtAeltere else { return }
+        laedtAeltere = true
+        schlange.async { [self] in
+            datei?.mehrLaden()
+            hauptStand = -1
+            DispatchQueue.main.async { [self] in laedtAeltere = false }
         }
     }
 
@@ -539,6 +578,7 @@ public final class Mitschrift: ObservableObject {
             if d.leser.stand != hauptStand {
                 hauptStand = d.leser.stand
                 e.haupt = d.leser
+                e.abMitte = d.abMitte
             }
         }
         if let p = projekt { e.agents = agentsLesen("\(p)/\(sessionID)/subagents", jetzt: jetzt) }

@@ -716,6 +716,28 @@ var eingefuegt = MitschriftLeser()
 eingefuegt.hinzufuegen(nutzer("\n\n<pasted_content id=\"7b83\">\nEingefügter Text\nzweite Zeile\n</pasted_content id=\"7b83\">\n\nMeine Frage dazu"))
 precondition(eingefuegt.chat.map(\.text) == ["Eingefügter Text\nzweite Zeile\n\n\nMeine Frage dazu"], "Eingefügt: \(eingefuegt.chat.map(\.text))")
 precondition(Mitschrift.nutzerText("<pasted_content id=\"1\">\n<system-reminder>x</system-reminder>\n</pasted_content id=\"1\">") == nil)
+// Große Verläufe: zuerst nur das Ende, „Ältere laden“ holt den Anfang dazu, nichts geht verloren.
+do {
+    let gross = NSTemporaryDirectory() + "orchestrator-grosse-mitschrift.jsonl"
+    var inhalt = ""
+    for i in 1...60 { inhalt += nutzer("Frage Nummer \(i) mit etwas Text zum Auffüllen der Datei, damit sie groß genug wird") + text("Antwort Nummer \(i) mit ebenfalls etwas Text zum Auffüllen der Datei") + rundeEnde }
+    try? inhalt.write(toFile: gross, atomically: true, encoding: .utf8)
+    let altAnfang = MitschriftDatei.anfang, altSchritt = MitschriftDatei.schritt
+    MitschriftDatei.anfang = 4096
+    MitschriftDatei.schritt = 4096
+    let md = MitschriftDatei(pfad: gross)
+    md.nachladen()
+    precondition(md.abMitte && md.leser.chat.filter(\.vonNutzer).count < 60, "Große Datei: zuerst nur das Ende (\(md.leser.chat.filter(\.vonNutzer).count) Fragen)")
+    precondition(!md.leser.chat.contains { $0.text.hasPrefix("Frage Nummer 1 ") }, "Anfang fehlt zuerst")
+    md.mehrLaden()
+    precondition(md.leser.chat.filter(\.vonNutzer).count > 15, "Mehr geladen")
+    var runden = 0
+    while md.abMitte, runden < 50 { md.mehrLaden(); runden += 1 }
+    precondition(!md.abMitte && md.leser.chat.filter(\.vonNutzer).count == 60 && md.leser.chat.contains { $0.text.hasPrefix("Frage Nummer 1 ") }, "Alles geladen: \(md.leser.chat.filter(\.vonNutzer).count) Fragen")
+    MitschriftDatei.anfang = altAnfang
+    MitschriftDatei.schritt = altSchritt
+    try? FileManager.default.removeItem(atPath: gross)
+}
 // Panel-Rückmeldungen als JSON-Anhang: Text und JSON getrennt, ohne Anhang bleibt alles Text.
 let panelTeile = PanelAnhang.trennen("Meine Antwort\n\nRückmeldungen aus dem Panel (JSON):\n```json\n[{\"nr\": 1}, {\"nr\": 2}]\n```")
 precondition(panelTeile.text == "Meine Antwort" && panelTeile.json == "[{\"nr\": 1}, {\"nr\": 2}]" && PanelAnhang.anzahl(panelTeile.json!) == 2, "Panel-Anhang: \(panelTeile)")

@@ -52,6 +52,7 @@ Danach fehlt nur die Anweisung für die Notizdatei: [bruecke/notizdatei-anleitun
 - Aktivzeit: Die App zählt selbst, wie lange du in einer Session aktiv warst. Sie zählt nur bei vorderem Fenster und Eingaben (Tippen, Klicken, Scrollen) in den letzten 60 Sekunden. Die Zeit steht unten rechts („Aktiv“), in jeder Sessionzeile und als Summe rechts am Ordner.
 - Sessionzeilen haben feste Spalten mit Trennstrichen: Name, Start, Kontext, Aktiv, Status.
 - Am Ordner stehen links drei Zähler: grau alle Sessions, grün arbeitende, orange wartende (grün und orange nur bei Zahl über 0).
+- Große Verläufe: Der Chat lädt zuerst die letzten 8 MB der Verlaufsdatei. Ganz oben steht „Ältere Nachrichten laden“ (lädt auch selbst nach, sobald die Zeile ins Bild kommt). So lässt sich immer bis zur ersten Nachricht zurückscrollen.
 - Der Chat liest immer die neueste Kopie der Verlaufsdatei, auch wenn Claude nach einem Ordnerwechsel in einem anderen Projektordner weiterschreibt.
 - Session-Namen folgen dem Schema `<Projekt> - <Ordner> - <Name>`. Ohne Ordner steht der Platzhalter `_` an seiner Stelle.
   - Neue Session im Ordner: Das Feld nimmt nur den Namen, Projekt und Ordner setzt die App davor. Der Ordnername ist dort nicht änderbar.
