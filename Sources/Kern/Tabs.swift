@@ -25,6 +25,7 @@ public final class AnsichtZustand: ObservableObject {
     @Published var agentTeil: Reiter = .log    // Detail eines Subagenten: Log oder Befehle
     @Published var auftragOffen = false
     var unten: [String: Bool] = [:]            // je Liste: Nutzer steht unten (löst kein Neuzeichnen aus)
+    var zaehler: [String: Int] = [:]           // je Liste: letzte Anzahl der Einträge (andere Session = weniger Einträge)
 }
 
 public final class ReiterZustand: ObservableObject {
@@ -168,6 +169,17 @@ struct FolgeListe<Inhalt: View>: View {
         nonmutating set { z.unten[schluessel] = newValue }
     }
 
+    // Die Liste baut ihre Zeilen erst beim Scrollen auf: der erste Sprung ans Ende landet davor. Weitere Sprünge treffen genau.
+    func nachUnten(_ leser: ScrollViewProxy, erzwingen: Bool) {
+        let pausen: [Double] = erzwingen ? [0, 0.1, 0.3, 0.7] : [0]
+        for p in pausen {
+            DispatchQueue.main.asyncAfter(deadline: .now() + p) {
+                if erzwingen || unten { leser.scrollTo("ende", anchor: .bottom) }
+            }
+        }
+        if erzwingen { DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { unten = true } }
+    }
+
     var body: some View {
         GeometryReader { aussen in
             ScrollViewReader { leser in
@@ -186,12 +198,17 @@ struct FolgeListe<Inhalt: View>: View {
                     let u = y <= aussen.size.height + 60
                     if u != unten { unten = u }
                 }
-                .onChange(of: anzahl) { _ in
-                    if unten { DispatchQueue.main.async { leser.scrollTo("ende", anchor: .bottom) } }
+                .onChange(of: anzahl) { neu in
+                    let alt = z.zaehler[schluessel] ?? 0
+                    z.zaehler[schluessel] = neu
+                    // Leere Liste füllt sich oder weniger Einträge als vorher: andere Session geladen, also ans Ende.
+                    if alt == 0 || neu < alt { unten = true; nachUnten(leser, erzwingen: true) }
+                    else if unten { nachUnten(leser, erzwingen: false) }
                 }
                 .onAppear {
+                    z.zaehler[schluessel] = anzahl
                     unten = true
-                    DispatchQueue.main.async { leser.scrollTo("ende", anchor: .bottom) }
+                    nachUnten(leser, erzwingen: true)
                 }
             }
         }
