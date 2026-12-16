@@ -49,6 +49,10 @@ Danach fehlt nur die Anweisung für die Notizdatei: [bruecke/notizdatei-anleitun
 - Sessions anpinnen, in eigene Gruppen sortieren, Gruppen einklappen, neue Session direkt in einer Gruppe starten.
 - Gruppen per Drag and Drop anordnen. Ein Zug ohne Ablegen ändert nichts.
 - Reiter „Aktiv“ im Projekt zeigt nur die wartenden und arbeitenden Sessions des Projekts, mit der Gruppe vor dem Namen.
+- Aktivzeit: Die App zählt selbst, wie lange du in einer Session aktiv warst. Sie zählt nur bei vorderem Fenster und Eingaben (Tippen, Klicken, Scrollen) in den letzten 60 Sekunden. Die Zeit steht unten rechts („Aktiv“), in jeder Sessionzeile und als Summe rechts am Ordner.
+- Sessionzeilen haben feste Spalten mit Trennstrichen: Name, Start, Kontext, Aktiv, Status.
+- Am Ordner stehen links drei Zähler: grau alle Sessions, grün arbeitende, orange wartende (grün und orange nur bei Zahl über 0).
+- Der Chat liest immer die neueste Kopie der Verlaufsdatei, auch wenn Claude nach einem Ordnerwechsel in einem anderen Projektordner weiterschreibt.
 - Session-Namen folgen dem Schema `<Projekt> - <Ordner> - <Name>`. Ohne Ordner steht der Platzhalter `_` an seiner Stelle.
   - Neue Session im Ordner: Das Feld nimmt nur den Namen, Projekt und Ordner setzt die App davor. Der Ordnername ist dort nicht änderbar.
   - Neue Session oben ohne Ordner: Ein Anfang `<Ordnername> - ` wählt diesen Ordner.

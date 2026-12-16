@@ -130,7 +130,11 @@ public final class Sitzung: ObservableObject {
         return treffer?.id
     }
     public var notizPfad: String { "\(Sitzung.heim)/.claude/notizen/\(sessionID).md" }
-    var aktivPfad: String { "\(Sitzung.heim)/.claude/notizen/\(sessionID).aktiv.json" }
+    var aktivPfad: String { Sitzung.aktivDatei(id: sessionID) }
+    // Datei mit der Aktivzeit einer Session (Feld „ms“). Gemeinsam für Sitzung und Übersicht.
+    public static func aktivDatei(id: String) -> String { "\(heim)/.claude/notizen/\(id).aktiv.json" }
+    // Wird mit Session-ID und Sekunden gerufen, wenn der Wert geladen oder gespeichert wurde (spiegelt in die Übersicht).
+    public var aktivGemeldet: ((String, Int) -> Void)?
     public var kurzID: String { String(sessionID.prefix(while: { $0 != "-" })) }
 
     // true, wenn sich die Datei seit dem letzten Aufruf geändert hat.
@@ -352,6 +356,7 @@ public final class Sitzung: ObservableObject {
             .flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] }
         aktivSek = ((j?["ms"] as? NSNumber)?.doubleValue ?? 0) / 1000
         aktivGespeichert = aktivSek
+        aktivGemeldet?(sessionID, Int(aktivSek))
     }
 
     public func aktivSpeichern() {
@@ -359,5 +364,6 @@ public final class Sitzung: ObservableObject {
         aktivGespeichert = aktivSek
         let d = try? JSONSerialization.data(withJSONObject: ["ms": Int(aktivSek * 1000)])
         try? d?.write(to: URL(fileURLWithPath: aktivPfad), options: .atomic)
+        aktivGemeldet?(sessionID, Int(aktivSek))
     }
 }

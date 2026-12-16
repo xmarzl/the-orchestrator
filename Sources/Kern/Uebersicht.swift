@@ -94,6 +94,7 @@ public final class Projekte: ObservableObject {
     public var entwurfBilder: [String: (pfade: [Int: String], zaehler: Int)] = [:]
     // Kontext in Prozent und Zeit der letzten Antwort je Session.
     @Published public var kontext: [String: Int] = [:]
+    @Published public var aktivSekunden: [String: Int] = [:]   // Aktivzeit je Session-ID, aus den Dateien der App
     @Published public var antwort: [String: Double] = [:]
     // Wann eine Session zuletzt offen war. Neuere Antwort = Punkt „ungelesen“.
     @Published public var gesehen: [String: Double] = [:]
@@ -128,11 +129,10 @@ public final class Projekte: ObservableObject {
         var name = entwurfText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { return NSSound.beep() }
         var g = entwurfGruppe
-        if g == nil, let r = name.range(of: SessionName.trenner),
-           let treffer = gruppen[pfad]?.first(where: { !$0.name.isEmpty && SessionName.gleich($0.name, String(name[..<r.lowerBound])) }) {
+        if g == nil, let m = SessionName.gruppenPraefix(name, gruppen: gruppenNamen(pfad)),
+           let treffer = gruppen[pfad]?.first(where: { SessionName.gleich($0.name, m.gruppe) }) {
             g = treffer.id
-            name = String(name[r.upperBound...]).trimmingCharacters(in: .whitespaces)
-            guard !name.isEmpty else { return NSSound.beep() }
+            name = m.rest
         }
         let gName = g.flatMap { id in gruppen[pfad]?.first { $0.id == id }?.name }
         let voll = SessionName.voll(projekt: Projekte.name(pfad), gruppe: gName, name: name)
@@ -177,8 +177,12 @@ public final class Projekte: ObservableObject {
 
     // Teile des Namens, wenn er dem Schema folgt und zum Projekt der Session passt.
     public func teile(_ s: AgentSession) -> SessionName.Teile? {
-        guard let t = SessionName.teile(titel(s)), SessionName.gleich(t.projekt, Projekte.name(s.projekt)) else { return nil }
-        return t
+        SessionName.teile(titel(s), projekt: Projekte.name(s.projekt), gruppen: gruppenNamen(s.projekt))
+    }
+
+    // Nicht leere Gruppennamen des Projekts, damit Namen mit „ - “ in der Gruppe richtig zerlegt werden.
+    func gruppenNamen(_ pfad: String) -> [String] {
+        (gruppen[pfad] ?? []).map(\.name).filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
     }
 
     // Beim Umbenennen steht nur der Name im Feld. Projekt und Ordner bleiben.
@@ -188,7 +192,7 @@ public final class Projekte: ObservableObject {
         var neu = umbenennText.trimmingCharacters(in: .whitespacesAndNewlines)
         umbenennt = nil
         guard !neu.isEmpty else { return }
-        if let t = teile(s), SessionName.teile(neu) == nil {
+        if let t = teile(s), SessionName.teile(neu, projekt: Projekte.name(s.projekt)) == nil {
             neu = SessionName.voll(projekt: Projekte.name(s.projekt), gruppe: t.gruppe, name: neu)
         }
         guard neu != titel(s), neu != s.name else { return }
@@ -200,14 +204,16 @@ public final class Projekte: ObservableObject {
     func ordnerImNamen(_ id: String, ziel: String?, pfad: String) {
         guard let s = sessions.first(where: { $0.id == id }) ?? verlaufAlle[pfad]?.first(where: { $0.id == id }) else { return }
         let projekt = Projekte.name(pfad)
-        let gName = ziel.flatMap { z in gruppen[pfad]?.first { $0.id == z }?.name }
+        let zielGruppe = ziel.flatMap { z in gruppen[pfad]?.first { $0.id == z } }
+        // Gruppe ohne Namen (gerade angelegt): der Name bleibt, bis sie einen hat.
+        if let zielGruppe, zielGruppe.name.trimmingCharacters(in: .whitespaces).isEmpty { return }
+        let gName = zielGruppe?.name
         let aktuell = titel(s)
         var basis = aktuell
-        if let t = SessionName.teile(aktuell), SessionName.gleich(t.projekt, projekt) {
+        if let t = SessionName.teile(aktuell, projekt: projekt, gruppen: gruppenNamen(pfad)) {
             basis = t.name
-        } else if let r = aktuell.range(of: SessionName.trenner),
-                  (gruppen[pfad] ?? []).contains(where: { !$0.name.isEmpty && SessionName.gleich($0.name, String(aktuell[..<r.lowerBound])) }) {
-            basis = String(aktuell[r.upperBound...])   // alter Name „<Ordner> - <Name>“
+        } else if let m = SessionName.gruppenPraefix(aktuell, gruppen: gruppenNamen(pfad)) {
+            basis = m.rest   // alter Name „<Ordner> - <Name>“
         }
         let neu = SessionName.voll(projekt: projekt, gruppe: gName, name: basis)
         guard neu != aktuell else { return }
@@ -221,12 +227,15 @@ public final class Projekte: ObservableObject {
         let aktuell = titel(s)
         var gruppe: Gruppe? = nil
         var name = aktuell
-        if let r = aktuell.range(of: SessionName.trenner),
-           let g = (gruppen[pfad] ?? []).first(where: { !$0.name.isEmpty && SessionName.gleich($0.name, String(aktuell[..<r.lowerBound])) }) {
+        let alle = gruppen[pfad] ?? []
+        if let id = gruppeVon(s.id, pfad: pfad), let g = alle.first(where: { $0.id == id }) {
+            // Liegt die Session schon in einer Gruppe, bleibt sie dort. Nur deren eigener Namensanfang wird abgeschnitten.
             gruppe = g
-            name = String(aktuell[r.upperBound...]).trimmingCharacters(in: .whitespaces)
-        } else if let id = gruppeVon(s.id, pfad: pfad) {
-            gruppe = (gruppen[pfad] ?? []).first { $0.id == id }
+            if let m = SessionName.gruppenPraefix(aktuell, gruppen: [g.name]) { name = m.rest }
+        } else if let m = SessionName.gruppenPraefix(aktuell, gruppen: gruppenNamen(pfad)),
+                  let g = alle.first(where: { SessionName.gleich($0.name, m.gruppe) }) {
+            gruppe = g
+            name = m.rest
         }
         let gName = gruppe.flatMap { $0.name.isEmpty ? nil : $0.name }
         return (SessionName.voll(projekt: Projekte.name(pfad), gruppe: gName, name: name), gName == nil ? nil : gruppe?.id)
@@ -239,6 +248,8 @@ public final class Projekte: ObservableObject {
     func ordnerAusNamen(_ liste: [AgentSession]) {
         for s in liste {
             guard let t = teile(s) else {
+                // Beginnt der Name schon mit „<Projekt> - “ und enthält ein zweites „ - “, gilt er als Schema und wird nie erneut präfixiert.
+                if let n = SessionName.nachProjekt(titel(s), projekt: Projekte.name(s.projekt)), n.rest.contains(SessionName.trenner) { continue }
                 // Ohne Schema: laufende Session in einem bekannten Projekt einmal anpassen. Beendete zeigt der Resume-Reiter nur umgerechnet.
                 guard !s.beendet, !s.name.isEmpty, reihenfolge.contains(s.projekt), normiertGesehen.insert(s.id).inserted else { continue }
                 let n = normiert(s)
@@ -248,8 +259,14 @@ public final class Projekte: ObservableObject {
             }
             let pfad = s.projekt
             let jetzt = gruppeVon(s.id, pfad: pfad)
+            let alle = gruppen[pfad] ?? []
+            let jetztGruppe = alle.first { $0.id == jetzt }
+            // Liegt die Session in einer Gruppe ohne Namen (gerade angelegt), sagt der Name nichts über den Ordner: nichts anfassen.
+            if let jetztGruppe, jetztGruppe.name.trimmingCharacters(in: .whitespaces).isEmpty { continue }
             if let gn = t.gruppe {
-                guard let g = (gruppen[pfad] ?? []).first(where: { !$0.name.isEmpty && SessionName.gleich($0.name, gn) }) else { continue }
+                // Liegt sie schon in einer Gruppe dieses Namens (auch bei gleichnamigen Gruppen), bleibt sie dort.
+                if let jetztGruppe, SessionName.gleich(jetztGruppe.name, gn) { continue }
+                guard let g = alle.first(where: { !$0.name.isEmpty && SessionName.gleich($0.name, gn) }) else { continue }
                 if jetzt != g.id { legen(s.id, inGruppe: g.id, ansEnde: true, pfad: pfad, umbenennen: false) }
             } else if jetzt != nil {
                 legen(s.id, inGruppe: nil, ansEnde: true, pfad: pfad, umbenennen: false)
@@ -464,7 +481,10 @@ public final class Projekte: ObservableObject {
 
     public func gruppeAendern(_ id: String, pfad: String, _ tun: (inout Gruppe) -> Void) {
         guard var g = gruppen[pfad], let i = g.firstIndex(where: { $0.id == id }) else { return }
+        let alt = g[i].name
         tun(&g[i])
+        // Ein „ - “ im Gruppennamen würde den Session-Namen „<Projekt> - <Ordner> - <Name>“ falsch teilen: Halbgeviertstrich statt Bindestrich.
+        if g[i].name != alt { g[i].name = g[i].name.replacingOccurrences(of: SessionName.trenner, with: " – ") }
         gruppen[pfad] = g
         sichern()
     }
@@ -1146,6 +1166,7 @@ struct ProjektAnsicht: View {
             ScrollViewReader { leser in
             ScrollView(.vertical) {
                 VStack(spacing: 5) {
+                    SpaltenKopf()
                     switch p.imProjekt {
                     case .aktiv: nurAktiv
                     case .resume: LazyVStack(spacing: 5) { resume }
@@ -1252,6 +1273,15 @@ struct GruppenKopf: View {
             Image(systemName: g.zu ? "chevron.right" : "chevron.down").font(.system(size: 11, weight: .bold)).frame(width: 14)
             Image(systemName: ziel ? "folder.fill.badge.plus" : "folder.fill").font(.system(size: 13))
                 .foregroundColor(warten > 0 ? Status.wartet : Farbe.hex(0x5B8DEF))
+            // Ganz links: grau = alle, grün = arbeiten, orange = warten (nur wenn > 0).
+            Text("\(liste.count)")
+                .font(.system(size: 12, weight: .bold, design: .monospaced))
+                .foregroundColor(Farbe.leise)
+                .padding(.horizontal, 8).padding(.vertical, 2)
+                .background(Farbe.karte)
+                .clipShape(Capsule())
+            if arbeiten > 0 { Zahl(n: arbeiten, farbe: Status.arbeitet) }
+            if warten > 0 { Zahl(n: warten, farbe: Status.wartet) }
             if p.benennt == g.id {
                 FokusFeld(text: g.name, platzhalter: "Name der Gruppe", allesMarkieren: true,
                           aendern: { neu in p.gruppeAendern(g.id, pfad: pfad) { $0.name = neu } },
@@ -1261,15 +1291,11 @@ struct GruppenKopf: View {
                 Text(g.name.isEmpty ? "Gruppe" : g.name).font(.system(size: 13, weight: .bold)).lineLimit(1)
             }
             Spacer(minLength: 8)
-            // Wie auf den Projektkarten: orange = warten, grün = arbeiten, nur wenn > 0. Grau = alle.
-            if warten > 0 { Zahl(n: warten, farbe: Status.wartet) }
-            if arbeiten > 0 { Zahl(n: arbeiten, farbe: Status.arbeitet) }
-            Text("\(liste.count)")
-                .font(.system(size: 12, weight: .bold, design: .monospaced))
-                .foregroundColor(Farbe.leise)
-                .padding(.horizontal, 8).padding(.vertical, 2)
-                .background(Farbe.karte)
-                .clipShape(Capsule())
+            // Ganz rechts: Gesamt-Aktivzeit des Ordners, einfache graue Zahl.
+            Text(Zeit.kurz(sekunden: p.aktivZeit(gruppe: g)))
+                .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                .foregroundColor(Farbe.leise).lineLimit(1)
+                .help("Aktivzeit im Ordner")
         }
         .padding(.horizontal, 10).frame(height: 34)
         .background(ziel ? Farbe.hex(0xDCE6FB) : Farbe.hex(0xE6EAF2))
@@ -1306,6 +1332,43 @@ struct AblageFlaeche: View {
     }
 }
 
+// Feste Spaltenbreiten der Session-Zeile: in jeder Zeile gleich, damit die senkrechten Linien untereinander fluchten.
+enum SessionSpalten {
+    static let start: CGFloat = 96
+    static let kontext: CGFloat = 150
+    static let aktiv: CGFloat = 80
+    static let status: CGFloat = 124
+    static let pfeil: CGFloat = 24
+}
+
+struct SpaltenTrenner: View {
+    var hoehe: CGFloat = 22
+    var body: some View { Rectangle().fill(Farbe.linie).frame(width: 1, height: hoehe) }
+}
+
+// Spaltennamen über der Session-Liste, gleiche Breiten wie in SessionZeile.
+struct SpaltenKopf: View {
+    func titel(_ t: String, _ b: CGFloat, _ a: Alignment = .leading) -> some View {
+        Text(t).font(.system(size: 10, weight: .bold)).foregroundColor(Farbe.leise).lineLimit(1)
+            .padding(.horizontal, 8).frame(width: b, alignment: a)
+    }
+    var body: some View {
+        HStack(spacing: 0) {
+            Spacer(minLength: 0)
+            SpaltenTrenner(hoehe: 12)
+            titel("Start", SessionSpalten.start)
+            SpaltenTrenner(hoehe: 12)
+            titel("Kontext", SessionSpalten.kontext)
+            SpaltenTrenner(hoehe: 12)
+            titel("Aktiv", SessionSpalten.aktiv, .trailing)
+            SpaltenTrenner(hoehe: 12)
+            titel("Status", SessionSpalten.status)
+            Color.clear.frame(width: SessionSpalten.pfeil, height: 1)
+        }
+        .padding(.horizontal, 10).frame(height: 18)
+    }
+}
+
 struct SessionZeile: View {
     // Alter Name ohne Schema: Projekt und Gruppe vor dem Namen. Die Gruppe entfällt, wenn der Name schon mit ihr beginnt.
     var vorne: String? {
@@ -1332,7 +1395,8 @@ struct SessionZeile: View {
         let oben = p.hover == s.id
         let mark = p.markiert == s.id
         let gewaehlt = p.auswahl.contains(s.id)
-        HStack(spacing: 10) {
+        HStack(spacing: 0) {
+          HStack(spacing: 10) {
             RoundedRectangle(cornerRadius: 3).fill(Status.farbe(s)).frame(width: 6, height: 22)
             if gewaehlt { Image(systemName: "checkmark.circle.fill").font(.system(size: 14)).foregroundColor(Farbe.hex(0x5B8DEF)) }
             if p.ungelesen(s) { Circle().fill(Farbe.hex(0x2F6FED)).frame(width: 9, height: 9).help("Neue Antwort") }
@@ -1349,32 +1413,52 @@ struct SessionZeile: View {
                 (Text(angezeigt.vorne.map { $0 + " - " } ?? "").foregroundColor(Farbe.leise) + Text(angezeigt.name))
                     .font(.system(size: 13, weight: .semibold)).lineLimit(1)
             }
-            Text(Zeit.wann(s.startedAt)).font(.system(size: 11)).foregroundColor(Farbe.leise).lineLimit(1)
             Spacer(minLength: 8)
             if p.ausgeblendet.contains(s.id) {
                 Text("ausgeblendet")
                     .font(.system(size: 11, weight: .bold)).foregroundColor(Farbe.leise)
                     .padding(.horizontal, 8).padding(.vertical, 3)
                     .overlay(Capsule().stroke(Farbe.linie))
+                    .fixedSize()
             }
             if p.entwuerfe[s.id] != nil {
                 Text("Entwurf")
                     .font(.system(size: 11, weight: .bold)).foregroundColor(.white)
                     .padding(.horizontal, 8).padding(.vertical, 3)
                     .background(Farbe.hex(0x2F6FED)).clipShape(Capsule())
+                    .fixedSize()
                     .help(p.entwuerfe[s.id] ?? "")
             }
-            if let k = p.kontext[s.id] { KontextBalken(prozent: k) }
-            Text(Status.text(s))
-                .font(.system(size: 11, weight: .bold))
-                .foregroundColor(s.wartet || s.arbeitet ? .white : Farbe.text)
-                .padding(.horizontal, 9).frame(height: 20)
-                .background(s.wartet ? Status.wartet : s.arbeitet ? Status.arbeitet : Status.ruhig.opacity(0.2))
-                .clipShape(Capsule())
-                .frame(width: 116, alignment: .trailing)   // gleiche Breite: die Kontextbalken stehen untereinander
-            Image(systemName: "chevron.right").font(.system(size: 10, weight: .bold)).foregroundColor(Farbe.leise)
+          }
+          .padding(.trailing, 10)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          // Feste Spalten, rechts verankert: Start | Kontext | Aktiv | Status | Pfeil
+          SpaltenTrenner()
+          Text(Zeit.wann(s.startedAt)).font(.system(size: 11, design: .monospaced)).foregroundColor(Farbe.leise)
+              .lineLimit(1).minimumScaleFactor(0.8)
+              .padding(.horizontal, 8).frame(width: SessionSpalten.start, alignment: .leading)
+          SpaltenTrenner()
+          Group {
+              if let k = p.kontext[s.id] { KontextBalken(prozent: k) }
+          }
+          .padding(.horizontal, 8).frame(width: SessionSpalten.kontext, alignment: .leading)
+          SpaltenTrenner()
+          Text(Zeit.kurz(sekunden: p.aktivSekunden[s.id] ?? 0)).font(.system(size: 11, weight: .semibold, design: .monospaced)).foregroundColor(Farbe.leise)
+              .lineLimit(1).minimumScaleFactor(0.8)
+              .help("Aktivzeit in dieser Session")
+              .padding(.horizontal, 8).frame(width: SessionSpalten.aktiv, alignment: .trailing)
+          SpaltenTrenner()
+          Text(Status.text(s))
+              .font(.system(size: 11, weight: .bold))
+              .foregroundColor(s.wartet || s.arbeitet ? .white : Farbe.text)
+              .padding(.horizontal, 9).frame(height: 20)
+              .background(s.wartet ? Status.wartet : s.arbeitet ? Status.arbeitet : Status.ruhig.opacity(0.2))
+              .clipShape(Capsule())
+              .padding(.horizontal, 8).frame(width: SessionSpalten.status, alignment: .leading)
+          Image(systemName: "chevron.right").font(.system(size: 10, weight: .bold)).foregroundColor(Farbe.leise)
+              .frame(width: SessionSpalten.pfeil, alignment: .trailing)
         }
-        .padding(.horizontal, 10).padding(.vertical, 6)
+        .padding(.horizontal, 10).frame(height: 36)
         .background(gewaehlt ? Farbe.hex(0xDCE6FB) : mark ? Farbe.hex(0xE8EFFD) : Farbe.karte)
         .overlay(
             RoundedRectangle(cornerRadius: 10)

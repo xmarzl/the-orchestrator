@@ -107,6 +107,10 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
     var fussTakt: Timer?
     var beobachter: NSObjectProtocol?
     var klickWaechter: Any?
+    // Aktivzeit: zählt nur bis zu dieser Frist nach der letzten Eingabe im Fenster (Tippen, Klicken, Scrollen, Diktat).
+    static let leerlaufGrenze: TimeInterval = 60
+    var letzteEingabe = Date()
+    var eingabeWaechter: Any?
     // Wischen mit zwei Fingern in der Session: zurück zur Übersicht. Summe je Geste, einmal je Geste.
     var wischWaechter: Any?
     var wischX: CGFloat = 0
@@ -184,7 +188,19 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
         dialogZ.imTerminal = { [weak self] in self?.reiter.waehlen(.terminal) }
         eingabe.senden = { [weak self] text in self?.mitschrift.vormerken(text); self?.senden(text) }
         // Höhe gleich nach jeder Textänderung anpassen, nicht erst beim nächsten Takt.
-        textBeobachter = eingabe.$text.sink { [weak self] _ in DispatchQueue.main.async { self?.fussPruefen() } }
+        textBeobachter = eingabe.$text.sink { [weak self] _ in
+            self?.letzteEingabe = Date()
+            DispatchQueue.main.async { self?.fussPruefen() }
+        }
+        // Mausbewegung allein zählt nicht. Der Nachlauf nach dem Scrollen auch nicht.
+        eingabeWaechter = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown, .scrollWheel]) { [weak self] e in
+            if let s = self, e.window === s.fenster, e.momentumPhase.isEmpty { s.letzteEingabe = Date() }
+            return e
+        }
+        // Aktivzeit der offenen Session gleich in die Übersicht spiegeln.
+        sitzung.aktivGemeldet = { [weak projekte] id, sek in
+            if let p = projekte, p.aktivSekunden[id] != sek { p.aktivSekunden[id] = sek }
+        }
         eingabe.taste = { [weak self] folge in self?.terminal?.send(txt: folge) }
         eingabe.zurueck = { [weak self] in
             guard let s = self else { return }
@@ -492,7 +508,8 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
         let offen = sitzung.rueck.haken.values.filter { $0 == "an" }.count
         if aktiveEingabe.panelAntworten != offen { aktiveEingabe.panelAntworten = offen }
         // Aktiv zählt nur, während dieses Fenster vorne ist und die Session zu sehen ist.
-        if NSApp.isActive, fenster.isKeyWindow { sitzung.aktivTick(1) }
+        // Nach 60 Sekunden ohne Eingabe pausiert die Zählung.
+        if NSApp.isActive, fenster.isKeyWindow, Date().timeIntervalSince(letzteEingabe) < Fenster.leerlaufGrenze { sitzung.aktivTick(1) }
     }
 
     // MARK: Ansichten wechseln
@@ -972,6 +989,7 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
         sitzung.markeEntfernen()
         if let b = beobachter { NotificationCenter.default.removeObserver(b) }
         if let k = klickWaechter { NSEvent.removeMonitor(k) }
+        if let k = eingabeWaechter { NSEvent.removeMonitor(k) }
         if let k = tastenWaechter { NSEvent.removeMonitor(k) }
         if let k = sucheWaechter { NSEvent.removeMonitor(k) }
         if let k = wischWaechter { NSEvent.removeMonitor(k) }
@@ -1071,6 +1089,7 @@ final class App: NSObject, NSApplicationDelegate {
                     if !liste.isEmpty || !chatListe.isEmpty {
                         self.projekte.setzen(liste.filter { !chatIds.contains($0.id) } + ende.filter { !chatIds.contains($0.id) } + chatListe)
                         self.projekte.zusatzSetzen(kontext: zusatz.kontext, antwort: zusatz.antwort)
+                        self.projekte.aktivZeitenLesen()   // Aktivzeit je Session für die Übersicht
                     }
                 }
             }
@@ -1090,6 +1109,7 @@ final class App: NSObject, NSApplicationDelegate {
                 MainActor.assumeIsolated {
                     self.verlaufLaeuft = false
                     if self.projekte.verlaufAlle[pfad] != alle { self.projekte.verlaufAlle[pfad] = alle }
+                    self.projekte.aktivZeitenLesen()
                 }
             }
         }

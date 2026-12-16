@@ -291,6 +291,10 @@ MainActor.assumeIsolated {
     precondition(!UpdateInfo.neuer("0.18.7", als: "0.18.7") && !UpdateInfo.neuer("0.18.2", als: "0.18.7") && !UpdateInfo.neuer("abc", als: "0.18.7"), "Update: gleiche, ältere und ungültige Version nicht")
     UpdatePruefung.geteilt.vorfuehren(installiert: "0.18.7", neu: "0.19.0")
 }
+MainActor.assumeIsolated {
+    // Aktivzeit je Session für die Spalte „Aktiv“ und die Summe am Ordner.
+    pr.aktivSekunden = ["a1": 2 * 3600 + 300, "a2": 1500, "a3": 40, "a4": 600, "a5": 5400, "b1": 90, "b2": 3600]
+}
 png(UebersichtAnsicht(pr), 1100, 420, "karten")
 png(RechteSpalte(s, pr), 450, 900, "rechts")
 // Alle 6 Blöcke offen: Knöpfe je Block, gewählte Option, Passt, Einspruch mit Feld, Ja mit eigenem Text.
@@ -584,8 +588,8 @@ func zeitpunkt() -> String {
     uhr += 17
     return String(format: "2026-12-09T09:%02d:%02d.000Z", 10 + uhr / 60, uhr % 60)
 }
-func nutzer(_ t: Any, meta: Bool = false, neben: Bool = false) -> String {
-    var o: [String: Any] = ["type": "user", "timestamp": zeitpunkt(), "message": ["role": "user", "content": t]]
+func nutzer(_ t: Any, meta: Bool = false, neben: Bool = false, jetzt: Bool = false) -> String {
+    var o: [String: Any] = ["type": "user", "timestamp": jetzt ? ISO8601DateFormatter().string(from: Date()) : zeitpunkt(), "message": ["role": "user", "content": t]]
     if meta { o["isMeta"] = true }
     if neben { o["isSidechain"] = true }
     return jz(o)
@@ -732,10 +736,10 @@ MainActor.assumeIsolated {
     am.vorschau(ll, sitzung: "s-aus")
     am.vormerken("Hallo Claude /tmp/x/bild.png")
     precondition(am.ausstehend.count == 1, "Nachricht sofort ausstehend")
-    ll.hinzufuegen(Data(nutzer("Andere Nachricht").utf8))
+    ll.hinzufuegen(Data(nutzer("Andere Nachricht", jetzt: true).utf8))
     am.vorschau(ll, sitzung: "s-aus")
     precondition(am.ausstehend.count == 1, "Andere Nachricht im Verlauf löst nichts")
-    ll.hinzufuegen(Data(nutzer("Hallo Claude /tmp/x/bild.png").utf8))
+    ll.hinzufuegen(Data(nutzer("Hallo Claude /tmp/x/bild.png", jetzt: true).utf8))
     am.vorschau(ll, sitzung: "s-aus")
     precondition(am.ausstehend.isEmpty, "Nachricht im Verlauf: nicht mehr ausstehend")
 }

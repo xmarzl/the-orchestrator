@@ -27,6 +27,37 @@ public enum SessionName {
         return Teile(projekt: projekt, gruppe: mitte == platzhalter ? nil : mitte, name: name)
     }
 
+    // Rest des Titels nach „<Projekt> - “ (ohne Groß/Klein), nil wenn der Titel nicht so beginnt. Das Projekt darf selbst „ - “ enthalten.
+    public static func nachProjekt(_ titel: String, projekt: String) -> (projekt: String, rest: String)? {
+        let p = projekt.trimmingCharacters(in: .whitespaces)
+        let t = titel.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !p.isEmpty, let r = t.range(of: p + trenner, options: [.anchored, .caseInsensitive]) else { return nil }
+        return (String(t[t.startIndex..<r.lowerBound]) + p, String(t[r.upperBound...]))
+    }
+
+    // Beginnt der Text mit „<Gruppe> - “ einer bekannten Gruppe? Längster Treffer zuerst, damit Gruppen mit „ - “ im Namen stimmen.
+    public static func gruppenPraefix(_ text: String, gruppen: [String]) -> (gruppe: String, rest: String)? {
+        let namen = gruppen.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty && $0 != platzhalter }
+        for n in namen.sorted(by: { $0.count > $1.count }) {
+            guard let r = text.range(of: n + trenner, options: [.anchored, .caseInsensitive]) else { continue }
+            let rest = String(text[r.upperBound...]).trimmingCharacters(in: .whitespaces)
+            if !rest.isEmpty { return (n, rest) }
+        }
+        return nil
+    }
+
+    // Mit bekanntem Projekt: das Projekt wird per Präfix abgetrennt (es darf „ - “ enthalten), der Rest in Ordner und Name geteilt.
+    // Mit bekannten Gruppennamen wird zuerst gegen diese geprüft (Gruppen mit „ - “ im Namen), sonst gilt die einfache Teilung.
+    public static func teile(_ titel: String, projekt: String, gruppen: [String] = []) -> Teile? {
+        guard let (p, rest) = nachProjekt(titel, projekt: projekt) else { return nil }
+        if let m = gruppenPraefix(rest, gruppen: gruppen) { return Teile(projekt: p, gruppe: m.gruppe, name: m.rest) }
+        guard let r = rest.range(of: trenner) else { return nil }
+        let mitte = rest[..<r.lowerBound].trimmingCharacters(in: .whitespaces)
+        let name = rest[r.upperBound...].trimmingCharacters(in: .whitespaces)
+        guard !mitte.isEmpty, !name.isEmpty else { return nil }
+        return Teile(projekt: p, gruppe: mitte == platzhalter ? nil : mitte, name: name)
+    }
+
     public static func gleich(_ a: String, _ b: String) -> Bool {
         a.trimmingCharacters(in: .whitespaces).caseInsensitiveCompare(b.trimmingCharacters(in: .whitespaces)) == .orderedSame
     }

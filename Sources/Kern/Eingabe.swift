@@ -154,7 +154,7 @@ public final class EingabeZustand: ObservableObject {
     // Bild aus der Zwischenablage als PNG ablegen und „[Bild n]“ an der Schreibstelle einsetzen.
     public func bildAblegen(_ daten: Data) {
         guard let rep = NSBitmapImageRep(data: daten), let png = rep.representation(using: .png, properties: [:]) else { return }
-        try? FileManager.default.createDirectory(atPath: EingabeZustand.bilderOrdner, withIntermediateDirectories: true)
+        guard Bilderablage.ordnerAnlegen() else { return }   // Ordner mit 0700, kein Symlink
         let pfad = "\(EingabeZustand.bilderOrdner)/\(UUID().uuidString.lowercased().prefix(12)).png"
         if (try? png.write(to: URL(fileURLWithPath: pfad))) != nil { bildEinsetzen(pfad) }
     }

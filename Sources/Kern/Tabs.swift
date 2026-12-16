@@ -252,7 +252,7 @@ struct ChatAnsicht: View {
 
     // Klick auf eine Vorschau: das Bild groß über dem Chat, Klick schließt.
     @ViewBuilder var grossAnsicht: some View {
-        if let pfad = z.grossBild, let bild = NSImage(contentsOfFile: pfad) {
+        if let pfad = z.grossBild, let bild = BildCache.gross(pfad) {
             ZStack(alignment: .topTrailing) {
                 Color.black.opacity(0.6).onTapGesture { z.grossBild = nil }
                 Image(nsImage: bild).resizable().scaledToFit()
@@ -295,8 +295,8 @@ struct ChatZeile: View {
     var body: some View {
         if e.vonNutzer {
             let teile = PanelAnhang.trennen(e.text)
-            let bilder = BildPfade.finden(teile.text).filter { FileManager.default.fileExists(atPath: $0) }
-            let text = bilder.isEmpty ? teile.text : BildPfade.ohnePfade(teile.text)
+            let bilder = BildPfade.gefunden(teile.text).filter { FileManager.default.fileExists(atPath: $0) }
+            let text = bilder.isEmpty ? teile.text : BildPfade.ohne(bilder, in: teile.text)
             HStack {
                 Spacer(minLength: 90)
                 VStack(alignment: .trailing, spacing: 3) {

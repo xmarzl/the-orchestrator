@@ -12,11 +12,45 @@ public enum Bilderablage {
         URL(fileURLWithPath: pfad).standardizedFileURL.path.hasSuffix("/theorchestrator/bilder")
     }
 
+    // lstat-Prüfung: echter Ordner (kein Link), Besitzer = aktueller Nutzer.
+    static func eigenerOrdner(_ pfad: String) -> Bool {
+        guard let a = try? FileManager.default.attributesOfItem(atPath: pfad),
+              (a[.type] as? FileAttributeType) == .typeDirectory,
+              (a[.ownerAccountID] as? NSNumber)?.uint32Value == getuid() else { return false }
+        return true
+    }
+
+    // Der Ablageordner und sein Elternordner (/tmp/theorchestrator) müssen echte Ordner des Nutzers sein, keine Symlinks.
+    static func sicher(_ pfad: String) -> Bool {
+        let u = URL(fileURLWithPath: pfad).standardizedFileURL.path
+        return eigenerOrdner((u as NSString).deletingLastPathComponent) && eigenerOrdner(u)
+    }
+
+    // Legt „/tmp/theorchestrator/bilder“ mit Rechten 0700 an. false, wenn ein Teil ein Symlink, kein Ordner oder fremd ist.
+    @discardableResult
+    public static func ordnerAnlegen(_ pfad: String = ordner) -> Bool {
+        guard erlaubt(pfad) else { return false }
+        let u = URL(fileURLWithPath: pfad).standardizedFileURL.path
+        let eltern = (u as NSString).deletingLastPathComponent
+        let fm = FileManager.default
+        let rechte: [FileAttributeKey: Any] = [.posixPermissions: 0o700]
+        // Darüber liegende Ordner (bei /tmp/theorchestrator ist das /tmp) dürfen fehlen und entstehen normal.
+        let grosseltern = (eltern as NSString).deletingLastPathComponent
+        if (try? fm.attributesOfItem(atPath: grosseltern)) == nil { try? fm.createDirectory(atPath: grosseltern, withIntermediateDirectories: true) }
+        for d in [eltern, u] where (try? fm.attributesOfItem(atPath: d)) == nil {
+            try? fm.createDirectory(atPath: d, withIntermediateDirectories: false, attributes: rechte)
+        }
+        guard sicher(u) else { return false }
+        try? fm.setAttributes(rechte, ofItemAtPath: eltern)
+        try? fm.setAttributes(rechte, ofItemAtPath: u)
+        return true
+    }
+
     // Löscht Dateien, die älter als `tage` sind. Nur reguläre Dateien direkt im Ordner, keine Links, keine versteckten Dateien.
     // Rückgabe: Anzahl gelöschter Dateien. Ein anderer Ordner als „…/theorchestrator/bilder“ wird nie angefasst.
     @discardableResult
     public static func aufraeumen(in pfad: String = ordner, tage: Int = Bilderablage.tage, jetzt: Date = Date()) -> Int {
-        guard erlaubt(pfad) else { return 0 }
+        guard erlaubt(pfad), sicher(pfad) else { return 0 }
         let grenze = jetzt.addingTimeInterval(-Double(tage) * 86_400)
         let fm = FileManager.default
         let basis = URL(fileURLWithPath: pfad)
@@ -37,7 +71,7 @@ public enum Bilderablage {
         guard erlaubt(neu) else { return 0 }
         let fm = FileManager.default
         guard let namen = try? fm.contentsOfDirectory(atPath: alt) else { return 0 }
-        try? fm.createDirectory(atPath: neu, withIntermediateDirectories: true)
+        guard ordnerAnlegen(neu) else { return 0 }
         var verschoben = 0
         for n in namen where n.hasSuffix(".png") && !n.hasPrefix(".") {
             let ziel = "\(neu)/\(n)"

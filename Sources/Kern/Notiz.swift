@@ -201,6 +201,14 @@ public enum Zeit {
         return String(format: "%02d:%02d:%02d", min / 1440, (min / 60) % 24, min % 60)
     }
 
+    // Dauer für Listen: „<1 min“, „12 min“, „2 h 05 min“.
+    public static func kurz(sekunden: Int) -> String {
+        let min = max(0, sekunden) / 60
+        if min < 1 { return "<1 min" }
+        if min < 60 { return "\(min) min" }
+        return String(format: "%d h %02d min", min / 60, min % 60)
+    }
+
     // Rest bis zum Reset in Minuten, für das 5-Stunden-Limit.
     public static func restMinuten(_ epoche: Double) -> String {
         "\(max(0, Int((epoche - Date().timeIntervalSince1970) / 60))) min"

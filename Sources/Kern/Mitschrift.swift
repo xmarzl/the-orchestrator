@@ -359,6 +359,7 @@ public struct Ausstehend: Identifiable, Equatable {
     public let text: String
     public let zeit: Date
     public let sitzung: String
+    public var verlaufAnzahl = 0   // Nutzernachrichten im Verlauf beim Vormerken: Einträge ohne Zeit zählen erst danach
 }
 
 public final class Mitschrift: ObservableObject {
@@ -391,6 +392,7 @@ public final class Mitschrift: ObservableObject {
     var agentSignatur = ""
     var letzteSuche = Date.distantPast
     var letzterScan = Date.distantPast
+    var letzterOrtTest = Date.distantPast   // letzte Suche nach einer neueren Kopie der Verlaufsdatei
 
     final class AgentDatei {
         let datei: MitschriftDatei
@@ -435,11 +437,11 @@ public final class Mitschrift: ObservableObject {
     func uebernehmen(_ e: Ergebnis) {
         if let l = e.haupt {
             if l.chat != chat { chat = l.chat }
-            ausstehendAbgleichen(l.chat)
             if l.log != log { log = l.log }
             if l.befehle != befehle { befehle = l.befehle }
             if l.laeuft != laeuft { laeuft = l.laeuft }
             if l.zwischen != zwischen { zwischen = l.zwischen }
+            ausstehendAbgleichen(l.chat)
         }
         if let a = e.agents, a != agents {
             agents = a
@@ -451,7 +453,9 @@ public final class Mitschrift: ObservableObject {
     public func vormerken(_ text: String) {
         guard !sitzungID.isEmpty else { return }
         vormerkZaehler += 1
-        ausstehend.append(Ausstehend(id: -vormerkZaehler, text: text, zeit: Date(), sitzung: sitzungID))
+        var p = Ausstehend(id: -vormerkZaehler, text: text, zeit: Date(), sitzung: sitzungID)
+        p.verlaufAnzahl = chat.filter(\.vonNutzer).count
+        ausstehend.append(p)
     }
 
     static func schluessel(_ t: String) -> String {
@@ -468,15 +472,28 @@ public final class Mitschrift: ObservableObject {
         return !na.isEmpty && na == Set(BildPfade.finden(b).map { ($0 as NSString).lastPathComponent })
     }
 
-    // Steht die Nachricht im Verlauf (oder ist 15 Minuten alt), ist sie nicht mehr ausstehend.
+    // Steht die Nachricht im Verlauf, ist sie nicht mehr ausstehend. Ohne Treffer verfällt sie nach 60 Minuten, nie solange Claude läuft.
+    // Ein Verlaufseintrag zählt nur, wenn er nach dem Vormerken entstanden ist, und verbraucht höchstens eine Vormerkung.
+    // Slash-Befehle stehen im Verlauf schon als „/name args“ (nutzerText): der Schlüssel (Leerzeichen, Kleinschreibung) passt direkt.
     func ausstehendAbgleichen(_ verlauf: [ChatEintrag]) {
         guard !ausstehend.isEmpty else { return }
-        let eigene = verlauf.suffix(40).filter(\.vonNutzer)
-        var bleibt = ausstehend.filter { p in
-            Date().timeIntervalSince(p.zeit) < 900 && !eigene.contains { Mitschrift.gleich($0.text, p.text) }
+        let jetzt = Date()
+        let eigene = verlauf.filter(\.vonNutzer)
+        var verbraucht = Set<Int>()
+        var bleibt: [Ausstehend] = []
+        for p in ausstehend {
+            let alt = jetzt.timeIntervalSince(p.zeit) >= 3600
+            guard p.sitzung == sitzungID else {   // Vormerkung einer anderen Session: nur der Verfall gilt
+                if !alt { bleibt.append(p) }
+                continue
+            }
+            let treffer = eigene.indices.first { i in
+                if verbraucht.contains(i) { return false }
+                let neu = eigene[i].zeit.map { $0 >= p.zeit.addingTimeInterval(-5) } ?? (i >= p.verlaufAnzahl)
+                return neu && Mitschrift.gleich(eigene[i].text, p.text)
+            }
+            if let i = treffer { verbraucht.insert(i) } else if laeuft || !alt { bleibt.append(p) }
         }
-        // Zweimal dieselbe Nachricht: je Eintrag im Verlauf fällt nur ein ausstehender weg.
-        if bleibt.count < ausstehend.count - eigene.count, ausstehend.count > 1 { bleibt = ausstehend.filter { bleibt.contains($0) } }
         if bleibt != ausstehend { ausstehend = bleibt }
     }
 
@@ -492,14 +509,28 @@ public final class Mitschrift: ObservableObject {
             fuer = sessionID
             projekt = nil; datei = nil; hauptStand = -1
             agentDateien = [:]; agentSignatur = ""
-            letzteSuche = .distantPast; letzterScan = .distantPast
+            letzteSuche = .distantPast; letzterScan = .distantPast; letzterOrtTest = jetzt
         }
         // Eine neue Session legt ihren Verlauf erst mit der ersten Nachricht an: Ordner der cwd jede Sekunde prüfen, alle Ordner nur alle 10 s.
         if projekt == nil {
             let alle = jetzt.timeIntervalSince(letzteSuche) > 10
             if alle { letzteSuche = jetzt }
             projekt = Mitschrift.projektOrdner(sessionID: sessionID, cwd: ordner, alle: alle)
-            if let p = projekt { datei = MitschriftDatei(pfad: "\(p)/\(sessionID).jsonl") }
+            if let p = projekt { datei = MitschriftDatei(pfad: "\(p)/\(sessionID).jsonl"); letzterOrtTest = jetzt }
+        }
+        // Wechselt Claude das Arbeitsverzeichnis, schreibt er in einem anderen Ordner weiter: alle 5 s nach einer neueren Kopie sehen.
+        if let p = projekt, let d = datei, jetzt.timeIntervalSince(letzterOrtTest) >= 5 {
+            letzterOrtTest = jetzt
+            if let neu = Mitschrift.projektOrdner(sessionID: sessionID, cwd: ordner, alle: true), neu != p {
+                let neuPfad = "\(neu)/\(sessionID).jsonl"
+                let alt = Mitschrift.aenderung(d.pfad)
+                if let z = Mitschrift.aenderung(neuPfad), alt == nil || z > alt! {
+                    projekt = neu
+                    datei = MitschriftDatei(pfad: neuPfad)
+                    hauptStand = -1
+                    agentDateien = [:]; agentSignatur = ""; letzterScan = .distantPast
+                }
+            }
         }
         var e = Ergebnis()
         if let d = datei {
@@ -544,19 +575,39 @@ public final class Mitschrift: ObservableObject {
         return liste
     }
 
-    // Ordner unter ~/.claude/projects, in dem der Verlauf der Session liegt. Erst der Ordner der cwd, dann alle.
+    static func aenderung(_ pfad: String) -> Date? {
+        (try? FileManager.default.attributesOfItem(atPath: pfad)[.modificationDate]) as? Date
+    }
+
+    // Ordner unter ~/.claude/projects, in dem der Verlauf der Session liegt. Liegt die Datei in mehreren Ordnern
+    // (Claude schreibt nach einem Wechsel des Arbeitsverzeichnisses im neuen Ordner weiter), gewinnt die neueste Kopie,
+    // bei Gleichstand der Ordner der cwd. Ordner, die per Symlink auf einen anderen zeigen, zählen einmal.
+    // Mit alle: true nennt zudem das Feld transcript_path der Lage-Datei einen Ordner, der gewinnt, wenn seine Kopie nicht älter ist.
     public static func projektOrdner(sessionID: String, cwd: String, alle: Bool = true) -> String? {
         let fm = FileManager.default
         let basis = projekteBasis
-        if !cwd.isEmpty {
-            let p = "\(basis)/\(Verlauf.ordnerName(cwd))"
-            if fm.fileExists(atPath: "\(p)/\(sessionID).jsonl") { return p }
+        let name = "\(sessionID).jsonl"
+        var treffer: [(ordner: String, echt: String, zeit: Date)] = []
+        func pruefen(_ ordner: String) {
+            let echt = URL(fileURLWithPath: ordner).resolvingSymlinksInPath().path
+            guard !treffer.contains(where: { $0.echt == echt }), let z = aenderung("\(ordner)/\(name)") else { return }
+            treffer.append((ordner, echt, z))
         }
-        guard alle else { return nil }
-        for d in (try? fm.contentsOfDirectory(atPath: basis)) ?? [] where fm.fileExists(atPath: "\(basis)/\(d)/\(sessionID).jsonl") {
-            return "\(basis)/\(d)"
+        if !cwd.isEmpty { pruefen("\(basis)/\(Verlauf.ordnerName(cwd))") }
+        guard alle else { return treffer.first?.ordner }
+        for d in ((try? fm.contentsOfDirectory(atPath: basis)) ?? []).sorted() { pruefen("\(basis)/\(d)") }
+        guard var beste = treffer.first else { return nil }
+        for t in treffer.dropFirst() where t.zeit > beste.zeit { beste = t }
+        // Ort laut Statusline-Nutzlast (transcript_path), falls seine Kopie nicht älter ist als die neueste.
+        if let d = fm.contents(atPath: "\(Sitzung.basis)/\(sessionID).lage.json"),
+           let j = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any],
+           let tp = j["transcript_path"] as? String, (tp as NSString).lastPathComponent == name {
+            let ordner = (tp as NSString).deletingLastPathComponent
+            pruefen(ordner)
+            let echt = URL(fileURLWithPath: ordner).resolvingSymlinksInPath().path
+            if let t = treffer.first(where: { $0.echt == echt }), t.zeit >= beste.zeit { beste = t }
         }
-        return nil
+        return beste.ordner
     }
 
     // MARK: Hilfen für den Leser
