@@ -172,13 +172,13 @@ struct FolgeListe<Inhalt: View>: View {
 
     // Die Liste baut ihre Zeilen erst beim Scrollen auf: der erste Sprung ans Ende landet davor. Weitere Sprünge treffen genau.
     func nachUnten(_ leser: ScrollViewProxy, erzwingen: Bool) {
-        let pausen: [Double] = erzwingen ? [0, 0.1, 0.3, 0.7] : [0]
+        let pausen: [Double] = erzwingen ? [0, 0.1, 0.3, 0.7, 1.2, 2, 3.5] : [0]   // große Verläufe brauchen länger, bis die Zeilen stehen
         for p in pausen {
             DispatchQueue.main.asyncAfter(deadline: .now() + p) {
                 if erzwingen || unten { leser.scrollTo("ende", anchor: .bottom) }
             }
         }
-        if erzwingen { DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { unten = true } }
+        if erzwingen { DispatchQueue.main.asyncAfter(deadline: .now() + 3.6) { unten = true } }
     }
 
     var body: some View {
@@ -247,7 +247,9 @@ struct ChatAnsicht: View {
                 .padding(.vertical, 4)
                 .contentShape(Rectangle())
                 .onTapGesture { m.aeltereLaden() }
-                .onAppear { m.aeltereLaden() }   // ganz oben angekommen: automatisch weiter zurück
+                // Ganz oben angekommen: automatisch weiter zurück, aber nur wenn du hochgescrollt hast.
+                // Direkt nach dem Öffnen (Liste steht noch unten) lädt nichts nach, sonst springt die Ansicht in die Mitte.
+                .onAppear { DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { if z.unten["chat"] == false { m.aeltereLaden() } } }
             }
             ForEach(m.chat) { e in ChatZeile(e: e, z: z) }
             ForEach(wartende) { p in
