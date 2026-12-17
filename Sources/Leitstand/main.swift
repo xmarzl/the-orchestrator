@@ -821,11 +821,7 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
         return fehltSeit
     }
 
-    static func istRand(_ z: String) -> Bool {
-        let s = z.trimmingCharacters(in: .whitespaces)
-        guard s.count >= 20 else { return false }
-        return Double(s.filter { $0 == "─" }.count) >= 0.6 * Double(s.count)
-    }
+    static func istRand(_ z: String) -> Bool { TerminalStatus.istRand(z) }
 
     // Claudes Eingabezeile: zwei waagrechte Linien, dazwischen eine Zeile mit „❯“ (keine nummerierte Auswahl).
     // Gibt die Zeile der oberen Linie zurück. nil = gerade ein Dialog (Freigabe, Frage, Auswahl): dann bleibt das Terminal bedienbar.

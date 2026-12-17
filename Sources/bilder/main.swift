@@ -759,6 +759,11 @@ let panelTeile = PanelAnhang.trennen("Meine Antwort\n\nRückmeldungen aus dem Pa
 precondition(panelTeile.text == "Meine Antwort" && panelTeile.json == "[{\"nr\": 1}, {\"nr\": 2}]" && PanelAnhang.anzahl(panelTeile.json!) == 2, "Panel-Anhang: \(panelTeile)")
 precondition(PanelAnhang.trennen("Nur Text").json == nil && PanelAnhang.trennen("Nur Text").text == "Nur Text", "Ohne Anhang")
 precondition(PanelAnhang.trennen("Rückmeldungen aus dem Panel (JSON):\n```json\n[]\n```").text == "", "Nur Anhang")
+// Randlinie der Eingabe: auch mit langem Sessionnamen darin (Fehler 17.12.: Feld fehlte, Fenster sprang aufs Terminal).
+let langerName = String(repeating: "─", count: 56) + " tool-the-orchestrator - _ - Chat-Ansicht ohne Terminal bauen ─"
+precondition(TerminalStatus.istRand(langerName), "Randlinie mit langem Namen")
+precondition(TerminalStatus.istRand(String(repeating: "─", count: 90)) && TerminalStatus.istRand(String(repeating: "─", count: 70) + " login-seite ─"), "Randlinie ohne und mit kurzem Namen")
+precondition(!TerminalStatus.istRand("Das ist ein ganz normaler Satz mit mehr als zwanzig Zeichen") && !TerminalStatus.istRand("──── kurz ─"), "Text und kurze Linie sind keine Randlinie")
 // Arbeitszeile aus dem Terminal.
 precondition(TerminalStatus.arbeitsZeile(["", "✶ Pollinating… (1m 54s · ↓ 824 tokens)", "", "───────", "❯ "]) == "Pollinating… (1m 54s · ↓ 824 tokens)", "Arbeitszeile erkannt")
 precondition(TerminalStatus.arbeitsZeile(["* Crunching… (12s)"]) == "Crunching… (12s)", "Arbeitszeile mit Stern")
