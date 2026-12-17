@@ -1491,7 +1491,8 @@ struct ProjektAnsicht: View {
                 .font(.system(size: 14, weight: .semibold)).foregroundColor(Farbe.leise)
                 .frame(maxWidth: .infinity).frame(height: 80)
         }
-        ForEach(l) { s in SessionZeile(p: p, s: s, pfad: pfad, pin: p.istGepinnt(s.id, pfad: pfad), gruppeZeigen: true).id(s.id) }
+        // Resume zeigt immer den vollen Namen „Projekt - Ordner - Name“, damit die Zuordnung auch außerhalb der App sichtbar bleibt.
+        ForEach(l) { s in SessionZeile(p: p, s: s, pfad: pfad, pin: p.istGepinnt(s.id, pfad: pfad), projekt: true, gruppeZeigen: true).id(s.id) }
     }
 
     // Reiter „Resume“: beendete Sessions. Klick setzt die Session fort.
