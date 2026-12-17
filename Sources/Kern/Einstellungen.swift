@@ -104,21 +104,28 @@ public final class Einstellungen: ObservableObject {
 
     var url: URL { URL(fileURLWithPath: datei).resolvingSymlinksInPath() }
 
-    public func laden() {
-        lesefehler = nil
-        if let s = try? String(contentsOf: url, encoding: .utf8) {
-            if s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                wurzel = .objekt([])
-            } else if let w = JWert.lesen(s), case .objekt = w {
-                wurzel = w
-            } else {
-                // Kaputte Datei nie überschreiben: das Menü zeigt sie nur.
-                wurzel = .objekt([])
-                lesefehler = "Kein gültiges JSON"
-            }
-        } else {
-            wurzel = .objekt([])
+    static let nichtLesbar = "nicht lesbar, nichts geschrieben"
+
+    // Liest die Datei frisch. Nur eine fehlende Datei gilt als leer und darf neu angelegt werden.
+    // Jede andere Datei, die sich nicht als JSON-Objekt lesen lässt (Lesefehler, 0 Byte, kaputtes JSON), wird nie überschrieben.
+    func leseDatei() -> (wurzel: JWert, roh: Data?, fehler: String?) {
+        let roh: Data
+        do {
+            roh = try Data(contentsOf: url)
+        } catch {
+            let e = error as NSError
+            if e.domain == NSCocoaErrorDomain, e.code == NSFileReadNoSuchFileError { return (.objekt([]), nil, nil) }
+            return (.objekt([]), nil, Einstellungen.nichtLesbar)
         }
+        guard let s = String(data: roh, encoding: .utf8), !s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              let w = JWert.lesen(s), case .objekt = w else { return (.objekt([]), roh, Einstellungen.nichtLesbar) }
+        return (w, roh, nil)
+    }
+
+    public func laden() {
+        let st = leseDatei()
+        lesefehler = st.fehler
+        wurzel = st.wurzel
         if let s = try? String(contentsOfFile: globalDatei, encoding: .utf8), let w = JWert.lesen(s) {
             global = w
         } else {
@@ -133,30 +140,67 @@ public final class Einstellungen: ObservableObject {
     // nil oder ein Wert gleich dem Standard entfernt den Schlüssel.
     public func setzen(_ e: Einstellung, _ w: JWert?) {
         guard e.schreibbar else { return }
-        laden()
-        guard lesefehler == nil else { return }
+        fehler[e.id] = nil
         var neu = w
         if let w, let s = e.standard, JWert.gleich(w, s) { neu = nil }
-        var r = wurzel
-        r.setzen(e.pfad, neu)
-        fehler[e.id] = nil
-        guard r != wurzel else { return }
-        do {
-            try schreiben(r)
-            wurzel = r
-        } catch {
-            fehler[e.id] = "Nicht gespeichert: \(error.localizedDescription)"
+        // Vor jedem Schreiben frisch lesen und nur diesen Schlüssel einsetzen: Änderungen anderer Prozesse bleiben erhalten.
+        // Ändert sich die Datei zwischen Lesen und Schreiben, wird neu gelesen.
+        for _ in 0..<3 {
+            let st = leseDatei()
+            lesefehler = st.fehler
+            guard st.fehler == nil else { return }
+            wurzel = st.wurzel
+            var r = st.wurzel
+            r.setzen(e.pfad, neu)
+            guard r != st.wurzel else { return }
+            do {
+                if try schreiben(r, erwartet: st.roh) { wurzel = r; return }
+            } catch {
+                fehler[e.id] = "Nicht gespeichert: \(error.localizedDescription)"
+                return
+            }
         }
+        fehler[e.id] = "Nicht gespeichert: Datei ändert sich laufend"
     }
 
-    func schreiben(_ r: JWert) throws {
+    // Höchstens eine Sicherung je App-Lauf, vor dem ersten Schreiben.
+    private var gesichert = false
+
+    // Sicherung nach <Ordner der settings.json>/backups/settings-<Zeitstempel>.json (für die echte Datei ~/.claude/backups).
+    private func sichern(_ roh: Data) throws {
+        let ordner = URL(fileURLWithPath: datei).deletingLastPathComponent().appendingPathComponent("backups")
+        try FileManager.default.createDirectory(at: ordner, withIntermediateDirectories: true)
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyyMMdd-HHmmss"
+        let ziel = ordner.appendingPathComponent("settings-\(f.string(from: Date())).json")
+        try roh.write(to: ziel, options: .atomic)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: ziel.path)
+    }
+
+    // false: die Datei hat sich seit dem Lesen geändert, nichts wurde geschrieben.
+    // Schreiben atomar: Temp-Datei im selben Ordner, dann ersetzen.
+    func schreiben(_ r: JWert, erwartet: Data?) throws -> Bool {
+        let fm = FileManager.default
         let u = url
-        let alt = try? FileManager.default.attributesOfItem(atPath: u.path)
-        try FileManager.default.createDirectory(at: u.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try Data((r.schreiben() + "\n").utf8).write(to: u, options: .atomic)
-        if let rechte = alt?[.posixPermissions] {
-            try? FileManager.default.setAttributes([.posixPermissions: rechte], ofItemAtPath: u.path)
+        let ordner = u.deletingLastPathComponent()
+        try fm.createDirectory(at: ordner, withIntermediateDirectories: true)
+        if let erwartet, !gesichert {
+            try sichern(erwartet)
+            gesichert = true
         }
+        guard (try? Data(contentsOf: u)) == erwartet else { return false }
+        let alt = try? fm.attributesOfItem(atPath: u.path)
+        let tmp = ordner.appendingPathComponent(".\(u.lastPathComponent).\(UUID().uuidString).tmp")
+        do {
+            try Data((r.schreiben() + "\n").utf8).write(to: tmp)
+            if let rechte = alt?[.posixPermissions] { try? fm.setAttributes([.posixPermissions: rechte], ofItemAtPath: tmp.path) }
+            if alt != nil { _ = try fm.replaceItemAt(u, withItemAt: tmp) } else { try fm.moveItem(at: tmp, to: u) }
+        } catch {
+            try? fm.removeItem(at: tmp)
+            throw error
+        }
+        return true
     }
 
     // Eingabe aus einem Textfeld: leer = Standard.
@@ -274,7 +318,7 @@ public struct EinstellungenAnsicht: View {
             .padding(.horizontal, 18).frame(height: 60)
             Rectangle().fill(Farbe.linie).frame(height: 1)
             if let f = z.lesefehler {
-                Text("\((z.datei as NSString).lastPathComponent): \(f)")
+                Text("\((z.datei as NSString).lastPathComponent) \(f)")
                     .font(.system(size: 13, weight: .semibold)).foregroundColor(.white)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 18).frame(height: 34)
@@ -365,7 +409,7 @@ struct EinstellZeile: View {
                 Text(e.beschreibung).font(.system(size: 12.5)).foregroundColor(Farbe.leise)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            steuerung(ist)
+            steuerung(ist).disabled(z.lesefehler != nil)
             if let f = z.fehler[e.id] {
                 Text(f).font(.system(size: 12, weight: .semibold)).foregroundColor(Farbe.warn)
             }
@@ -543,6 +587,7 @@ struct EinstellFeld: NSViewRepresentable {
         context.coordinator.fertig = fertig
         context.coordinator.stand = text
         t.placeholderString = platzhalter
+        t.isEnabled = context.environment.isEnabled
         if t.currentEditor() == nil, t.stringValue != text { t.stringValue = text }
     }
 
@@ -603,6 +648,7 @@ struct JSONFeld: NSViewRepresentable {
         context.coordinator.fertig = fertig
         context.coordinator.stand = text
         guard let t = s.documentView as? NSTextView else { return }
+        t.isEditable = context.environment.isEnabled
         t.setValue(NSAttributedString(string: platzhalter, attributes: [
             .font: NSFont.monospacedSystemFont(ofSize: 12, weight: .regular),
             .foregroundColor: NSColor(calibratedRed: 0.36, green: 0.39, blue: 0.44, alpha: 0.75),

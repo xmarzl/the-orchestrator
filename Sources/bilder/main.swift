@@ -84,8 +84,10 @@ precondition(Zeit.dauer(sekunden: 26 * 3600 + 5 * 60) == "01:02:05")
 precondition(Zeit.epoche("2026-12-11T09:59:59.627401+00:00") == 1796983199.627, "ISO")
 precondition(Zeit.epoche(NSNumber(value: 12)) == 12)
 var r = Rueckmeldung()
+r.haken = ["weg": "gesendet", b[3].punkte[0].k: "an"]
+precondition(r.gestutzt(auf: b).haken.count == 1, "gesendeter verwaister Haken fällt weg")
 r.haken = ["weg": "an", b[3].punkte[0].k: "an"]
-precondition(r.gestutzt(auf: b).haken.count == 1)
+precondition(r.gestutzt(auf: b).haken.count == 2, "ungesendeter verwaister Haken bleibt (Punkt umformuliert)")
 var geprueft = 8
 func pruefe(_ ok: Bool, _ was: String) {
     precondition(ok, was)
@@ -1056,7 +1058,8 @@ do {
     pt.skillsLesen = { s in s.id == folge[0] ? ["commit", "team:finish", "lint"] : ["team:finish", "commit"] }
     let m = pt.menueAuswahl()
     pruef(m.first { $0.titel == "Skills" }?.unter?.map(\.titel) == ["commit", "team:finish"], "gemeinsame Skills")
-    pruef(m.contains { $0.titel == "In Gruppe hinzufügen" } && m.last?.titel == "Aus der Liste entfernen", "Punkte \(m.map(\.titel))")
+    pruef(m.contains { $0.titel == "In Gruppe hinzufügen" } && m.contains { $0.titel.hasPrefix("Aus der Liste entfernen (") }, "Punkte \(m.map(\.titel))")
+    pruef(m.last?.titel.hasPrefix("Auch arbeitende beenden (") == true, "Arbeitende nur mit eigenem Punkt am Ende \(m.map(\.titel))")
     pruef(pt.taste(53) && pt.auswahl.isEmpty, "Esc leert die Auswahl")
     // Shift+Klick ohne Anker beginnt bei der geklickten Session, nie bei der Tastatur-Markierung.
     pt.markiert = folge[4]

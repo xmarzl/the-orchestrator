@@ -128,14 +128,18 @@ export const bestaetigung = (bloecke: Block[], haken: Haken): string | null => {
   return `Panel an Claude: ${summe} ${summe === 1 ? 'Rückmeldung' : 'Rückmeldungen'} mitgeschickt (${teile.join(' · ')})`
 }
 
-// Nach dem Senden: an -> gesendet.
-export const gesendet = (haken: Haken): Haken =>
-  Object.fromEntries(Object.entries(haken).map(([k]) => [k, 'gesendet' as const]))
+// Nach dem Senden: an -> gesendet. Mit `bloecke` nur für Punkte, die es noch gibt: verwaiste Haken (Punkt umformuliert)
+// gingen nicht mit und bleiben ungesendet.
+export const gesendet = (haken: Haken, bloecke?: Block[]): Haken => {
+  const da = bloecke && new Set(bloecke.flatMap(b => b.punkte.map(p => p.k)))
+  return Object.fromEntries(Object.entries(haken).map(([k, v]) => [k, !da || da.has(k) ? ('gesendet' as const) : v]))
+}
 
 // Haken und Antworten zu Punkten, die nicht mehr in der Datei stehen, fallen weg.
-export const stutzen = <T>(werte: Record<string, T>, bloecke: Block[]): Record<string, T> => {
+// Mit `haken` bleiben die ungesendeten (Haken „an“) als verwaiste Einträge erhalten: Claude hat den Punkt nur umformuliert.
+export const stutzen = <T>(werte: Record<string, T>, bloecke: Block[], haken?: Haken): Record<string, T> => {
   const da = new Set(bloecke.flatMap(b => b.punkte.map(p => p.k)))
-  return Object.fromEntries(Object.entries(werte).filter(([k]) => da.has(k)))
+  return Object.fromEntries(Object.entries(werte).filter(([k]) => da.has(k) || haken?.[k] === 'an'))
 }
 
 const zwei = (n: number) => String(n).padStart(2, '0')

@@ -122,6 +122,7 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
     var sekunde = 0
     var befehleStand: Date? = nil
     var fehltSeit = 0   // so viele Prüfungen in Folge ohne Claudes Eingabezeile
+    var tastenSperreBis = Date.distantPast   // nach automatischem Fokuswechsel aufs Terminal (Dialog): Tasten bis dahin gesperrt
 
     var terminal: LocalProcessTerminalView? { aktuell.flatMap { terminals[$0] } }
 
@@ -189,12 +190,28 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
         dialogZ.imTerminal = { [weak self] in self?.reiter.waehlen(.terminal) }
         eingabe.senden = { [weak self] text in
             guard let self else { return }
+            // Steht statt Claudes Eingabezeile ein Dialog (Freigabe), bestätigte Enter ihn: nichts senden, Text zurück ins Feld.
+            // Erst nach abschicken() zurücksetzen, das das Feld danach leert.
+            guard self.sendenErlaubt(self.terminal) else {
+                DispatchQueue.main.async { [weak self] in
+                    MainActor.assumeIsolated { if let s = self, s.eingabe.text.isEmpty { s.eingabe.setzen(text) } }
+                }
+                return NSSound.beep()
+            }
             // Zwei Befehle in einer Zeile gehen als zwei Nachrichten hintereinander, Claude reiht die zweite ein.
+            // Terminal und Session werden jetzt festgehalten: nach dem Wechsel in eine andere Session darf nichts dorthin gehen.
+            let ziel = self.terminal
+            let key = self.aktuell
             let teile = Befehle.trennen(text, bekannt: self.eingabe.befehle.map(\.name))
             for (i, t) in teile.enumerated() {
                 self.mitschrift.vormerken(t)
                 if i == 0 { self.senden(t) } else {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.7 * Double(i)) { [weak self] in self?.senden(t) }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.7 * Double(i)) { [weak self] in
+                        MainActor.assumeIsolated {
+                            guard let s = self, let ziel, let key, s.terminals[key] === ziel else { return }
+                            s.senden(t, an: ziel)
+                        }
+                    }
                 }
             }
         }
@@ -212,7 +229,11 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
         sitzung.aktivGemeldet = { [weak projekte] id, sek in
             if let p = projekte, p.aktivSekunden[id] != sek { p.aktivSekunden[id] = sek }
         }
-        eingabe.taste = { [weak self] folge in self?.terminal?.send(txt: folge) }
+        // Strg-Folgen aus dem Tippen: kurz nach einem aufspringenden Dialog gesperrt, sonst bestätigt ein Tastendruck die Freigabe.
+        eingabe.taste = { [weak self] folge in
+            guard let s = self, Date() >= s.tastenSperreBis, s.sendenErlaubt(s.terminal) else { return }
+            s.terminal?.send(txt: folge)
+        }
         eingabe.zurueck = { [weak self] in
             guard let s = self else { return }
             // Im Detail eines Subagenten führt Pfeil links zurück zur Liste.
@@ -313,6 +334,9 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
         tastenWaechter = NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { [weak self] e in
             MainActor.assumeIsolated {
                 guard let s = self, e.window === s.fenster, s.inSession, !s.suche.offen, !s.einstellungen.offen, let t = s.terminal else { return e }
+                // Kurz nach einem automatischen Sprung aufs Terminal (Dialog erschien): Tasten vom Tippen verwerfen,
+                // sonst bestätigt ein Enter die Freigabe. Cmd-Kürzel (Kopieren) und Klicks auf die Karte bleiben möglich.
+                if Date() < s.tastenSperreBis, s.fenster.firstResponder === t, !e.modifierFlags.contains(.command) { return nil }
                 // Pfeil links, solange das eigene Feld noch fehlt: in den ersten Sekunden nach dem Öffnen oder bei leerer Eingabe Claudes.
                 // Claude öffnet sonst seine Agents-Ansicht. Die App geht stattdessen zurück zum Projekt.
                 if s.eingabeView.isHidden || s.reiter.aktiv == .terminal, s.fenster.firstResponder === t, e.keyCode == 123,
@@ -518,7 +542,7 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
             befehleStand = m
             aktiveEingabe.befehle = l
         }
-        let offen = sitzung.rueck.haken.values.filter { $0 == "an" }.count
+        let offen = sitzung.rueck.haken.filter { $0.value == "an" && sitzung.sendetext($0.key) != nil }.count
         if aktiveEingabe.panelAntworten != offen { aktiveEingabe.panelAntworten = offen }
         // Aktiv zählt nur, während dieses Fenster vorne ist und die Session zu sehen ist.
         // Nach 60 Sekunden ohne Eingabe pausiert die Zählung.
@@ -699,13 +723,18 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
 
     func hintergrund(ordner: String, fortsetzen id: String?, titel name: String, gruppe: String? = nil, name sessionName: String? = nil,
                      zeigen: Bool = true, danach: ((String) -> Void)? = nil) {
+        // Ansicht und Fokus zum Zeitpunkt des Klicks. Der Start dauert Sekunden: hat man inzwischen die Ansicht gewechselt
+        // oder tippt in einem Feld, entsteht die Session nur im Hintergrund und reißt nichts an sich.
+        let startAnsicht = ansichtStand()
+        let startTippt = fenster.firstResponder is NSText
         DispatchQueue.global(qos: .userInitiated).async {
             let neu = ClaudeAufruf.hintergrund(ordner: ordner, fortsetzen: id, name: sessionName)
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
+                    let springen = zeigen && self.ansichtStand() == startAnsicht && (startTippt || !(self.fenster.firstResponder is NSText))
                     guard let neu else {
                         // Neuer Ordner ohne Vertrauen: einmal sichtbar starten, Claudes Vertrauens-Dialog steht dann im Terminal.
-                        if ClaudeAufruf.nichtVertraut, id == nil { return self.sichtbarStarten(ordner: ordner, titel: name, name: sessionName) }
+                        if ClaudeAufruf.nichtVertraut, id == nil { return self.sichtbarStarten(ordner: ordner, titel: name, name: sessionName, zeigen: springen) }
                         return NSSound.beep()
                     }
                     // Der Name steht schon beim Start (--name): kein nachträgliches Umbenennen beim Einsortieren.
@@ -714,9 +743,9 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
                     if self.terminals[neu.voll] == nil {
                         self.starten(key: neu.voll, ordner: ordner, befehl: "attach \(self.q(neu.kurz))")
                         self.titel[neu.voll] = name
-                        if !zeigen { self.terminals[neu.voll]?.isHidden = true }
+                        if !springen { self.terminals[neu.voll]?.isHidden = true }
                     }
-                    if zeigen { self.zeigeSession(neu.voll) }
+                    if springen { self.zeigeSession(neu.voll) }
                     danach?(neu.voll)
                     App.sofortAbfragen()
                 }
@@ -724,12 +753,15 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
         }
     }
 
-    func sichtbarStarten(ordner: String, titel name: String, name sessionName: String? = nil) {
+    // Welche Ansicht gerade offen ist: Übersicht oder Session, und darin Projekt und Session.
+    func ansichtStand() -> String { "\(inSession)|\(aktuell ?? "-")|\(projekte.offen ?? "-")" }
+
+    func sichtbarStarten(ordner: String, titel name: String, name sessionName: String? = nil, zeigen: Bool = true) {
         let id = UUID().uuidString.lowercased()
         starten(key: id, ordner: ordner, befehl: ClaudeAufruf.testArgumente + "--session-id \(q(id))" + (sessionName.map { " --name \(q($0))" } ?? ""))
         if let n = sessionName { projekte.namen[id] = n }
         titel[id] = name
-        zeigeSession(id)
+        if zeigen { zeigeSession(id) } else { terminals[id]?.isHidden = true }
         App.sofortAbfragen()
     }
 
@@ -805,10 +837,13 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
     }
 
     // Claude Code kennt für den Modus nur das Weiterschalten (Shift+Tab): so oft drücken, bis der gewählte Modus gemeldet wird.
-    func modusSetzen(_ ziel: String, rest: Int) {
-        guard rest > 0, inSession, let t = terminal, sitzung.modusLesen() != ziel else { return }
+    // `key` ist die Session, für die der Wechsel gestartet wurde: wird inzwischen eine andere gezeigt, hört er auf.
+    func modusSetzen(_ ziel: String, rest: Int, key: String? = nil) {
+        guard rest > 0, inSession, let k = key ?? aktuell, aktuell == k, let t = terminals[k], sitzung.modusLesen() != ziel else { return }
         t.send(txt: "\u{1b}[Z")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.3) { [weak self] in self?.modusSetzen(ziel, rest: rest - 1) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.3) { [weak self] in
+            MainActor.assumeIsolated { self?.modusSetzen(ziel, rest: rest - 1, key: k) }
+        }
     }
 
     // MARK: Eigenes Eingabefeld
@@ -821,13 +856,29 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
     }
 
     // Text als Bracketed Paste an Claude, danach Enter. Bilder liegen schon in Claudes Eingabe (Ctrl+V beim Einfügen).
-    func senden(_ text: String, an ziel: LocalProcessTerminalView? = nil) {
-        guard let t = ziel ?? terminal else { return }
+    // Nicht, solange statt Claudes Eingabezeile ein Dialog steht: Enter bestätigte dort die Freigabe.
+    @discardableResult
+    func senden(_ text: String, an ziel: LocalProcessTerminalView? = nil) -> Bool {
+        guard let t = ziel ?? terminal, sendenErlaubt(t) else { return false }
         if !text.isEmpty {
             let paste = Fenster.puffer(t)?.bracketedPasteMode ?? true
             t.send(txt: paste ? "\u{1b}[200~" + text + "\u{1b}[201~" : text.replacingOccurrences(of: "\n", with: " "))
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { t.send(txt: "\r") }
+        // Das Terminal ist festgehalten, nicht die gerade offene Session. Enter nur, wenn dort weiter Claudes Eingabezeile steht.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let s = self, s.sendenErlaubt(t) else { return }
+                t.send(txt: "\r")
+            }
+        }
+        return true
+    }
+
+    // Claudes Eingabezeile ist da (kein Dialog). Ist der Puffer nicht lesbar, gilt Senden wie bisher als erlaubt.
+    func sendenErlaubt(_ t: LocalProcessTerminalView?) -> Bool {
+        guard let t else { return false }
+        guard let p = Fenster.puffer(t) else { return true }
+        return Fenster.eingabeZeile(p) != nil
     }
 
     // Tippen in den ersten Sekunden, bevor Claudes Eingabezeile und damit das eigene Feld da sind: Zeichen und Löschen merken wir uns.
@@ -978,7 +1029,11 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
             // Erst nach 1 Sekunde ohne Eingabezeile ausblenden: beim Neuzeichnen fehlt sie kurz, Tippen darf dann nicht ins Terminal fallen.
             let hatteFokus = eingabe.hatFokus
             eingabeView.isHidden = true
-            if hatteFokus { fenster.makeFirstResponder(t) }
+            if hatteFokus {
+                fenster.makeFirstResponder(t)
+                // Wer gerade tippt, soll mit dem nächsten Enter keine aufgesprungene Freigabe bestätigen.
+                tastenSperreBis = Date().addingTimeInterval(1.5)
+            }
         }
         // Dialog = Claudes Eingabezeile fehlt. Direkt nach dem Öffnen erst nach 4 s, sonst springt jeder Start kurz aufs Terminal.
         let istDialog = eingabeView.isHidden && (eingabeGesehen || Date().timeIntervalSince(angezeigtSeit) > 4)
@@ -1004,11 +1059,14 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
     func sessionAbgleichen() {
         guard let key = aktuell else { return }
         let t = titel[key] ?? ""
-        if let id = Sitzung.sessionFuerTitel(t), id != sitzung.sessionID {
+        // Passt der Name der aktuellen Session noch zum Titel, wird nie gewechselt (mehrere Sessions können denselben Namen tragen).
+        // Gewechselt wird nur, wenn der Titel den Namen genau EINER anderen Session trägt.
+        if Sitzung.passtZumTitel(id: sitzung.sessionID, name: sitzung.name, titel: t) { return }
+        if let id = Sitzung.sessionFuerTitel(t, aktuell: sitzung.sessionID, eigenerName: sitzung.name), id != sitzung.sessionID {
             sitzung.wechseln(zu: id)
-        } else if let id = eigeneSession(), sitzung.name.isEmpty || !t.contains(sitzung.name) {
+        } else if let id = eigeneSession() {
             sitzung.wechseln(zu: id)
-        } else if sitzung.sessionID != key, !sitzung.name.isEmpty, !t.isEmpty, !t.contains(sitzung.name) {
+        } else if sitzung.sessionID != key, !sitzung.name.isEmpty, !t.isEmpty {
             sitzung.wechseln(zu: key)
         }
     }
@@ -1034,6 +1092,8 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
     func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {}
     func processTerminated(source: TerminalView, exitCode: Int32?) {
         guard let k = key(source) else { return }
+        // Ungesendeten Prompt der Session aufheben, solange ihr Terminal noch eingetragen ist und aktuell gesetzt ist.
+        if k == aktuell { entwurfSichern() }
         source.removeFromSuperview()
         terminals[k] = nil
         titel[k] = nil
@@ -1077,7 +1137,8 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
     }
 
     func windowWillClose(_ n: Notification) {
-        if inSession { entwurfSichern() }
+        // Vor allem anderen: danach sind aktuell und Terminals nicht mehr verlässlich.
+        entwurfSichern()
         sitzungVerlassen()
         takt?.invalidate()
         fussTakt?.invalidate()
@@ -1180,6 +1241,12 @@ final class App: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ s: NSApplication) -> Bool { true }
+
+    // Cmd+Q: Entwürfe (Text und Bildpfade) aller Fenster sichern, bevor die App endet.
+    func applicationWillTerminate(_ n: Notification) {
+        for f in App.fenster { f.entwurfSichern() }
+        projekte.entwuerfeSichern()
+    }
 
     // Sessions aller Projekte holen, ohne die Oberfläche zu blockieren.
     static weak var laufend: App?

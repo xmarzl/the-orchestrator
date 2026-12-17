@@ -9,12 +9,14 @@ public struct Punkt: Identifiable, Equatable {
     public let d: [String]    // Detailzeilen
     public let optionen: [Option]      // Detailzeilen der Form „a) …“ oder „a: …“
     public let ohneOptionen: [String]  // Detailzeilen ohne die Optionen
+    public let verwaist: Bool          // Antwort zu einem Punkt, den es in der Notiz nicht mehr gibt („Punkt geändert: …“)
     public var id: String { k }
 
-    public init(k: String, t: String, d: [String]) {
+    public init(k: String, t: String, d: [String], verwaist: Bool = false) {
         self.k = k
         self.t = t
         self.d = d
+        self.verwaist = verwaist
         var o: [Option] = []
         var rest: [String] = []
         for z in d {
@@ -174,6 +176,7 @@ public struct Rueckmeldung: Codable, Equatable {
     public var haken: [String: String] = [:]      // "an" = abgehakt, "gesendet" = ging an Claude
     public var antworten: [String: String] = [:]
     public var gesendet: [String: String] = [:]   // schon gesendete Antwort eines wieder geöffneten Punkts
+    public var titel: [String: String] = [:]      // alter Text verwaister Punkte (Claude hat den Punkt umformuliert)
     public init() {}
 
     public init(from decoder: Decoder) throws {
@@ -181,6 +184,7 @@ public struct Rueckmeldung: Codable, Equatable {
         haken = try c.decodeIfPresent([String: String].self, forKey: .haken) ?? [:]
         antworten = try c.decodeIfPresent([String: String].self, forKey: .antworten) ?? [:]
         gesendet = try c.decodeIfPresent([String: String].self, forKey: .gesendet) ?? [:]
+        titel = try c.decodeIfPresent([String: String].self, forKey: .titel) ?? [:]
     }
 
     public static func lesen(_ pfad: String) -> Rueckmeldung {
@@ -196,14 +200,28 @@ public struct Rueckmeldung: Codable, Equatable {
         try? d.write(to: URL(fileURLWithPath: pfad), options: .atomic)
     }
 
-    // Einträge zu Punkten, die nicht mehr in der Notizdatei stehen, fallen weg.
+    // Einträge zu Punkten, die nicht mehr in der Notizdatei stehen, fallen weg, wenn sie schon gesendet sind.
+    // Ungesendete (abgehakt oder mit Antwort) bleiben als verwaiste Antwort erhalten: Claude hat den Punkt nur umformuliert.
     public func gestutzt(auf bloecke: [Block]) -> Rueckmeldung {
         let da = Set(bloecke.flatMap { $0.punkte.map(\.k) })
         var r = self
-        r.haken = haken.filter { da.contains($0.key) }
-        r.antworten = antworten.filter { da.contains($0.key) }
-        r.gesendet = gesendet.filter { da.contains($0.key) }
+        // Antwort ohne Haken gilt als ungesendet und abgehakt (die Brücke in Claude Code schreibt die Datei ohne Zusatzfelder neu).
+        for (k, a) in antworten where !da.contains(k) && haken[k] == nil && !a.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            r.haken[k] = "an"
+        }
+        r.haken = r.haken.filter { da.contains($0.key) || $0.value == "an" }
+        r.antworten = antworten.filter { da.contains($0.key) || r.haken[$0.key] == "an" }
+        r.gesendet = gesendet.filter { da.contains($0.key) || r.haken[$0.key] == "an" }
+        r.titel = titel.filter { !da.contains($0.key) && r.haken[$0.key] == "an" }
         return r
+    }
+
+    // Text eines verwaisten Punkts: der gemerkte Titel, sonst der Rest des Schlüssels („4:text#2“ -> „text“, nur in Kleinbuchstaben).
+    public func alterText(_ k: String) -> String {
+        if let t = titel[k], !t.isEmpty { return t }
+        var t = String(k.drop(while: { $0 != ":" }).dropFirst())
+        if let r = t.range(of: "#\\d+$", options: .regularExpression) { t.removeSubrange(r) }
+        return t
     }
 }
 

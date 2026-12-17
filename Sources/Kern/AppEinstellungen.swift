@@ -35,7 +35,7 @@ public final class AppEinstellungen: ObservableObject {
     }
 }
 
-// Zeilen der Gruppe „The Orchestrator“ im Einstellungsmenü. Unter jeder Zeile steht die Wirkung, dieselbe Zeile ist auch der Hilfetext.
+// Zeilen der Gruppe „The Orchestrator“ im Einstellungsmenü. Neben dem Titel steht ein Fragezeichen, sein Tooltip erklärt die Wirkung.
 public struct AppEinstellungenListe: View {
     @ObservedObject var a: AppEinstellungen
     public init(_ a: AppEinstellungen = .shared) { self.a = a }
@@ -58,19 +58,24 @@ public struct AppEinstellungenListe: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    // Titel mit kleinem Fragezeichen. Beim Daraufzeigen steht die ganze Erklärung im Tooltip, sonst nichts unter der Zeile.
     func zeile(_ titel: String, _ text: String, _ wert: Bool, _ setzen: @escaping (Bool) -> Void) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(titel).font(.system(size: 13, weight: .semibold))
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Text(titel).font(.system(size: 13, weight: .semibold))
+                Image(systemName: "questionmark.circle")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundColor(Farbe.leise)
+                    .contentShape(Rectangle())
+                    .help(text)
+            }
             HStack(spacing: 6) {
                 knopf("an", wert) { setzen(true) }
                 knopf("aus", !wert) { setzen(false) }
             }
-            Text(text).font(.system(size: 11)).foregroundColor(Farbe.leise)
-                .fixedSize(horizontal: false, vertical: true)
         }
         .padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .help(text)
     }
 
     // Optik wie EinstellZeile.knopf: gesetzter Wert dunkel.

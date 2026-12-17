@@ -82,7 +82,11 @@ public final class Projekte: ObservableObject {
     // (Klick, Wischen, Suche). Die Rückkehr aus einer Session markiert danach ihre Session neu (zurProjekt).
     @Published public var offen: String? = nil {
         didSet {
-            guard let pfad = offen, pfad != oldValue, let m = markiert else { return }
+            guard offen != oldValue else { return }
+            // Die Mehrfachauswahl gilt nur im Projekt, in dem sie gemacht wurde: sonst trifft „Entfernen“ im neuen Projekt
+            // auch Sessions aus dem alten.
+            if !auswahl.isEmpty { auswahl = [] }
+            guard let pfad = offen, let m = markiert else { return }
             if sessions.first(where: { $0.id == m })?.projekt != pfad { markiert = nil }
         }
     }
@@ -377,6 +381,14 @@ public final class Projekte: ObservableObject {
         ausgeblendet = Set(d.stringArray(forKey: "sessionAusgeblendet") ?? [])
         favoriten = d.stringArray(forKey: "skillFavoriten") ?? []
         entwuerfe = (d.dictionary(forKey: "promptEntwuerfe") as? [String: String]) ?? [:]
+        // Bildpfade der Entwürfe: Dateien, die es nicht mehr gibt, fallen weg. Der Zähler bleibt, damit neue Bilder keine Nummer doppelt belegen.
+        let bilderRoh = (d.dictionary(forKey: "promptEntwurfBilder") as? [String: [String: Any]]) ?? [:]
+        for (id, e) in bilderRoh where entwuerfe[id] != nil {
+            guard let zaehler = e["zaehler"] as? Int, let roh = e["pfade"] as? [String: String] else { continue }
+            var pfade: [Int: String] = [:]
+            for (nr, pfad) in roh { if let n = Int(nr), FileManager.default.fileExists(atPath: pfad) { pfade[n] = pfad } }
+            if !pfade.isEmpty { entwurfBilder[id] = (pfade: pfade, zaehler: zaehler) }
+        }
         gesehen = (d.dictionary(forKey: "sessionGesehen") as? [String: Double]) ?? [:]
         if d.double(forKey: "sessionGesehenBasis") > 0 { gesehenBasis = d.double(forKey: "sessionGesehenBasis") } else { d.set(gesehenBasis, forKey: "sessionGesehenBasis") }
     }
@@ -403,11 +415,23 @@ public final class Projekte: ObservableObject {
             entwuerfe[id] = nil
             entwurfBilder[id] = nil
         } else {
-            guard entwuerfe[id] != text || !bilder.isEmpty else { return }
+            guard entwuerfe[id] != text || (entwurfBilder[id]?.pfade ?? [:]) != bilder else { return }
             entwuerfe[id] = text
             entwurfBilder[id] = bilder.isEmpty ? nil : (bilder, zaehler)
         }
-        if speichern { UserDefaults.standard.set(entwuerfe, forKey: "promptEntwuerfe") }
+        entwuerfeSichern()
+    }
+
+    // Entwürfe samt Bildpfaden in UserDefaults ablegen. Das Fenster ruft es beim Beenden der App auf, entwurfMerken bei jeder Änderung.
+    public func entwuerfeSichern() {
+        guard speichern else { return }
+        let d = UserDefaults.standard
+        d.set(entwuerfe, forKey: "promptEntwuerfe")
+        var roh: [String: [String: Any]] = [:]
+        for (id, b) in entwurfBilder where entwuerfe[id] != nil && !b.pfade.isEmpty {
+            roh[id] = ["zaehler": b.zaehler, "pfade": Dictionary(uniqueKeysWithValues: b.pfade.map { (String($0.key), $0.value) })]
+        }
+        d.set(roh, forKey: "promptEntwurfBilder")
     }
 
     public func favoritUmschalten(_ n: String) {
@@ -810,20 +834,31 @@ public final class Projekte: ObservableObject {
                 })
             }
         }
-        let laufen = liste.filter { $0.kind == "background" }
+        // Sammelaktionen lassen arbeitende und wartende Sessions aus: sie zu beenden ist ein eigener Punkt mit eigener Zahl.
+        let ruhig = liste.filter { !$0.arbeitet && !$0.wartet }
+        let aktiv = liste.filter { $0.arbeitet || $0.wartet }
+        let laufen = ruhig.filter { $0.kind == "background" }
         if !laufen.isEmpty {
-            punkte.append(MenuePunkt("Beenden", symbol: "stop.circle") { [weak self] in
+            punkte.append(MenuePunkt("Beenden (\(laufen.count))", symbol: "stop.circle") { [weak self] in
                 for s in laufen { self?.beenden?(s) }
                 self?.auswahl = []
             })
         }
-        punkte.append(MenuePunkt("Aus der Liste entfernen", symbol: "xmark.circle", gefahr: true) { [weak self] in
-            for s in liste {
-                self?.entfernenVorbereiten(s)
-                self?.ausblenden(s.id)
-            }
-            self?.auswahl = []
-        })
+        if !ruhig.isEmpty {
+            punkte.append(MenuePunkt("Aus der Liste entfernen (\(ruhig.count))", symbol: "xmark.circle", gefahr: true) { [weak self] in
+                for s in ruhig {
+                    self?.entfernenVorbereiten(s)
+                    self?.ausblenden(s.id)
+                }
+                self?.auswahl = []
+            })
+        }
+        if !aktiv.isEmpty {
+            punkte.append(MenuePunkt("Auch arbeitende beenden (\(aktiv.count))", symbol: "stop.circle.fill", gefahr: true) { [weak self] in
+                for s in aktiv { self?.aktivBeenden(s) }
+                self?.auswahl = []
+            })
+        }
         return punkte
     }
 
@@ -863,16 +898,29 @@ public final class Projekte: ObservableObject {
                 self?.legen(s.id, inGruppe: nil, pfad: pfad)
             })
         }
+        if s.arbeitet || s.wartet {
+            // Arbeitende und wartende Sessions werden nie still gestoppt: „Beenden“ und „Aus der Liste entfernen“ fehlen,
+            // der Stopp ist ein eigener Punkt.
+            punkte.append(MenuePunkt("Auch arbeitende beenden (1)", symbol: "stop.circle.fill", gefahr: true) { [weak self] in self?.aktivBeenden(s) })
+            return punkte
+        }
         // Beenden: Hintergrund-Session anhalten, sie steht danach unter „Beendet“.
         if s.kind == "background" {
             punkte.append(MenuePunkt("Beenden", symbol: "stop.circle") { [weak self] in self?.beenden?(s) })
         }
-        // Aus der Liste entfernen: läuft sie noch, wird sie vorher beendet. Der Verlauf bleibt.
+        // Aus der Liste entfernen: ruhende Session ausblenden, ein übrig gebliebener Prozess wird vorher beendet. Der Verlauf bleibt.
         punkte.append(MenuePunkt("Aus der Liste entfernen", symbol: "xmark.circle", gefahr: true) { [weak self] in
             self?.entfernenVorbereiten(s)
             self?.ausblenden(s.id)
         })
         return punkte
+    }
+
+    // Arbeitende oder wartende Session ausdrücklich beenden. Hintergrund-Sessions wie „Beenden“ (stop und rm, bleibt die Session
+    // bestehen, blendet main.swift sie wieder ein), Vordergrund-Sessions und Chats wie bisher „Entfernen“: Prozess beenden, ausblenden.
+    func aktivBeenden(_ s: AgentSession) {
+        entfernenVorbereiten(s)
+        if s.kind != "background" { ausblenden(s.id) }
     }
 
     // Vor dem Ausblenden den Prozess beenden: Hintergrund-Sessions über `beenden`, Vordergrund-Sessions und Chats über
@@ -1637,9 +1685,19 @@ struct SessionZeile: View {
     }
 
     // Name nach Schema: in Aktiv und Resume ganz („Projekt - Ordner - Name“), im Projekt nur der Name.
+    // Reiter „Aktiv“ ganz vorne (alle Projekte): „Projekt - Ordner - Name“. Im Projekt (Aktiv, Resume): „Ordner - Name“, ohne Projekt,
+    // weil der Reiter schon das Projekt nennt. Ohne Ordner steht nur der Name. In der Projektliste selbst: nur der Name.
     var angezeigt: (vorne: String?, name: String) {
-        guard let t = p.teile(s) else { return projekt || gruppeZeigen ? (nil, p.normiert(s).voll) : (vorne, p.titel(s)) }
-        return (nil, projekt || gruppeZeigen ? p.titel(s) : t.name)
+        let t = p.teile(s)
+        if t == nil, !(projekt || gruppeZeigen) { return (vorne, p.titel(s)) }
+        let voll = t != nil ? p.titel(s) : p.normiert(s).voll
+        if projekt { return (nil, voll) }
+        guard gruppeZeigen else { return (nil, t?.name ?? voll) }
+        guard let g = SessionName.nachProjekt(voll, projekt: Projekte.name(s.projekt)) else { return (nil, voll) }
+        if g.rest.hasPrefix(SessionName.platzhalter + SessionName.trenner) {
+            return (nil, String(g.rest.dropFirst(SessionName.platzhalter.count + SessionName.trenner.count)))
+        }
+        return (nil, g.rest)
     }
 
     @ObservedObject var p: Projekte

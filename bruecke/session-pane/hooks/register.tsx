@@ -219,8 +219,8 @@ const laden = async ($: EngineInterface) => {
   const { bloecke } = lesen(inhalt)
   const h = await read($, haken)
   const a = await read($, antworten)
-  const h2 = stutzen(h, bloecke)
-  const a2 = stutzen(a, bloecke)
+  const h2 = stutzen(h, bloecke, h)
+  const a2 = stutzen(a, bloecke, h)
   if (gleich(h, h2) && gleich(a, a2)) return
   await update($, haken, () => h2)
   await update($, antworten, () => a2)
@@ -486,7 +486,8 @@ export const register: Register = on => {
     // Wer im Reiter Terminal direkt in Claude Code tippt, benutzt die App-Eingabe nicht: dann gehen offene Haken hier mit.
     const imFenster = await imLeitstand($)
     const datei = imFenster ? await json($, await bruecke($, 'rueck.json')) : null
-    const h = imFenster ? stutzen((istMap(datei?.haken) ? datei.haken : {}) as Haken, bloecke) : await read($, haken)
+    const rohHaken = (istMap(datei?.haken) ? datei.haken : {}) as Haken
+    const h = imFenster ? stutzen(rohHaken, bloecke) : await read($, haken)
     const a = imFenster ? (istMap(datei?.antworten) ? datei.antworten : {}) : await read($, antworten)
     // In der App-Sitzung nur anhängen, wenn wirklich etwas abgehakt ist (sonst kein Anhang bei jeder Nachricht).
     if (imFenster && !Object.values(h).includes('an')) return next(e)
@@ -496,9 +497,12 @@ export const register: Register = on => {
     if (!('drop' in r) && Object.values(h).includes('an')) {
       const zeile = bestaetigung(bloecke, h)
       if (zeile) $.ui.log(zeile)
-      if (imFenster) await $.fs.write(await bruecke($, 'rueck.json'), JSON.stringify({ haken: gesendet(h), antworten: a }))
-      else {
-        await update($, haken, x => gesendet(x))
+      if (imFenster) {
+        // Ungesendete verwaiste Haken (Punkt umformuliert) bleiben in der Datei stehen, die App zeigt sie als „Punkt geändert“.
+        const verwaist = Object.fromEntries(Object.entries(rohHaken).filter(([k, v]) => v === 'an' && !(k in h)))
+        await $.fs.write(await bruecke($, 'rueck.json'), JSON.stringify({ haken: { ...gesendet(h), ...verwaist }, antworten: a, titel: istMap(datei?.titel) ? datei.titel : {} }))
+      } else {
+        await update($, haken, x => gesendet(x, bloecke))
         await update($, runde, x => x + 1)
       }
     }

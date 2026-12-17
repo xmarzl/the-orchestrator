@@ -111,11 +111,29 @@ public final class Sitzung: ObservableObject {
         laden()
     }
 
-    // Session, deren Name im Fenstertitel des Terminals steht. Neueste zuerst.
-    public static func sessionFuerTitel(_ titel: String) -> String? {
+    // Name einer Session laut ihrer Lagedatei. Leer, wenn es keine Datei oder keinen Namen gibt.
+    static func lageName(_ id: String) -> String {
+        guard !id.isEmpty, let daten = FileManager.default.contents(atPath: "\(basis)/\(id).lage.json"),
+              let j = (try? JSONSerialization.jsonObject(with: daten)) as? [String: Any] else { return "" }
+        return (j["session_name"] as? String) ?? ""
+    }
+
+    // Passt die Session noch zum Fenstertitel? Ja, wenn der Titel ihren Namen enthält (eigener Name oder Name aus ihrer Lagedatei).
+    // Dann wird nie gewechselt: mehrere Sessions können denselben Namen tragen, der Titel unterscheidet sie nicht.
+    public static func passtZumTitel(id: String, name: String, titel: String) -> Bool {
+        guard !titel.isEmpty else { return false }
+        if !name.isEmpty, titel.contains(name) { return true }
+        let n = lageName(id)
+        return !n.isEmpty && titel.contains(n)
+    }
+
+    // Die eine andere Session, deren Name im Fenstertitel des Terminals steht.
+    // nil, wenn die aktuelle Session noch zum Titel passt, wenn nichts passt oder wenn mehrere Sessions passen (nicht eindeutig).
+    public static func sessionFuerTitel(_ titel: String, aktuell: String, eigenerName: String = "") -> String? {
         let fm = FileManager.default
-        guard !titel.isEmpty, let dateien = try? fm.contentsOfDirectory(atPath: basis) else { return nil }
-        var treffer: (id: String, zeit: Date, laenge: Int)? = nil
+        guard !titel.isEmpty, !passtZumTitel(id: aktuell, name: eigenerName, titel: titel),
+              let dateien = try? fm.contentsOfDirectory(atPath: basis) else { return nil }
+        var treffer: [String: Int] = [:]   // Session-ID -> Länge ihres Namens
         for d in dateien where d.hasSuffix(".lage.json") {
             let pfad = "\(basis)/\(d)"
             guard let zeit = (try? fm.attributesOfItem(atPath: pfad)[.modificationDate]) as? Date,
@@ -123,12 +141,13 @@ public final class Sitzung: ObservableObject {
                   let daten = fm.contents(atPath: pfad),
                   let j = (try? JSONSerialization.jsonObject(with: daten)) as? [String: Any],
                   let n = j["session_name"] as? String, n.count >= 3, titel.contains(n),
-                  let id = j["session_id"] as? String else { continue }
-            if treffer == nil || n.count > treffer!.laenge || (n.count == treffer!.laenge && zeit > treffer!.zeit) {
-                treffer = (id, zeit, n.count)
-            }
+                  let id = j["session_id"] as? String, id != aktuell else { continue }
+            treffer[id] = max(treffer[id] ?? 0, n.count)
         }
-        return treffer?.id
+        // Enthält der Titel mehrere Namen, gilt der längste. Tragen mehrere Sessions diesen Namen, bleibt es beim bisherigen Stand.
+        guard let laengster = treffer.values.max() else { return nil }
+        let beste = treffer.filter { $0.value == laengster }
+        return beste.count == 1 ? beste.first?.key : nil
     }
     public var notizPfad: String { "\(Sitzung.heim)/.claude/notizen/\(sessionID).md" }
     var aktivPfad: String { Sitzung.aktivDatei(id: sessionID) }
@@ -157,17 +176,28 @@ public final class Sitzung: ObservableObject {
         }
         let notizNeu = neu(notizPfad)
         let rueckNeu = neu(rueckPfad)
+        var verlorene: [String: String] = [:]   // Punkte, die in der Notiz gerade verschwunden sind: Schlüssel -> alter Text
         if notizNeu {
             let b = Bloecke.lesen((try? String(contentsOfFile: notizPfad, encoding: .utf8)) ?? "")
-            if b != bloecke { bloecke = b }
+            let alt = echteBloecke
+            if b != alt {
+                let da = Set(b.flatMap { $0.punkte.map(\.k) })
+                for p in alt.flatMap(\.punkte) where !da.contains(p.k) { verlorene[p.k] = p.t }
+                bloecke = b
+            }
             aufklappenWoNoetig()
         }
         if rueckNeu || notizNeu {
             let roh = Rueckmeldung.lesen(rueckPfad)
-            let r = roh.gestutzt(auf: bloecke)
+            // Den alten Text verschwundener Punkte merken, damit eine ungesendete Antwort ihn als „Punkt geändert: …“ zeigen kann.
+            var mitTitel = roh
+            for (k, t) in verlorene where roh.haken[k] == "an" || !(roh.antworten[k] ?? "").isEmpty { mitTitel.titel[k] = t }
+            // Gesendete verwaiste Einträge fallen weg, ungesendete bleiben (siehe Rueckmeldung.gestutzt).
+            let r = mitTitel.gestutzt(auf: echteBloecke)
             if r != rueck { rueck = r }
             if let w = wahl, rueck.haken[w] != "an" { wahl = nil }
             verwaistePlatte = r != roh
+            verwaisteEinblenden()
         } else if verwaistePlatte {
             // Verwaiste Einträge auch aus der Datei entfernen, sonst tauchen alte Haken bei einem wortgleichen neuen Punkt wieder auf.
             // Erst beim zweiten Durchlauf ohne Änderung: schreibt Claude die Notiz gerade neu, bleibt die Datei unberührt.
@@ -175,6 +205,34 @@ public final class Sitzung: ObservableObject {
             speichern()
         }
         if aktivGeladenFuer != sessionID { aktivLaden() }
+    }
+
+    // Die Blöcke aus der Notizdatei, ohne die eingeblendeten verwaisten Antworten.
+    private var echteBloecke: [Block] {
+        bloecke.map { b in
+            var x = b
+            x.punkte.removeAll { $0.verwaist }
+            return x
+        }
+    }
+
+    // Ungesendete Antworten zu Punkten, die es in der Notiz nicht mehr gibt (Claude hat den Punkt umformuliert),
+    // erscheinen als Punkt „Punkt geändert: <alter Text>“ im Block des alten Punkts. Sie gehen mit der nächsten Nachricht mit.
+    private func verwaisteEinblenden() {
+        var neu = echteBloecke
+        let da = Set(neu.flatMap { $0.punkte.map(\.k) })
+        for k in rueck.haken.filter({ $0.value == "an" }).keys.sorted() where !da.contains(k) {
+            let c = String(k.prefix(while: { $0 != ":" }))
+            let p = Punkt(k: k, t: "Punkt geändert: \(rueck.alterText(k))", d: [], verwaist: true)
+            if let i = neu.firstIndex(where: { $0.c == c }) {
+                neu[i].punkte.append(p)
+            } else if let i = neu.firstIndex(where: { $0.c == Bloecke.sonstigesCode }) {
+                neu[i].punkte.append(p)
+            } else {
+                neu.append(Block(c: Bloecke.sonstigesCode, titel: "Sonstiges", punkte: [p]))
+            }
+        }
+        if neu != bloecke { bloecke = neu }
     }
 
     private func aufklappenWoNoetig() {
@@ -282,7 +340,18 @@ public final class Sitzung: ObservableObject {
         }
     }
 
-    // Rückmeldungen aus dem Panel als JSON für die Nachricht. nil = keine abgehakten Punkte.
+    // Antworttext eines Punkts, der mit der nächsten Nachricht rausgeht. nil = nichts zu senden:
+    // Punkt nicht abgehakt, ohne eigenen Text und ohne Entscheidung (ein Knopf schreibt seinen Text in die Antwort),
+    // oder die Antwort ist unverändert schon gesendet (Nachlesen eines gesendeten Punkts).
+    public func sendetext(_ k: String) -> String? {
+        guard rueck.haken[k] == "an" else { return nil }
+        let a = (rueck.antworten[k] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if a.isEmpty { return nil }
+        if let g = rueck.gesendet[k], g.trimmingCharacters(in: .whitespacesAndNewlines) == a { return nil }
+        return a
+    }
+
+    // Rückmeldungen aus dem Panel als JSON für die Nachricht. nil = nichts zu senden.
     public func panelJSON() -> String? {
         struct Rueck {
             let block: String
@@ -291,15 +360,11 @@ public final class Sitzung: ObservableObject {
             let details: [String]?
             let antwort: String
         }
-        let ohneText: [String: String] = [
-            "4": "Bestätigt.", "1": "Ja.", "6": "Bitte jetzt prüfen und klären.",
-            "2": "Ja.", "5": "Erledigt.", "3": "Bitte jetzt erledigen.",
-        ]
         var liste: [Rueck] = []
         for b in bloecke {
-            for (i, p) in b.punkte.enumerated() where rueck.haken[p.k] == "an" {
-                let a = (rueck.antworten[p.k] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                liste.append(Rueck(block: b.titel, nr: i + 1, punkt: p.t, details: p.d.isEmpty ? nil : p.d, antwort: a.isEmpty ? (ohneText[b.c] ?? "Abgehakt.") : a))
+            for (i, p) in b.punkte.enumerated() {
+                guard let a = sendetext(p.k) else { continue }
+                liste.append(Rueck(block: b.titel, nr: i + 1, punkt: p.t, details: p.d.isEmpty ? nil : p.d, antwort: a))
             }
         }
         guard !liste.isEmpty else { return nil }
@@ -316,11 +381,16 @@ public final class Sitzung: ObservableObject {
         return "[\n" + teile.joined(separator: ",\n") + "\n]"
     }
 
-    // Nach dem Senden: abgehakte Punkte gelten als gesendet.
+    // Nach dem Senden: gesendete Punkte gelten als gesendet. Nur gelesene Punkte (ohne Text, oder unverändert schon gesendet)
+    // fallen auf den Stand davor zurück.
     public func alleGesendet() {
         for (k, v) in rueck.haken where v == "an" {
-            rueck.haken[k] = "gesendet"
-            rueck.gesendet[k] = nil
+            if sendetext(k) != nil {
+                rueck.haken[k] = "gesendet"
+                rueck.gesendet[k] = nil
+            } else {
+                zuruecknehmen(k)
+            }
         }
         wahl = nil
         speichern()
@@ -347,6 +417,10 @@ public final class Sitzung: ObservableObject {
     private func speichern() {
         guard !sessionID.isEmpty else { return } // Agents-Ansicht: keine Session, keine Datei
         try? FileManager.default.createDirectory(atPath: Sitzung.basis, withIntermediateDirectories: true)
+        // Gesendete verwaiste Einträge (nach dem Senden) fallen weg, ungesendete bleiben und werden als „Punkt geändert“ gezeigt.
+        let g = rueck.gestutzt(auf: echteBloecke)
+        if g != rueck { rueck = g }
+        verwaisteEinblenden()
         rueck.schreiben(rueckPfad)
         _ = neu(rueckPfad)
     }

@@ -131,7 +131,10 @@ public final class EingabeZustand: ObservableObject {
     public func abschicken() {
         var t = EingabeZustand.leer(text) ? "" : text.trimmingCharacters(in: .whitespacesAndNewlines)
         // Den Stand des Panels jetzt holen: panelAntworten läuft bis zu 1 s hinterher (Klick auf einen Knopf, dann Enter).
-        let json = panel?()
+        // Beginnt die Nachricht mit „/“ oder „!“ (/compact, /clear, !befehl), liest Claude keinen Anhang: nichts anhängen,
+        // nichts als gesendet markieren. Die Rückmeldungen bleiben für die nächste normale Nachricht offen.
+        let istBefehl = t.hasPrefix("/") || t.hasPrefix("!")
+        let json = istBefehl ? nil : panel?()
         if t.isEmpty, json != nil { t = "Rückmeldungen aus dem Panel." }
         guard !t.isEmpty else { return }
         if !t.isEmpty {
