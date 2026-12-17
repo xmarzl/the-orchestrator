@@ -267,6 +267,26 @@ public final class EingabeZustand: ObservableObject {
         return dateien
     }
 
+    // Leerzeichen nach einem Befehl im Vorschlag: Autofill wie Tab. Ein Vorschlag mit genau dem getippten Namen geht vor,
+    // sonst gilt der markierte. nil = ganz normales Leerzeichen (kein Befehl, keine Vorschläge).
+    public static func leerzeichenZiel(wort: String, titel: [String], wahl: Int) -> Int? {
+        guard titel.indices.contains(wahl), wort.hasPrefix("/"), titel[wahl].hasPrefix("/") else { return nil }
+        if let genau = titel.firstIndex(where: { $0.lowercased() == wort.lowercased() }) { return genau }
+        return wahl
+    }
+
+    func leerzeichenUebernimmt() -> Bool {
+        guard let f = feld, f.selectedRange().length == 0 else { return false }
+        let cursor = f.selectedRange().location
+        let von = min(ersetzVon, cursor)
+        let s = f.string as NSString
+        guard cursor <= s.length, von <= cursor else { return false }
+        let wort = s.substring(with: NSRange(location: von, length: cursor - von))
+        guard let i = EingabeZustand.leerzeichenZiel(wort: wort, titel: vorschlaege.map(\.titel), wahl: wahl) else { return false }
+        vorschlagNehmen(i)
+        return true
+    }
+
     func vorschlagNehmen(_ i: Int? = nil) {
         let n = i ?? wahl
         guard vorschlaege.indices.contains(n), let f = feld else { return }
@@ -341,6 +361,13 @@ public final class EingabeText: NSTextView {
     // Emacs-Tasten bearbeiten im Feld weiter das Feld: Strg+A/E Zeilenanfang/-ende, K Rest löschen,
     // P/N Zeile hoch/runter, F/B Zeichen vor/zurück, H/D Zeichen löschen. Alle anderen Strg-Tasten gehen als Byte an Claude.
     static let emacsImFeld: Set<String> = ["a", "e", "k", "p", "n", "f", "b", "h", "d"]
+
+    // Leerzeichen nach einem Befehl mit Vorschlägen übernimmt den Vorschlag („/ki“ + Leertaste = „/skills “).
+    override public func insertText(_ string: Any, replacementRange: NSRange) {
+        let t = (string as? String) ?? (string as? NSAttributedString)?.string
+        if t == " ", z?.leerzeichenUebernimmt() == true { return }
+        super.insertText(string, replacementRange: replacementRange)
+    }
 
     override public func keyDown(with e: NSEvent) {
         // Strg+J = neue Zeile im Feld wie Shift+Enter. Als Byte ans Terminal ließe es Claudes eigenes Eingabefeld wachsen und schöbe dieses Feld aus dem Fenster.

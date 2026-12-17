@@ -173,6 +173,7 @@ Danach fehlt nur die Anweisung für die Notizdatei: [bruecke/notizdatei-anleitun
 - Aus per Standard. Einstellungsmenü (Cmd+,), Gruppe „The Orchestrator“, Zeile „Chat-Ansicht“. `LEITSTAND_CHAT=1` schaltet sie nur für einen Lauf an.
 - Bei „an“ steht in der Kopfleiste der Umschalter Terminal | Chat. Standard je Session bleibt Terminal.
 - Chat-Liste: Text mit Markdown, Tool-Aufrufe zugeklappt, Subagenten als Karte mit ihren Zeilen darin, Hooks als eine Zeile.
+- Befehle im Eingabefeld: Tippst du `/` und einen Anfang, zeigt die App die Vorschläge. Die Leertaste übernimmt den markierten Vorschlag (Autofill wie Tab). Ein Befehl, der genau getippt ist, geht vor.
 - Eingabefeld wie im Terminal: Entwurf, Verlauf mit Pfeil hoch, Vorschläge mit `/`, Bild einfügen oder ziehen. Senden während Claude arbeitet reiht die Nachricht ein.
 - Unterbrechen mit Stopp-Knopf, Esc oder Ctrl+C.
 - Neue Session bei „an“: Plus-Knopf startet sie direkt als Chat (`--session-id`, ohne Terminal). Offene Chats stehen unter „Aktiv“ und im Projekt.

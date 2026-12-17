@@ -738,6 +738,12 @@ do {
     MitschriftDatei.schritt = altSchritt
     try? FileManager.default.removeItem(atPath: gross)
 }
+// Leertaste nach einem Befehl: Autofill des markierten Vorschlags, ein genauer Treffer geht vor, Text bleibt Text.
+let vt = ["/skills", "/skill-doctor", "/run-skill-generator"]
+precondition(EingabeZustand.leerzeichenZiel(wort: "/ski", titel: vt, wahl: 1) == 1, "Markierter Vorschlag wird übernommen")
+precondition(EingabeZustand.leerzeichenZiel(wort: "/skills", titel: vt, wahl: 1) == 0, "Genauer Treffer geht vor")
+precondition(EingabeZustand.leerzeichenZiel(wort: "hallo", titel: vt, wahl: 0) == nil && EingabeZustand.leerzeichenZiel(wort: "/ski", titel: [], wahl: 0) == nil, "Kein Befehl, kein Autofill")
+precondition(EingabeZustand.leerzeichenZiel(wort: "@datei", titel: ["@datei.txt"], wahl: 0) == nil, "Dateien (@) füllen nicht automatisch")
 // Mehrere Befehle in einer Zeile werden getrennt.
 let bek = ["ksms:finish", "ksms:kimai", "finish"]
 precondition(Befehle.trennen("/ksms:finish /ksms:kimai 5 min", bekannt: bek) == ["/ksms:finish", "/ksms:kimai 5 min"], "Zwei Befehle getrennt: \(Befehle.trennen("/ksms:finish /ksms:kimai 5 min", bekannt: bek))")
