@@ -540,8 +540,10 @@ struct AusgeblendetSchalter: View {
 // Suchleiste oben in der Kopfleiste. Klick oder Cmd+K öffnet die Suche darunter.
 public struct SuchLeiste: View {
     let oeffnen: () -> Void
+    var breite: CGFloat = 280
 
     public init(_ oeffnen: @escaping () -> Void) { self.oeffnen = oeffnen }
+    init(breite: CGFloat, _ oeffnen: @escaping () -> Void) { self.breite = breite; self.oeffnen = oeffnen }
 
     public var body: some View {
         HStack(spacing: 8) {
@@ -551,7 +553,7 @@ public struct SuchLeiste: View {
             Text("⌘K").font(.system(size: 11, weight: .bold, design: .monospaced))
         }
         .foregroundColor(Farbe.leise)
-        .padding(.horizontal, 12).frame(width: 280, height: 32)
+        .padding(.horizontal, 12).frame(width: breite, height: 32)
         .background(Farbe.karte)
         .clipShape(RoundedRectangle(cornerRadius: 9))
         .overlay(RoundedRectangle(cornerRadius: 9).stroke(Farbe.linie))

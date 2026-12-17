@@ -1062,6 +1062,7 @@ final class App: NSObject, NSApplicationDelegate {
         projekte.neueSession = { [weak self] o, name in self?.vorn?.neueSession(in: o, name: name) }
         projekte.ordnerWaehlen = { [weak self] in self?.ordnerHinzufuegen(nil) }
         projekte.sucheOeffnen = { [weak self] in self?.vorn?.suche.oeffnen() }
+        projekte.einstellungenOeffnen = { [weak self] in self?.vorn?.einstellungen.umschalten() }
         abfragen()
         abfrageTakt = Timer.scheduledTimer(withTimeInterval: 4, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.abfragen() }

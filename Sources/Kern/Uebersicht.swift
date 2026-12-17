@@ -284,6 +284,7 @@ public final class Projekte: ObservableObject {
     }
     public var ordnerWaehlen: (() -> Void)?
     public var sucheOeffnen: (() -> Void)?
+    public var einstellungenOeffnen: (() -> Void)?
 
     let speichern: Bool
 
@@ -767,6 +768,7 @@ enum Status {
 
 public struct UebersichtAnsicht: View {
     @ObservedObject var p: Projekte
+    @ObservedObject var u = UpdatePruefung.geteilt
     public init(_ p: Projekte) { self.p = p }
 
     public var body: some View {
@@ -776,6 +778,34 @@ public struct UebersichtAnsicht: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Farbe.flaeche)
         .foregroundColor(Farbe.text)
+        // Projektübersicht ganz vorne: Version, GitHub und Update-Hinweis unten mittig.
+        .overlay(alignment: .bottom) {
+            if p.offen == nil {
+                VersionZeile(u: u)
+                    .padding(.horizontal, 14).padding(.vertical, 6)
+                    .background(Farbe.flaeche.opacity(0.94))
+                    .clipShape(Capsule())
+                    .padding(.bottom, 10)
+                    .onAppear { u.starten() }
+            }
+        }
+    }
+}
+
+// Zahnrad links neben der Glühbirne: öffnet die Einstellungen.
+struct ZahnradKnopf: View {
+    let aktion: () -> Void
+    var body: some View {
+        Image(systemName: "gearshape")
+            .font(.system(size: 15, weight: .semibold))
+            .foregroundColor(Farbe.leise)
+            .frame(width: 36, height: 36)
+            .background(Farbe.karte)
+            .overlay(RoundedRectangle(cornerRadius: 10).stroke(Farbe.linie))
+            .clipShape(RoundedRectangle(cornerRadius: 10))
+            .contentShape(Rectangle())
+            .onTapGesture(perform: aktion)
+            .help("Einstellungen")
     }
 }
 
@@ -841,11 +871,15 @@ struct NavKopf: View {
                     p.ansicht = .aktiv
                     if !(p.markiert.map { m in l.contains { $0.id == m } } ?? false) { p.markiert = l.first?.id }
                 }
-                VersionZeile(u: u).padding(.leading, 6).onAppear { u.starten() }
+                // Ganz vorne: Suche gleich neben „Aktiv“, etwas breiter. Version und GitHub stehen unten mittig im Fenster.
+                SuchLeiste(breite: 380) { p.sucheOeffnen?() }.padding(.leading, 14)
+            }
+            if p.offen != nil {
+                Spacer(minLength: 12)
+                SuchLeiste { p.sucheOeffnen?() }
             }
             Spacer(minLength: 12)
-            SuchLeiste { p.sucheOeffnen?() }
-            Spacer(minLength: 12)
+            if p.offen == nil { ZahnradKnopf { p.einstellungenOeffnen?() } }
             Gluehbirne(p)
         }
         .padding(.horizontal, 24).padding(.top, 20).padding(.bottom, 16)

@@ -35,7 +35,7 @@ Danach fehlt nur die Anweisung für die Notizdatei: [bruecke/notizdatei-anleitun
 **Projekte und Sessions**
 - Start in der Projekt-Übersicht: ein Projekt je Ordner, als Karte.
 - Die Kopfleiste ist überall gleich: links Logo oder Pfeil zurück, dann Plus und die Reiter, rechts die Suchleiste und die Glühbirne.
-- Oben heißen die Reiter „Projekte“ und „Aktiv“. Daneben stehen Version, GitHub-Link und „Open Source by Marcell Dirbach“. Gibt es eine neuere `VERSION` auf GitHub, erscheint ein orangefarbener Knopf „Neue Version“, der die Projektseite öffnet. Die App fragt dafür beim Start und alle 6 Stunden `raw.githubusercontent.com` ab und sendet sonst nichts. Im Projekt heißen sie wie das Projekt, „Aktiv“ und „Resume“.
+- Oben heißen die Reiter „Projekte“ und „Aktiv“. Gleich daneben steht die Suche. Rechts oben stehen Zahnrad (Einstellungen), Glühbirne und der Bereich offener Sessions. Unten mittig im Fenster stehen Version, GitHub-Link und „Open Source by Marcell Dirbach“. Gibt es eine neuere `VERSION` auf GitHub, erscheint dort ein orangefarbener Knopf „Neue Version“, der die Projektseite öffnet. Die App fragt dafür beim Start und alle 6 Stunden `raw.githubusercontent.com` ab und sendet sonst nichts.
 - Plus oben fügt einen Ordner hinzu. Plus im Projekt startet eine neue Session oder legt eine Gruppe an.
 - Der Pfad erscheint unter dem Mauszeiger.
 - Karten per Drag and Drop anordnen.
