@@ -9,6 +9,8 @@ export const FARBCODE: Record<string, string> = {
   a: '#89fc6e', b: '#8afcfd', c: '#ec625c', d: '#ec62f8', e: '#ffff73', f: '#ffffff',
 }
 
+const SONSTIGES = '7'
+
 // Reihenfolge und Namen der 6 Blöcke.
 export const BLOECKE: { c: string; titel: string; re: RegExp }[] = [
   { c: '4', titel: 'Selbst entschieden', re: /^selbst entschieden/i },
@@ -19,13 +21,16 @@ export const BLOECKE: { c: string; titel: string; re: RegExp }[] = [
   { c: '3', titel: 'ToDo AI', re: /^(todo claude|todo ai)/i },
 ]
 
-const ohneCodes = (t: string) => t.replace(/&[0-9a-fulomr]/gi, '')
+// Farbcodes stehen nur am Zeilenanfang: ein „&“ im Text („R&D“, „Q&A“) bleibt unberührt.
+const ohneCodes = (t: string) => t.replace(/^(\s*)(?:&[0-9a-fulomr])+/i, '$1')
 // Steuerzeichen: die Engine verwirft sonst den ganzen Baum.
 export const ohneSteuer = (t: string) => t.replace(/[\u0000-\u001f\u007f-\u009f]/g, '')
 
 // Notizdatei -> 6 Blöcke in fester Reihenfolge + freier Rest.
 export const lesen = (text: string): { bloecke: Block[]; frei: string[] } => {
   const bloecke: Block[] = BLOECKE.map(b => ({ c: b.c, titel: b.titel, punkte: [] }))
+  // Punkte unter einer unbekannten Überschrift sammeln sich in „Sonstiges“ (wie in der App). Nur mit Punkten in der Liste.
+  const sonstiges: Block = { c: SONSTIGES, titel: 'Sonstiges', punkte: [] }
   const frei: string[] = []
   const gesehen = new Map<string, number>()
   let akt: Block | null = null
@@ -37,6 +42,12 @@ export const lesen = (text: string): { bloecke: Block[]; frei: string[] } => {
     if (kopf >= 0 && !t.startsWith('- ')) {
       akt = bloecke[kopf] ?? null
       punkt = null
+      continue
+    }
+    if (t.endsWith(':') && !t.startsWith('- ') && !/^\s/.test(z)) {
+      akt = sonstiges
+      punkt = null
+      frei.push(z)
       continue
     }
     if (t === '') continue
@@ -61,6 +72,7 @@ export const lesen = (text: string): { bloecke: Block[]; frei: string[] } => {
     punkt = null
     frei.push(z)
   }
+  if (sonstiges.punkte.length) bloecke.push(sonstiges)
   return { bloecke, frei }
 }
 

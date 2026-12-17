@@ -36,7 +36,9 @@ public final class EingabeZustand: ObservableObject {
     var entwurf = ""
     var ersetzVon = 0                          // Anfang des Worts, das ein Vorschlag ersetzt
     var dateien: [String] = []
-    var dateienOrdner = ""
+    var dateienOrdner = ""          // Ordner, zu dem `dateien` gehört
+    var dateienStand = Date.distantPast
+    var dateienLaeuft = false
 
     // Probeläufe haben einen eigenen Verlauf: Pfeil hoch holt sonst echte Prompts aus der laufenden App.
     static var verlaufPfad: String {
@@ -116,6 +118,16 @@ public final class EingabeZustand: ObservableObject {
         return ergebnis
     }
 
+    // Verlauf neu von der Platte lesen: er ist für alle Fenster und Sessions gemeinsam. Neuere Einträge anderer Fenster
+    // gehen so beim Speichern nicht verloren und Pfeil hoch findet sie.
+    func verlaufNeuLaden() {
+        if let d = FileManager.default.contents(atPath: EingabeZustand.verlaufPfad),
+           let v = try? JSONDecoder().decode([String].self, from: d) { verlauf = v }
+    }
+
+    // Der Entwurf der Session: bei laufender Verlaufsnavigation der gesicherte Text, nicht der gerade angezeigte Verlaufseintrag.
+    public var entwurfText: String { verlaufPos == nil ? text : entwurf }
+
     public func abschicken() {
         var t = EingabeZustand.leer(text) ? "" : text.trimmingCharacters(in: .whitespacesAndNewlines)
         // Den Stand des Panels jetzt holen: panelAntworten läuft bis zu 1 s hinterher (Klick auf einen Knopf, dann Enter).
@@ -123,6 +135,7 @@ public final class EingabeZustand: ObservableObject {
         if t.isEmpty, json != nil { t = "Rückmeldungen aus dem Panel." }
         guard !t.isEmpty else { return }
         if !t.isEmpty {
+            verlaufNeuLaden()
             verlauf.removeAll { $0 == t }
             verlauf.append(t)
             if verlauf.count > 300 { verlauf.removeFirst(verlauf.count - 300) }
@@ -141,7 +154,13 @@ public final class EingabeZustand: ObservableObject {
         verlaufPos = nil
     }
 
-    public func setzen(_ neu: String) {
+    // `ausVerlauf`: der Text kommt aus der Verlaufsnavigation (Pfeil hoch/runter). Jedes andere Setzen
+    // (Sessionwechsel, Senden) beendet die Navigation und verwirft den gesicherten Entwurf.
+    public func setzen(_ neu: String, ausVerlauf: Bool = false) {
+        if !ausVerlauf {
+            verlaufPos = nil
+            entwurf = ""
+        }
         text = neu
         if let f = feld, f.string != neu {
             f.string = neu
@@ -214,7 +233,9 @@ public final class EingabeZustand: ObservableObject {
         }
         let wort = s.substring(with: NSRange(location: anfang, length: cursor - anfang))
         var neu: [Vorschlag] = []
-        if wort.hasPrefix("/") {   // an jedem Wortanfang, nicht nur am Textanfang
+        if verlaufPos != nil {
+            // Verlaufseintrag im Feld (auch „/befehl“): keine Vorschläge, sonst hielten sie Pfeil hoch und Enter fest.
+        } else if wort.hasPrefix("/") {   // an jedem Wortanfang, nicht nur am Textanfang
             let such = wort.dropFirst().lowercased()
             // Plugin-Skills heißen „plugin:skill“: der Teil nach dem Doppelpunkt zählt wie ein Anfang („/finish“ findet „meinplugin:finish“).
             func anfang(_ n: String) -> Bool { n.lowercased().hasPrefix(such) || (n.split(separator: ":").last.map { $0.lowercased().hasPrefix(such) } ?? false) }
@@ -235,16 +256,37 @@ public final class EingabeZustand: ObservableObject {
         }
     }
 
-    // Dateien des Projektordners: per git, sonst die ersten Ebenen ohne versteckte Ordner.
+    // Dateien des Projektordners. Liefert sofort den Zwischenspeicher und holt die Liste im Hintergrund:
+    // beim ersten Mal für den Ordner und danach alle 30 Sekunden neu, damit neue Dateien erscheinen.
     func dateienLaden() -> [String] {
-        if dateienOrdner == ordner { return dateien }
-        dateienOrdner = ordner
+        let o = ordner
+        if !o.isEmpty, !dateienLaeuft, dateienOrdner != o || Date().timeIntervalSince(dateienStand) > 30 { dateienHolen(o) }
+        return dateienOrdner == o ? dateien : []
+    }
+
+    func dateienHolen(_ o: String) {
+        dateienLaeuft = true
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let liste = EingabeZustand.dateienListe(o)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.dateienLaeuft = false
+                self.dateien = liste
+                self.dateienOrdner = o
+                self.dateienStand = Date()
+                if self.text.contains("@") { self.vorschlaegeAktualisieren() }
+            }
+        }
+    }
+
+    // Per git (Umlaute unmaskiert), sonst die ersten Ebenen ohne versteckte Ordner. Läuft nie auf dem Main-Thread.
+    static func dateienListe(_ ordner: String) -> [String] {
         var liste: [String] = []
         let fm = FileManager.default
         if fm.fileExists(atPath: ordner + "/.git") {
             let p = Process()
             p.executableURL = URL(fileURLWithPath: "/usr/bin/git")
-            p.arguments = ["-C", ordner, "ls-files", "--cached", "--others", "--exclude-standard"]
+            p.arguments = ["-c", "core.quotepath=false", "-C", ordner, "ls-files", "--cached", "--others", "--exclude-standard"]
             let rohr = Pipe()
             p.standardOutput = rohr
             p.standardError = FileHandle.nullDevice
@@ -263,8 +305,7 @@ public final class EingabeZustand: ObservableObject {
                 if liste.count >= 4000 { break }
             }
         }
-        dateien = Array(liste.prefix(20000))
-        return dateien
+        return Array(liste.prefix(20000))
     }
 
     // Leerzeichen nach einem Befehl im Vorschlag: Autofill wie Tab. Ein Vorschlag mit genau dem getippten Namen geht vor,
@@ -297,11 +338,12 @@ public final class EingabeZustand: ObservableObject {
     }
 
     func verlaufZurueck() -> Bool {
+        if verlaufPos == nil { verlaufNeuLaden() }   // Einträge anderer Fenster mitnehmen
         guard !verlauf.isEmpty else { return false }
         if verlaufPos == nil { entwurf = text }
         let pos = max(0, (verlaufPos ?? verlauf.count) - 1)
         verlaufPos = pos
-        setzen(verlauf[pos])
+        setzen(verlauf[pos], ausVerlauf: true)
         return true
     }
 
@@ -309,10 +351,10 @@ public final class EingabeZustand: ObservableObject {
         guard let pos = verlaufPos else { return false }
         if pos + 1 >= verlauf.count {
             verlaufPos = nil
-            setzen(entwurf)
+            setzen(entwurf, ausVerlauf: true)
         } else {
             verlaufPos = pos + 1
-            setzen(verlauf[pos + 1])
+            setzen(verlauf[pos + 1], ausVerlauf: true)
         }
         return true
     }

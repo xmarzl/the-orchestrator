@@ -208,10 +208,25 @@ public final class Einstellungen: ObservableObject {
         g == Einstellungen.gesetzt ? gesetzteEintraege().count : Einstellungen.katalog.filter { $0.gruppe == g }.count
     }
 
-    // Esc schließt das Menü, auch wenn kein Feld den Fokus hat.
+    // Der Koordinator des Wertfelds, das gerade bearbeitet wird: bei einem Textfeld über dessen Feldeditor.
+    private static func verwerfer(_ ed: NSTextView) -> FeldVerwerfen? {
+        let ueberFeld: AnyObject? = (ed.delegate as? NSTextField)?.delegate
+        let direkt: AnyObject? = ed.delegate
+        return (ueberFeld ?? direkt) as? FeldVerwerfen
+    }
+
+    // Esc verwirft eine laufende Eingabe im Wertfeld (der halbe Wert wird nicht gespeichert). Sonst schließt es das Menü, auch wenn kein Feld den Fokus hat.
     public func taste(_ e: NSEvent) -> Bool {
         guard offen else { return false }
-        if e.keyCode == 53 { schliessen(); return true }
+        if e.keyCode == 53 {
+            if let ed = (e.window ?? feld?.window)?.firstResponder as? NSTextView,
+               let k = Einstellungen.verwerfer(ed) {
+                // Geänderter Text: nur die Eingabe verwerfen. Unverändert: Esc schließt wie sonst das Menü.
+                if MainActor.assumeIsolated({ k.verwerfen(ed) }) { return true }
+            }
+            schliessen()
+            return true
+        }
         if e.modifierFlags.contains(.command), e.charactersIgnoringModifiers == "f" { fokus(); return true }
         return false
     }
@@ -286,7 +301,7 @@ public struct EinstellungenAnsicht: View {
                     HStack(spacing: 8) {
                         Text(g).font(.system(size: 13, weight: aktiv ? .semibold : .regular)).lineLimit(1)
                         Spacer(minLength: 4)
-                        Text("\(g == AppEinstellungen.gruppe ? 1 : z.anzahl(g))").font(.system(size: 11, weight: .semibold)).foregroundColor(Farbe.leise)
+                        Text("\(g == AppEinstellungen.gruppe ? AppEinstellungen.anzahl : z.anzahl(g))").font(.system(size: 11, weight: .semibold)).foregroundColor(Farbe.leise)
                     }
                     .padding(.horizontal, 10).frame(height: 30)
                     .background(aktiv ? Farbe.karte : (z.hover == "g:" + g ? Farbe.karte.opacity(0.6) : Color.clear))
@@ -500,6 +515,10 @@ struct EinstellSuche: NSViewRepresentable {
     }
 }
 
+// Felder, die eine laufende Eingabe auf Esc zurücksetzen können.
+@MainActor
+protocol FeldVerwerfen: AnyObject { func verwerfen(_ editor: NSTextView) -> Bool }
+
 // Einzeiliges Feld: speichert bei Enter und beim Verlassen.
 struct EinstellFeld: NSViewRepresentable {
     let text: String
@@ -528,17 +547,25 @@ struct EinstellFeld: NSViewRepresentable {
     }
 
     @MainActor
-    final class Koordinator: NSObject, NSTextFieldDelegate {
+    final class Koordinator: NSObject, NSTextFieldDelegate, FeldVerwerfen {
         var fertig: (String) -> Void = { _ in }
         var stand = ""
+        // Esc: Text im Feldeditor zurück auf den gespeicherten Wert, sonst übernimmt das Feld beim Verlassen den halben Text.
+        @discardableResult
+        func verwerfen(_ editor: NSTextView) -> Bool {
+            guard editor.string != stand else { return false }
+            editor.string = stand
+            (editor.delegate as? NSTextField)?.stringValue = stand
+            editor.window?.makeFirstResponder(nil)
+            return true
+        }
         func controlTextDidEndEditing(_ n: Notification) {
             guard let t = n.object as? NSTextField, t.stringValue != stand else { return }
             fertig(t.stringValue)
         }
         func control(_ c: NSControl, textView: NSTextView, doCommandBy sel: Selector) -> Bool {
             if sel == #selector(NSResponder.cancelOperation(_:)) {
-                (c as? NSTextField)?.stringValue = stand
-                c.window?.makeFirstResponder(nil)
+                if !verwerfen(textView) { c.window?.makeFirstResponder(nil) }
                 return true
             }
             return false
@@ -584,9 +611,17 @@ struct JSONFeld: NSViewRepresentable {
     }
 
     @MainActor
-    final class Koordinator: NSObject, NSTextViewDelegate {
+    final class Koordinator: NSObject, NSTextViewDelegate, FeldVerwerfen {
         var fertig: (String) -> Void = { _ in }
         var stand = ""
+        // Esc: Text zurück auf den gespeicherten Wert, dann Fokus abgeben. Nichts wird gespeichert.
+        @discardableResult
+        func verwerfen(_ editor: NSTextView) -> Bool {
+            guard editor.string != stand else { return false }
+            editor.string = stand
+            editor.window?.makeFirstResponder(nil)
+            return true
+        }
         func textDidEndEditing(_ n: Notification) {
             guard let t = n.object as? NSTextView, t.string != stand else { return }
             fertig(t.string)

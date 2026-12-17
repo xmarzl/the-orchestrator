@@ -744,6 +744,42 @@ precondition(EingabeZustand.leerzeichenZiel(wort: "/ski", titel: vt, wahl: 1) ==
 precondition(EingabeZustand.leerzeichenZiel(wort: "/skills", titel: vt, wahl: 1) == 0, "Genauer Treffer geht vor")
 precondition(EingabeZustand.leerzeichenZiel(wort: "hallo", titel: vt, wahl: 0) == nil && EingabeZustand.leerzeichenZiel(wort: "/ski", titel: [], wahl: 0) == nil, "Kein Befehl, kein Autofill")
 precondition(EingabeZustand.leerzeichenZiel(wort: "@datei", titel: ["@datei.txt"], wahl: 0) == nil, "Dateien (@) füllen nicht automatisch")
+// Ordner: anpinnen, leere Ordner rutschen alphabetisch ans Ende, Einstellung aus = gespeicherte Reihenfolge.
+MainActor.assumeIsolated {
+    let of = "/x/ordnertest"
+    let po = Projekte(reihenfolge: [of])
+    let suite = UserDefaults(suiteName: "orchestrator-ordnertest")!
+    suite.removePersistentDomain(forName: "orchestrator-ordnertest")
+    po.einstellungen = AppEinstellungen(defaults: suite, umgebung: [:])
+    precondition(po.einstellungen.leereOrdnerUnten && !po.einstellungen.wartendeNachOben && po.einstellungen.benachrichtigungen, "Standardwerte der neuen Einstellungen")
+    po.setzen([AgentSession(id: "o1", kurz: "o1000000", name: "A", cwd: of, kind: "background", state: "done", startedAt: 1),
+               AgentSession(id: "o2", kurz: "o2000000", name: "B", cwd: of, kind: "background", state: "blocked", startedAt: 2)])
+    for n in ["P", "A", "C", "B", "Z"] {   // Reihenfolge nach dem Anlegen: Z, B, C, A, P
+        po.gruppeAnlegen(of)
+        let id = po.gruppen[of]![0].id
+        po.gruppeAendern(id, pfad: of) { $0.name = n }
+        po.benennt = nil
+    }
+    func gid(_ n: String) -> String { po.gruppen[of]!.first { $0.name == n }!.id }
+    po.legen("o1", inGruppe: gid("B"), pfad: of, umbenennen: false)
+    po.legen("o2", inGruppe: gid("C"), pfad: of, umbenennen: false)
+    po.gruppeAendern(gid("P"), pfad: of) { $0.angepinnt = true }
+    var z = po.gruppenAnzeige(in: of)
+    precondition(z.vorn.map(\.name) == ["P", "B", "C"], "Angepinnte zuerst, leere nicht: \(z.vorn.map(\.name))")
+    precondition(z.unten.map(\.name) == ["A", "Z"], "Leere Ordner alphabetisch unten: \(z.unten.map(\.name))")
+    po.einstellungen.wartendeNachOben = true
+    z = po.gruppenAnzeige(in: of)
+    precondition(z.vorn.map(\.name) == ["P", "C", "B"], "Wartende nach oben, Angepinnte bleiben vorn: \(z.vorn.map(\.name))")
+    po.einstellungen.wartendeNachOben = false
+    po.einstellungen.leereOrdnerUnten = false
+    z = po.gruppenAnzeige(in: of)
+    precondition(z.unten.isEmpty && z.vorn.map(\.name) == ["P", "Z", "B", "C", "A"], "Ohne Einstellung bleibt die gespeicherte Reihenfolge: \(z.vorn.map(\.name))")
+    // Altes JSON ohne „angepinnt“ bleibt lesbar.
+    let alt = Data(#"{"id":"g1","name":"Alt","zu":false,"sessions":["a"]}"#.utf8)
+    let ag = try? JSONDecoder().decode(Gruppe.self, from: alt)
+    precondition(ag?.name == "Alt" && ag?.angepinnt == false, "Altes Gruppen-JSON ohne angepinnt")
+    suite.removePersistentDomain(forName: "orchestrator-ordnertest")
+}
 // Mehrere Befehle in einer Zeile werden getrennt.
 let bek = ["ksms:finish", "ksms:kimai", "finish"]
 precondition(Befehle.trennen("/ksms:finish /ksms:kimai 5 min", bekannt: bek) == ["/ksms:finish", "/ksms:kimai 5 min"], "Zwei Befehle getrennt: \(Befehle.trennen("/ksms:finish /ksms:kimai 5 min", bekannt: bek))")
@@ -1067,6 +1103,7 @@ do {
     pn.gruppeAnlegen(web)
     let gb = pn.gruppen[web]![0].id
     pn.gruppeAendern(gb, pfad: web) { $0.name = "Pink" }
+    pn.benennt = nil   // Benennen beendet (Enter)
     var umbenannt: [String: String] = [:]
     pn.umbenennen = { s, n in umbenannt[s.id] = n }
     pn.legen("s1", inGruppe: ga, pfad: web)

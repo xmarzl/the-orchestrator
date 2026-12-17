@@ -2,37 +2,75 @@ import SwiftUI
 
 // Einstellungen der App selbst (nicht von Claude Code). Wert in UserDefaults, jede Änderung speichert sofort.
 // Chat-Ansicht: Standard aus. LEITSTAND_CHAT=1 schaltet sie für diesen Lauf an, ohne zu speichern.
+// Leere Ordner unten: Standard an. Wartende nach oben: Standard aus. Benachrichtigungen: Standard an (wertet ein anderes Paket aus).
 public final class AppEinstellungen: ObservableObject {
     public static let shared = AppEinstellungen()
     public static let gruppe = "The Orchestrator"
+    public static let anzahl = 4   // Zeilen der Gruppe, für die Zahl in der Seitenleiste
     static let schluessel = "chatAnsicht"
+    static let schluesselLeereOrdnerUnten = "leereOrdnerUnten"
+    static let schluesselWartendeNachOben = "wartendeNachOben"
+    static let schluesselBenachrichtigungen = "benachrichtigungen"
 
     let defaults: UserDefaults
     @Published public var chatAnsicht: Bool {
         didSet { defaults.set(chatAnsicht, forKey: AppEinstellungen.schluessel) }
     }
+    @Published public var leereOrdnerUnten: Bool {
+        didSet { defaults.set(leereOrdnerUnten, forKey: AppEinstellungen.schluesselLeereOrdnerUnten) }
+    }
+    @Published public var wartendeNachOben: Bool {
+        didSet { defaults.set(wartendeNachOben, forKey: AppEinstellungen.schluesselWartendeNachOben) }
+    }
+    @Published public var benachrichtigungen: Bool {
+        didSet { defaults.set(benachrichtigungen, forKey: AppEinstellungen.schluesselBenachrichtigungen) }
+    }
 
     public init(defaults: UserDefaults = .standard, umgebung: [String: String] = ProcessInfo.processInfo.environment) {
         self.defaults = defaults
         chatAnsicht = umgebung["LEITSTAND_CHAT"] == "1" || defaults.bool(forKey: AppEinstellungen.schluessel)
+        leereOrdnerUnten = (defaults.object(forKey: AppEinstellungen.schluesselLeereOrdnerUnten) as? Bool) ?? true
+        wartendeNachOben = defaults.bool(forKey: AppEinstellungen.schluesselWartendeNachOben)
+        benachrichtigungen = (defaults.object(forKey: AppEinstellungen.schluesselBenachrichtigungen) as? Bool) ?? true
     }
 }
 
-// Zeilen der Gruppe „The Orchestrator“ im Einstellungsmenü.
+// Zeilen der Gruppe „The Orchestrator“ im Einstellungsmenü. Unter jeder Zeile steht die Wirkung, dieselbe Zeile ist auch der Hilfetext.
 public struct AppEinstellungenListe: View {
     @ObservedObject var a: AppEinstellungen
     public init(_ a: AppEinstellungen = .shared) { self.a = a }
 
+    static let chatText = "Zeigt in der Kopfleiste zu jeder Session einen Umschalter Terminal | Chat. Im Chat läuft Claude als eigener Prozess ohne Terminal, du schreibst im Chat. Neue Sessions starten dann direkt im Chat. Aus: kein Umschalter, neue Sessions starten im Terminal."
+    static let leereText = "Ordner ohne Session rutschen ans Ende der Liste, alphabetisch. Angepinnte Ordner bleiben oben."
+    static let wartendeText = "Ordner und Sessions, in denen etwas auf deine Eingabe wartet, rutschen nach oben, sofern sie nicht angepinnt sind. Aus: Die Reihenfolge bleibt, wie du sie gelegt hast."
+    static let meldungText = "macOS meldet sich, wenn eine Session auf dich wartet oder fertig ist."
+
     public var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            zeile("Chat-Ansicht", AppEinstellungenListe.chatText, a.chatAnsicht) { a.chatAnsicht = $0 }
+            Rectangle().fill(Farbe.linie.opacity(0.6)).frame(height: 1)
+            zeile("Leere Ordner unten", AppEinstellungenListe.leereText, a.leereOrdnerUnten) { a.leereOrdnerUnten = $0 }
+            Rectangle().fill(Farbe.linie.opacity(0.6)).frame(height: 1)
+            zeile("Wartende nach oben", AppEinstellungenListe.wartendeText, a.wartendeNachOben) { a.wartendeNachOben = $0 }
+            Rectangle().fill(Farbe.linie.opacity(0.6)).frame(height: 1)
+            zeile("Benachrichtigungen", AppEinstellungenListe.meldungText, a.benachrichtigungen) { a.benachrichtigungen = $0 }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    func zeile(_ titel: String, _ text: String, _ wert: Bool, _ setzen: @escaping (Bool) -> Void) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("Chat-Ansicht").font(.system(size: 13, weight: .semibold))
+            Text(titel).font(.system(size: 13, weight: .semibold))
             HStack(spacing: 6) {
-                knopf("an", a.chatAnsicht) { a.chatAnsicht = true }
-                knopf("aus", !a.chatAnsicht) { a.chatAnsicht = false }
+                knopf("an", wert) { setzen(true) }
+                knopf("aus", !wert) { setzen(false) }
             }
+            Text(text).font(.system(size: 11)).foregroundColor(Farbe.leise)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .help(text)
     }
 
     // Optik wie EinstellZeile.knopf: gesetzter Wert dunkel.

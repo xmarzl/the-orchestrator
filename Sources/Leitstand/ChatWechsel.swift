@@ -100,7 +100,7 @@ extension Fenster {
     func chatNeu(ordner o: String, gruppe: String?, name: String?) {
         let id = UUID().uuidString.lowercased()
         let anzeige = name ?? Projekte.name(o)
-        if let g = gruppe { projekte.legen(id, inGruppe: g, pfad: o) }
+        if let g = gruppe { projekte.legen(id, inGruppe: g, pfad: o, umbenennen: false) }
         if let n = name { projekte.namen[id] = n }
         chatAnlegen(key: id, ordner: o, name: anzeige, resume: nil, zusatz: ["--session-id", id] + (name.map { ["--name", $0] } ?? []))
         zeigeSession(id)

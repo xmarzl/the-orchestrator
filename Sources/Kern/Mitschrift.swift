@@ -66,7 +66,14 @@ public struct MitschriftLeser {
     public init(nebenlinie: Bool = false) { self.nebenlinie = nebenlinie }
 
     // Text, den Claude gerade schreibt, solange die Runde läuft.
-    public var zwischen: String? { laeuft ? offen?.text : nil }
+    // Fehlt ein offener Text (er wurde mit dem letzten Werkzeugergebnis eingeklappt), gilt der zuletzt eingeklappte Zwischentext
+    // der Runde: so bleibt er sichtbar, solange ein langer Befehl ohne neuen Text läuft.
+    public var zwischen: String? {
+        guard laeuft else { return nil }
+        if let o = offen { return o.text }
+        if let l = chat.last, !l.vonNutzer, l.zwischen { return l.text }
+        return nil
+    }
     public var offeneBefehle: Int { befehle.filter { $0.ergebnis == nil }.count }
 
     // Neue Bytes. Eine unvollständige letzte Zeile wartet auf den Rest.
@@ -145,7 +152,7 @@ public struct MitschriftLeser {
         if (j["isMeta"] as? Bool) == true || (j["isCompactSummary"] as? Bool) == true || (j["isVisibleInTranscriptOnly"] as? Bool) == true { return }
         let t = roh.trimmingCharacters(in: .whitespacesAndNewlines)
         // Abbruch durch den Nutzer und Ausgaben lokaler Befehle (/model …) beenden die Runde.
-        if t.hasPrefix("[Request interrupted") || t.hasPrefix("<local-command-stdout>") || t.hasPrefix("<bash-stdout>") {
+        if t.hasPrefix("[Request interrupted") || t.hasPrefix("<local-command-stdout>") || t.hasPrefix("<bash-stdout>") || t.hasPrefix("<bash-stderr>") {
             rundeEnde()
             return
         }
@@ -155,7 +162,10 @@ public struct MitschriftLeser {
 
     mutating func nachricht(_ t: String, _ zeit: Date?, neueRunde: Bool, runde: Bool = true) {
         if auftrag == nil { auftrag = t }
-        if let l = chat.last, l.vonNutzer, l.text == t { return }
+        // Dieselbe Nachricht gleich noch einmal (doppelt geschriebene Zeile): nur eine zeigen. Eine zweite gleiche Nachricht
+        // („weiter“ nach „weiter“) bleibt, sobald Claude dazwischen geantwortet hat oder die Zeiten auseinanderliegen.
+        if let l = chat.last, l.vonNutzer, l.text == t, offen == nil,
+           l.zeit.flatMap({ a in zeit.map { abs($0.timeIntervalSince(a)) < 2 } }) ?? true { return }
         // Neue Runde ohne Rundenende davor (Abbruch, beendeter Prozess): letzte Antwort trotzdem zeigen.
         if neueRunde, offen != nil { rundeEnde() } else if offen != nil { antwortFesthalten(zwischen: true) }
         chat.append(ChatEintrag(id: neu(), vonNutzer: true, text: t, zeit: zeit))
@@ -400,6 +410,8 @@ public final class Mitschrift: ObservableObject {
     @Published public private(set) var ausstehend: [Ausstehend] = []
     // Arbeitszeile aus dem Terminal („Pollinating… (1m 54s)“), solange Claude dort arbeitet. Das Fenster setzt sie.
     @Published public var terminalStatus: String? = nil
+    // Die Session hat keinen Prozess (beendet): der Chat zeigt dann nie „arbeitet“, auch wenn der Verlauf mitten in einer Runde endet.
+    @Published public var beendet = false
     var vormerkZaehler = 0
     @Published public var agentOffen: String? = nil   // Subagent in der Detailansicht
 
@@ -447,6 +459,7 @@ public final class Mitschrift: ObservableObject {
             generation += 1
             sitzungID = sessionID
             chat = []; log = []; befehle = []; laeuft = false; zwischen = nil; agents = []; agentOffen = nil; abMitte = false; laedtAeltere = false
+            terminalStatus = nil; beendet = false
         }
         guard !sessionID.isEmpty, !beschaeftigt else { return }
         beschaeftigt = true
@@ -501,7 +514,10 @@ public final class Mitschrift: ObservableObject {
         // Platzhalter für eingefügte Bilder („[Image #10]“, „[Bild 1]“) stehen mal im gesendeten Text, mal nicht im Verlauf.
         let ohnePlatz = PanelAnhang.trennen(t).text.replacingOccurrences(of: #"\[(Image|Bild) ?#?\d+\]"#, with: "", options: .regularExpression)
         let ohne = BildPfade.ohnePfade(ohnePlatz)
-        return String(ohne.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ").lowercased().prefix(60))
+        var k = ohne.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ").lowercased()
+        // Shell-Befehl: gesendet als „!ls“, im Verlauf als „! ls“ (aus <bash-input>): gleicher Schlüssel.
+        if k.hasPrefix("!") { k = "!" + String(k.dropFirst().drop(while: { $0 == " " })) }
+        return String(k.prefix(60))
     }
 
     static func gleich(_ a: String, _ b: String) -> Bool {
@@ -682,8 +698,21 @@ public final class Mitschrift: ObservableObject {
             return args.isEmpty ? name : name + " " + args
         }
         if t.hasPrefix("<bash-input>") { return marke(t, "bash-input").map { "! " + $0 } }
-        if t.hasPrefix("<") || t.hasPrefix("[Request interrupted") || t.hasPrefix("Caveat:") { return nil }
+        if istSystemMarke(t) || t.hasPrefix("[Request interrupted") || t.hasPrefix("Caveat:") { return nil }
         return t
+    }
+
+    // Marken, mit denen Claude Code Systemtext in die Nutzerzeilen schreibt. Andere Nachrichten, die mit „<“ beginnen
+    // („<div> prüfen“, „<3“), sind Text des Nutzers.
+    static let systemMarken: Set<String> = [
+        "system-reminder", "task-notification", "cross-session-message", "fork-boilerplate", "agent-message", "teammate-message",
+        "user-prompt-submit-hook",
+    ]
+
+    static func istSystemMarke(_ t: String) -> Bool {
+        guard t.hasPrefix("<") else { return false }
+        let name = t.dropFirst().prefix { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" || $0 == ":" }.lowercased()
+        return systemMarken.contains(name) || name.hasPrefix("local-command-") || name.hasPrefix("bash-") || name.hasPrefix("command-") || name.hasPrefix("ide_")
     }
 
     static func marke(_ t: String, _ name: String) -> String? {

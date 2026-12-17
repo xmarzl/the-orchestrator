@@ -86,6 +86,7 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
     var inhaltUnten: [NSLayoutConstraint] = []   // Liste endet [über dem Eingabefeld, am Fensterrand]
     var eingabeGesehen = false
     var angezeigtSeit = Date()
+    var vorabText = ""   // Getipptes, bevor das eigene Eingabefeld da ist: es kommt ins Feld, sobald es erscheint
     // Claudes Rückfragen (Freigabe, Auswahlfrage, Plan) als Karte über dem Eingabefeld.
     let rueckfrage = RueckfrageZustand()
     var karte: NSView!
@@ -319,6 +320,8 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
                     s.eingabe.zurueck?()
                     return nil
                 }
+                // Direkt nach dem Öffnen fehlt das eigene Feld noch: Zeichen gehen an die App, nicht in Claudes eigene Zeile.
+                if s.eingabeView.isHidden, s.reiter.aktiv != .terminal, s.fenster.firstResponder === t, s.vorabAbfangen(e) { return nil }
                 guard !s.eingabeView.isHidden, s.reiter.aktiv != .terminal else { return e }   // Reiter Terminal: reines Terminal ohne eigenes Feld
                 // Ebenso, wenn in einer Liste der Reiter markiert wurde: Zeichen gehen ins Eingabefeld, Cmd-Kürzel (Kopieren) bleiben.
                 let inListe = s.reiter.aktiv != .terminal && ((s.fenster.firstResponder as? NSView)?.isDescendant(of: s.reiterInhalt) ?? false)
@@ -640,7 +643,7 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
     func entwurfSichern() {
         guard let k = aktuell, terminals[k] != nil || chats[k] != nil else { return }
         let b = aktiveEingabe.bildZustand
-        projekte.entwurfMerken(k, text: aktiveEingabe.text, bilder: b.pfade, zaehler: b.zaehler)
+        projekte.entwurfMerken(k, text: aktiveEingabe.entwurfText, bilder: b.pfade, zaehler: b.zaehler)
     }
 
     func zeigeSession(_ key: String) {
@@ -658,6 +661,7 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
         reiter.zuruecksetzen()
         dialogZ.zeigen(nil)
         eingabeGesehen = false
+        vorabText = ""
         angezeigtSeit = Date()
         mitschrift.laden(sessionID: sitzung.sessionID, ordner: ordner[key] ?? "")
         eingabe.ordner = ordner[key] ?? NSHomeDirectory()
@@ -675,7 +679,8 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
     func oeffnen(_ s: AgentSession) {
         if terminals[s.id] != nil || chats[s.id] != nil { return zeigeSession(s.id) }
         if s.kind == "beendet" {
-            // Beendete Session im Hintergrund fortsetzen (gleiche ID), dann anhängen.
+            // Beendete Session im Hintergrund fortsetzen (gleiche ID), dann anhängen. Eine ausgeblendete Session wird wieder sichtbar.
+            projekte.einblenden(s.id)
             hintergrund(ordner: s.cwd, fortsetzen: s.id, titel: s.name)
             return
         }
@@ -700,10 +705,11 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
                 MainActor.assumeIsolated {
                     guard let neu else {
                         // Neuer Ordner ohne Vertrauen: einmal sichtbar starten, Claudes Vertrauens-Dialog steht dann im Terminal.
-                        if ClaudeAufruf.nichtVertraut, id == nil { return self.sichtbarStarten(ordner: ordner, titel: name) }
+                        if ClaudeAufruf.nichtVertraut, id == nil { return self.sichtbarStarten(ordner: ordner, titel: name, name: sessionName) }
                         return NSSound.beep()
                     }
-                    if let g = gruppe { self.projekte.legen(neu.voll, inGruppe: g, pfad: ordner) }
+                    // Der Name steht schon beim Start (--name): kein nachträgliches Umbenennen beim Einsortieren.
+                    if let g = gruppe { self.projekte.legen(neu.voll, inGruppe: g, pfad: ordner, umbenennen: false) }
                     if let n = sessionName { self.projekte.namen[neu.voll] = n }
                     if self.terminals[neu.voll] == nil {
                         self.starten(key: neu.voll, ordner: ordner, befehl: "attach \(self.q(neu.kurz))")
@@ -718,9 +724,10 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
         }
     }
 
-    func sichtbarStarten(ordner: String, titel name: String) {
+    func sichtbarStarten(ordner: String, titel name: String, name sessionName: String? = nil) {
         let id = UUID().uuidString.lowercased()
-        starten(key: id, ordner: ordner, befehl: ClaudeAufruf.testArgumente + "--session-id \(q(id))")
+        starten(key: id, ordner: ordner, befehl: ClaudeAufruf.testArgumente + "--session-id \(q(id))" + (sessionName.map { " --name \(q($0))" } ?? ""))
+        if let n = sessionName { projekte.namen[id] = n }
         titel[id] = name
         zeigeSession(id)
         App.sofortAbfragen()
@@ -776,12 +783,25 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
         if chatAktion(art, wert) { return }
         switch art {
         case "uebersicht": zurProjekt()
+        case "neuesession": neueSessionBenennen()
         case "modell": sitzung.befehl("model", wert)
         case "effort": sitzung.befehl("effort", wert)
         case "modus": modusSetzen(wert, rest: 8)
         default: break
         }
-        if art != "uebersicht", let t = terminal { fenster.makeFirstResponder(t) }
+        if art != "uebersicht", art != "neuesession", let t = terminal { fenster.makeFirstResponder(t) }
+    }
+
+    // Grünes Plus der Kopfleiste: in die Projektansicht des Ordners der offenen Session springen und dort den Namen abfragen.
+    // Die Session entsteht erst mit Enter (Projekte.entwurfFertig). Ordner ohne eigene Karte bekommen eine, sonst gäbe es keine Zeile.
+    func neueSessionBenennen() {
+        guard let k = aktuell, let o = ordner[k] else { return NSSound.beep() }
+        let pfad = AgentSession.projekt(von: o)
+        projekte.hinzufuegen(pfad)
+        zurProjekt()
+        projekte.ansicht = .projekte
+        projekte.offen = pfad
+        projekte.entwurfBeginnen(pfad, gruppe: nil)
     }
 
     // Claude Code kennt für den Modus nur das Weiterschalten (Shift+Tab): so oft drücken, bis der gewählte Modus gemeldet wird.
@@ -810,6 +830,23 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { t.send(txt: "\r") }
     }
 
+    // Tippen in den ersten Sekunden, bevor Claudes Eingabezeile und damit das eigene Feld da sind: Zeichen und Löschen merken wir uns.
+    // Nicht bei Dialogen (Vertrauensfrage, Auswahl) und nicht, wenn das Feld schon einmal da war: dort braucht Claude die Tasten.
+    func vorabAbfangen(_ e: NSEvent) -> Bool {
+        guard !eingabeGesehen, dialogKarte.isHidden, Date().timeIntervalSince(angezeigtSeit) < 6,
+              e.modifierFlags.intersection([.command, .control, .option]).isEmpty,
+              let t = terminal, let p = Fenster.puffer(t) else { return false }
+        let z = Fenster.zeilen(p)
+        guard TerminalDialog.lesen(z) == nil, !Fenster.agentsAnsicht(z) else { return false }
+        if e.keyCode == 51 {
+            if !vorabText.isEmpty { vorabText.removeLast() }
+            return true
+        }
+        guard Fenster.istZeichen(e), let c = e.characters else { return false }
+        vorabText += c
+        return true
+    }
+
     func pfeilLinksAbfangen(_ t: LocalProcessTerminalView) -> Bool {
         guard let p = Fenster.puffer(t), !Fenster.agentsAnsicht(p) else { return false }
         if Fenster.leererPrompt(p) { return true }
@@ -826,33 +863,41 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
     // Claudes Eingabezeile: zwei waagrechte Linien, dazwischen eine Zeile mit „❯“ (keine nummerierte Auswahl).
     // Gibt die Zeile der oberen Linie zurück. nil = gerade ein Dialog (Freigabe, Frage, Auswahl): dann bleibt das Terminal bedienbar.
     // Claudes Agents-Ansicht im Terminal (Liste aller Hintergrund-Sessions). Sie hat eine eigene ❯-Zeile, ist aber keine Eingabe.
-    static func agentsAnsicht(_ p: Terminal) -> Bool {
-        for r in max(0, p.rows - 6)..<p.rows {
-            let z = p.getLine(row: r)?.translateToString(trimRight: true) ?? ""
+    // Die Prüfungen rechnen auf einer Kopie der Zeilen (`zeilen`), die unter terminalLock entsteht: SwiftTerms Lesethread ändert den Puffer parallel.
+    static func agentsAnsicht(_ p: Terminal) -> Bool { agentsAnsicht(zeilen(p)) }
+
+    static func agentsAnsicht(_ zeilen: [String]) -> Bool {
+        for r in max(0, zeilen.count - 6)..<zeilen.count {
+            let z = zeilen[r]
             if z.contains("describe a task for a new session") || (z.contains("enter to return") && z.contains("space to reply")) { return true }
         }
         return false
     }
 
     // Claudes Eingabezeile ist da und leer. Pfeil links öffnet dann Claudes Agents-Ansicht.
-    static func leererPrompt(_ p: Terminal) -> Bool {
-        guard let r = eingabeZeile(p) else { return false }
-        let z = (p.getLine(row: r + 1)?.translateToString(trimRight: true) ?? "").trimmingCharacters(in: .whitespaces)
+    static func leererPrompt(_ p: Terminal) -> Bool { leererPrompt(zeilen(p)) }
+
+    static func leererPrompt(_ zeilen: [String]) -> Bool {
+        guard let r = eingabeZeile(zeilen) else { return false }
+        let z = (r + 1 < zeilen.count ? zeilen[r + 1] : "").trimmingCharacters(in: .whitespaces)
         return z == "❯" || z == ">"
     }
 
-    static func eingabeZeile(_ p: Terminal) -> Int? {
+    static func eingabeZeile(_ p: Terminal) -> Int? { eingabeZeile(zeilen(p)) }
+
+    static func eingabeZeile(_ zeilen: [String]) -> Int? {
+        let n = zeilen.count
         var raender: [Int] = []
-        var r = p.rows - 1
-        while r >= max(0, p.rows - 30) {
-            if istRand(p.getLine(row: r)?.translateToString(trimRight: true) ?? "") {
+        var r = n - 1
+        while r >= max(0, n - 30) {
+            if istRand(zeilen[r]) {
                 raender.append(r)
                 if raender.count == 2 { break }
             }
             r -= 1
         }
-        guard raender.count == 2, raender[0] - raender[1] >= 2, !agentsAnsicht(p) else { return nil }
-        let zeile = (p.getLine(row: raender[1] + 1)?.translateToString(trimRight: true) ?? "").trimmingCharacters(in: .whitespaces)
+        guard raender.count == 2, raender[0] - raender[1] >= 2, !agentsAnsicht(zeilen) else { return nil }
+        let zeile = (raender[1] + 1 < n ? zeilen[raender[1] + 1] : "").trimmingCharacters(in: .whitespaces)
         guard zeile.hasPrefix("❯") || zeile.hasPrefix(">") else { return nil }
         let rest = zeile.dropFirst().trimmingCharacters(in: .whitespaces)
         if rest.range(of: "^\\d+\\.", options: .regularExpression) != nil { return nil }
@@ -861,8 +906,11 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
 
     // MARK: Zeile unter der Eingabe abdecken
 
+    // Alle sichtbaren Zeilen gebündelt unter der Sperre lesen (eine Sperre je Aufruf, nie verschachtelt).
     static func zeilen(_ p: Terminal) -> [String] {
-        (0..<p.rows).map { p.getLine(row: $0)?.translateToString(trimRight: true) ?? "" }
+        p.terminalLock.withLock {
+            (0..<p.rows).map { p.getLine(row: $0)?.translateToString(trimRight: true) ?? "" }
+        }
     }
 
     static func puffer(_ t: LocalProcessTerminalView) -> Terminal? {
@@ -896,17 +944,23 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
     }
 
     func fussPruefen() {
-        guard inSession, let t = terminal, let p = Fenster.puffer(t), p.rows > 2 else {
+        // Der Puffer wird einmal gebündelt unter der Sperre kopiert, alle Prüfungen darunter rechnen auf der Kopie.
+        let z: [String] = inSession ? (terminal.flatMap { Fenster.puffer($0) }.map { Fenster.zeilen($0) } ?? []) : []
+        // Ohne Prozess (beendete Session): der Chat zeigt kein „arbeitet“ und keine alte Terminal-Arbeitszeile.
+        let ohneProzess = inSession && terminal == nil
+        if mitschrift.beendet != ohneProzess { mitschrift.beendet = ohneProzess }
+        if ohneProzess, mitschrift.terminalStatus != nil { mitschrift.terminalStatus = nil }
+        guard inSession, let t = terminal, z.count > 2 else {
             if !fussDecke.isHidden { fussDecke.isHidden = true }
             if !eingabeView.isHidden { eingabeView.isHidden = true }
             return
         }
         // Arbeitet Claude, zeigt der Chat dieselbe Zeile wie das Terminal.
-        let arbeit = TerminalStatus.arbeitsZeile(Fenster.zeilen(p))
+        let arbeit = TerminalStatus.arbeitsZeile(z)
         if mitschrift.terminalStatus != arbeit { mitschrift.terminalStatus = arbeit }
         // Eigenes Eingabefeld über Claudes Eingabebereich legen, solange es den gibt.
         let zh = Fenster.zeilenHoehe(t.font)
-        if let oben = Fenster.eingabeZeile(p) {
+        if let oben = Fenster.eingabeZeile(z) {
             fehltSeit = 0
             eingabeGesehen = true
             // Genau ab Claudes oberem Rand. Ein Zuschlag schnitt die Zeile darüber an (Hinweise wie „Auto-update failed“).
@@ -918,8 +972,9 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
             if eingabeView.isHidden {
                 eingabeView.isHidden = false
                 if reiter.aktiv != .terminal, fenster.firstResponder === t || fenster.firstResponder === fenster { eingabe.fokus() }
+                if !vorabText.isEmpty, reiter.aktiv != .terminal { eingabe.textWeiter(vorabText); vorabText = "" }
             }
-        } else if !eingabeView.isHidden, Fenster.agentsAnsicht(p) || fehltNochmal() >= 4 {
+        } else if !eingabeView.isHidden, Fenster.agentsAnsicht(z) || fehltNochmal() >= 4 {
             // Erst nach 1 Sekunde ohne Eingabezeile ausblenden: beim Neuzeichnen fehlt sie kurz, Tippen darf dann nicht ins Terminal fallen.
             let hatteFokus = eingabe.hatFokus
             eingabeView.isHidden = true
@@ -928,16 +983,16 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
         // Dialog = Claudes Eingabezeile fehlt. Direkt nach dem Öffnen erst nach 4 s, sonst springt jeder Start kurz aufs Terminal.
         let istDialog = eingabeView.isHidden && (eingabeGesehen || Date().timeIntervalSince(angezeigtSeit) > 4)
         // Auswahldialog lesbar: eigene Karte, kein Sprung ins Terminal. Sonst wie bisher aufs Terminal.
-        dialogZ.zeigen(istDialog && reiter.aktiv != .terminal && rueckfrage.frage == nil && !Fenster.agentsAnsicht(p) ? TerminalDialog.lesen(Fenster.zeilen(p)) : nil)
+        dialogZ.zeigen(istDialog && reiter.aktiv != .terminal && rueckfrage.frage == nil && !Fenster.agentsAnsicht(z) ? TerminalDialog.lesen(z) : nil)
         reiter.dialogSetzen(istDialog && dialogZ.dialog == nil)
         anordnen()
-        let zeile = p.getLine(row: p.rows - 1)?.translateToString(trimRight: true) ?? ""
+        let zeile = z.last ?? ""
         let decken = false && Fenster.istModusZeile(zeile)   // Reines Terminal: Claudes Modus-Zeile bleibt sichtbar
         if decken {
             // Die Zeilen stehen von oben: die letzte beginnt bei (Zeilen − 1) × Zeilenhöhe. Alles darunter abdecken.
             let hoehe = t.bounds.height
-            let zh = min(max(Fenster.zeilenHoehe(t.font), hoehe / CGFloat(p.rows + 1)), hoehe / CGFloat(p.rows))
-            let h = ceil(hoehe - CGFloat(p.rows - 1) * zh) + 3
+            let zh = min(max(Fenster.zeilenHoehe(t.font), hoehe / CGFloat(z.count + 1)), hoehe / CGFloat(z.count))
+            let h = ceil(hoehe - CGFloat(z.count - 1) * zh) + 3
             if abs(fussHoehe.constant - h) > 0.5 { fussHoehe.constant = h }
         }
         if fussDecke.isHidden == decken { fussDecke.isHidden = !decken }
@@ -987,6 +1042,30 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
             sitzung.markeEntfernen()
             zeigeUebersicht()
         }
+    }
+
+    // Session dieses Fensters wirklich beenden: Terminalprozess beenden oder Chat schließen. Liefert false, wenn sie hier nicht läuft.
+    @discardableResult
+    func vordergrundBeenden(_ id: String) -> Bool {
+        let terminal = terminals[id], modell = chats[id]
+        guard terminal != nil || modell != nil else { return false }
+        if aktuell == id {
+            aktuell = nil
+            sitzung.markeEntfernen()
+            zeigeUebersicht()
+        }
+        titel[id] = nil
+        if let t = terminal {
+            terminals[id] = nil   // so springt processTerminated nicht ein zweites Mal in die Übersicht
+            t.removeFromSuperview()
+            t.terminate()
+        }
+        if let m = modell {
+            m.ende = nil
+            chatEntfernen(id)
+            m.schliessen(frist: 1)
+        }
+        return true
     }
 
     // MARK: Fenster
@@ -1043,16 +1122,36 @@ final class App: NSObject, NSApplicationDelegate {
         projekte.neueSessionInGruppe = { [weak self] o, g, name in self?.vorn?.neueSession(in: o, gruppe: g, name: name) }
         projekte.skillStarten = { [weak self] s, name in self?.vorn?.skillStarten(s, name) }
         // Beenden: Hintergrund-Session anhalten und aus Claudes Liste nehmen. Ein offenes Fenster dazu schließt sich von selbst.
-        projekte.beenden = { s in
+        projekte.beenden = { [weak self] s in
             DispatchQueue.global(qos: .userInitiated).async {
                 _ = ClaudeAufruf.ausfuehren(["stop", s.kurz])
                 _ = ClaudeAufruf.ausfuehren(["rm", s.kurz])
-                DispatchQueue.main.async { App.sofortAbfragen() }
+                // Ergebnis prüfen: `claude rm` behält die Session zum Beispiel bei ungesicherten Änderungen im Worktree.
+                // Steht sie danach noch in Claudes Liste, ist das Beenden gescheitert und sie bleibt sichtbar.
+                let daten = ClaudeAufruf.ausfuehren(["agents", "--json", "--all"])
+                let gueltig = daten.firstIndex(of: UInt8(ascii: "[")).map { (try? JSONSerialization.jsonObject(with: daten[$0...])) is [Any] } ?? false
+                let bleibt = gueltig ? AgentSession.lesen(daten).contains { $0.id == s.id } : true
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        if bleibt { self?.projekte.einblenden(s.id); NSSound.beep() }
+                        App.sofortAbfragen()
+                    }
+                }
             }
         }
-        // Laufende Session: /rename über den Mod. Beendete: Namenseintrag im Verlauf.
+        // Vordergrund-Sessions (Terminal) und Chats: den Prozess im Fenster wirklich beenden, nicht nur ausblenden.
+        projekte.vordergrundBeenden = { s in
+            for f in App.fenster where f.vordergrundBeenden(s.id) { break }
+            App.sofortAbfragen()
+        }
+        // Laufende (arbeitende oder wartende) Session: /rename über den Mod, der die Datei dort abholt.
+        // Ruhende und beendete Sessions holen nichts ab: Namenseintrag direkt im Verlauf.
         projekte.umbenennen = { s, name in
-            if s.beendet { _ = Verlauf.umbenennen(id: s.id, cwd: s.cwd, name: name) } else { Sitzung.befehlSchreiben(sessionID: s.id, "rename", name) }
+            if s.beendet || !(s.arbeitet || s.wartet) {
+                if !Verlauf.umbenennen(id: s.id, cwd: s.cwd, name: name) { NSSound.beep() }
+            } else {
+                Sitzung.befehlSchreiben(sessionID: s.id, "rename", name)
+            }
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) { App.sofortAbfragen() }
         }
         projekte.neueSession = { [weak self] o, name in self?.vorn?.neueSession(in: o, name: name) }
@@ -1095,8 +1194,10 @@ final class App: NSObject, NSApplicationDelegate {
         DispatchQueue.global(qos: .utility).async {
             Rueckfrage.lebenszeichen()
             let daten = ClaudeAufruf.ausfuehren(["agents", "--json", "--all"])
+            // Gültig ist die Antwort nur als JSON-Liste (auch leer). Fehler oder leere Ausgabe wegen Fehler lassen die Liste stehen.
+            let gueltig = daten.firstIndex(of: UInt8(ascii: "[")).map { (try? JSONSerialization.jsonObject(with: daten[$0...])) is [Any] } ?? false
             let liste = Rueckfrage.wartend(AgentSession.lesen(daten))
-            let ende = liste.isEmpty ? [] : Verlauf.beendet(projekte: ordner, laufend: Set(liste.map(\.id)))
+            let ende = gueltig ? Verlauf.beendet(projekte: ordner, laufend: Set(liste.map(\.id))) : []
             let zusatz = SessionZusatz.lesen(liste + ende)
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
@@ -1104,8 +1205,9 @@ final class App: NSObject, NSApplicationDelegate {
                     // Chats laufen als eigener Prozess, `claude agents` kennt sie nicht: sie kommen aus dem Fenster dazu.
                     let chatListe = App.fenster.flatMap { $0.chatSessions() }
                     let chatIds = Set(chatListe.map(\.id))
-                    if !liste.isEmpty || !chatListe.isEmpty {
+                    if gueltig {
                         self.projekte.setzen(liste.filter { !chatIds.contains($0.id) } + ende.filter { !chatIds.contains($0.id) } + chatListe)
+                        Benachrichtigung.geteilt.pruefen(self.projekte.sessions, projekte: self.projekte)
                         self.projekte.zusatzSetzen(kontext: zusatz.kontext, antwort: zusatz.antwort)
                         self.projekte.aktivZeitenLesen()   // Aktivzeit je Session für die Übersicht
                     }
@@ -1782,6 +1884,11 @@ final class App: NSObject, NSApplicationDelegate {
         eintrag(ablage, "Ordner hinzufügen …", #selector(App.ordnerHinzufuegen(_:)), "n")
         eintrag(ablage, "Schließen", #selector(NSWindow.performClose(_:)), "w")
         let bearbeiten = NSMenu(title: "Bearbeiten")
+        // Ohne diese Einträge gehen Cmd+Z, Cmd+Shift+Z und Cmd+X in keinem Textfeld: das Menü ist der Weg der Kürzel zum Feld.
+        eintrag(bearbeiten, "Rückgängig", Selector(("undo:")), "z")
+        eintrag(bearbeiten, "Wiederholen", Selector(("redo:")), "z", [.command, .shift])
+        bearbeiten.addItem(.separator())
+        eintrag(bearbeiten, "Ausschneiden", #selector(NSText.cut(_:)), "x")
         eintrag(bearbeiten, "Kopieren", #selector(NSText.copy(_:)), "c")
         eintrag(bearbeiten, "Einfügen", #selector(NSText.paste(_:)), "v")
         eintrag(bearbeiten, "Alles auswählen", #selector(NSText.selectAll(_:)), "a")

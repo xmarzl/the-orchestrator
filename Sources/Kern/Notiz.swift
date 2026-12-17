@@ -109,12 +109,18 @@ public enum Bloecke {
         text.range(of: muster, options: [.regularExpression, .caseInsensitive]) != nil
     }
 
+    // Farbcodes (&4, &l …) stehen nur am Zeilenanfang. Ein „&“ im Text („R&D“, „Q&A“) bleibt unberührt.
     static func ohneCodes(_ z: String) -> String {
-        z.replacingOccurrences(of: "&[0-9a-fulomrA-FULOMR]", with: "", options: .regularExpression)
+        z.replacingOccurrences(of: "^(\\s*)(?:&[0-9a-fulomrA-FULOMR])+", with: "$1", options: .regularExpression)
     }
+
+    // Punkte unter einer unbekannten Überschrift („Entschieden von Marcell 20.11.:“) sammeln sich hier, statt zu verschwinden.
+    // Der Block steht nur in der Liste, wenn er Punkte hat.
+    public static let sonstigesCode = "7"
 
     public static func lesen(_ text: String) -> [Block] {
         var bloecke = alle.map { Block(c: $0.c, titel: $0.titel, punkte: []) }
+        bloecke.append(Block(c: sonstigesCode, titel: "Sonstiges", punkte: []))
         var gesehen: [String: Int] = [:]
         var akt: Int? = nil
         var offen: (k: String, t: String, d: [String])? = nil
@@ -133,12 +139,18 @@ public enum Bloecke {
                 akt = i
                 continue
             }
+            // Unbekannte Überschrift: eine Zeile ohne Einzug, die auf „:“ endet. Ihre Punkte landen in „Sonstiges“.
+            if t.hasSuffix(":"), !t.hasPrefix("- "), let erstes = z.first, erstes != " ", erstes != "\t" {
+                abschliessen()
+                akt = alle.count
+                continue
+            }
             if t.isEmpty { continue }
             if let i = akt, z.hasPrefix("- ") {
                 abschliessen()
                 let inhalt = String(t.dropFirst(2)).trimmingCharacters(in: .whitespaces)
                 if trifft("^keine\\.?$", inhalt) { continue }
-                let basis = "\(alle[i].c):\(inhalt.lowercased())"
+                let basis = "\(bloecke[i].c):\(inhalt.lowercased())"
                 let n = (gesehen[basis] ?? 0) + 1
                 gesehen[basis] = n
                 offen = (n > 1 ? "\(basis)#\(n)" : basis, inhalt, [])
@@ -152,6 +164,7 @@ public enum Bloecke {
             akt = nil
         }
         abschliessen()
+        if bloecke[alle.count].punkte.isEmpty { bloecke.removeLast() }
         return bloecke
     }
 }

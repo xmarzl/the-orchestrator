@@ -44,7 +44,8 @@ public struct KopfLeiste: View {
             .buttonStyle(.plain)
             .focusable(false)
             .help("Zurück")
-            PlusKnopf { NotificationCenter.default.post(name: .leitstandNeuerOrdner, object: nil) }
+            // Neue Session: das Fenster springt in die Projektansicht des Ordners und öffnet dort die Namensabfrage.
+            PlusKnopf(hilfe: "Neue Session") { s.aktion?("neuesession") }
 
             Button(action: kopieren) {
                 // Name der Session, wenn Platz ist. Sonst hinten mit „…“ gekürzt. Ohne Namen die ID. Die ID steht im Tooltip.

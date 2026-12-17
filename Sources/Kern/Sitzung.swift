@@ -49,6 +49,7 @@ public final class Sitzung: ObservableObject {
 
     private var zeitstempel: [String: Date] = [:]
     private var vonHandZu: Set<String> = []
+    private var verwaistePlatte = false   // die Rückmeldedatei enthält Einträge zu Punkten, die es nicht mehr gibt
     private var aktivGespeichert: Double = 0
     private var aktivGeladenFuer = ""
 
@@ -103,7 +104,7 @@ public final class Sitzung: ObservableObject {
         balken = balken.map { Balken(name: $0.name) }
         bloecke = Bloecke.lesen("")
         rueck = Rueckmeldung()
-        wahl = nil; aufgeklappt = []; vonHandZu = []
+        wahl = nil; aufgeklappt = []; vonHandZu = []; verwaistePlatte = false
         start = nil; ende = nil; laeuft = false; claudeSek = 0
         aktivSek = 0; aktivGeladenFuer = ""
         markieren()
@@ -162,9 +163,16 @@ public final class Sitzung: ObservableObject {
             aufklappenWoNoetig()
         }
         if rueckNeu || notizNeu {
-            let r = Rueckmeldung.lesen(rueckPfad).gestutzt(auf: bloecke)
+            let roh = Rueckmeldung.lesen(rueckPfad)
+            let r = roh.gestutzt(auf: bloecke)
             if r != rueck { rueck = r }
             if let w = wahl, rueck.haken[w] != "an" { wahl = nil }
+            verwaistePlatte = r != roh
+        } else if verwaistePlatte {
+            // Verwaiste Einträge auch aus der Datei entfernen, sonst tauchen alte Haken bei einem wortgleichen neuen Punkt wieder auf.
+            // Erst beim zweiten Durchlauf ohne Änderung: schreibt Claude die Notiz gerade neu, bleibt die Datei unberührt.
+            verwaistePlatte = false
+            speichern()
         }
         if aktivGeladenFuer != sessionID { aktivLaden() }
     }

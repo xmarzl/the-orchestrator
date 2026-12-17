@@ -50,6 +50,10 @@ Danach fehlt nur die Anweisung für die Notizdatei: [bruecke/notizdatei-anleitun
 - Gruppen per Drag and Drop anordnen. Ein Zug ohne Ablegen ändert nichts.
 - Reiter „Aktiv“ im Projekt zeigt nur die wartenden und arbeitenden Sessions des Projekts, mit der Gruppe vor dem Namen.
 - Aktivzeit: Die App zählt selbst, wie lange du in einer Session aktiv warst. Sie zählt nur bei vorderem Fenster und Eingaben (Tippen, Klicken, Scrollen) in den letzten 60 Sekunden. Die Zeit steht unten rechts („Aktiv“), in jeder Sessionzeile und als Summe rechts am Ordner.
+- Ordner lassen sich anpinnen (Rechtsklick auf den Ordner). Angepinnte Ordner stehen oben. Leere Ordner rutschen ans Ende der Liste, alphabetisch, außer sie sind angepinnt (Einstellung „Leere Ordner nach unten“, Standard an).
+- Einstellung „Wartende nach oben“ (Standard aus): Ordner und lose Sessions, in denen etwas auf deine Eingabe wartet, rutschen nach oben, sofern nicht angepinnt.
+- Einstellung „Benachrichtigungen“ (Standard an): macOS meldet sich, wenn eine Session auf dich wartet oder fertig ist. Ein Klick auf die Meldung öffnet die Session.
+- Neue Session: Das Plus fragt zuerst nach dem Namen. Esc, Klick auf das X oder ein Klick woanders brechen ab, dann entsteht keine Session. Der Name wird beim Start mitgegeben, es gibt kein Umbenennen danach.
 - Eine Session ist für dich abgeschlossen, wenn du sie aus der Liste wirfst. Claudes Zustand „fertig“ heißt deshalb „offen“. Rechts neben der Glühbirne steht ein eigener Bereich mit Pause-Symbol und der Zahl aller Sessions, die noch offen sind (nicht ausgeblendet, nicht arbeitend, nicht wartend). Ein Klick zeigt die Liste „Projekt - Name“.
 - Wischen nach rechts im Projekt öffnet nur eine markierte Session. Ist keine markiert, passiert nichts. Eine Markierung aus einem anderen Projekt gilt nicht.
 - Mehrere Befehle in einer Zeile („/ksms:finish /ksms:kimai 5 min“) gehen als getrennte Nachrichten hintereinander, wenn jeder Befehl bekannt ist.

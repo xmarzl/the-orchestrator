@@ -198,12 +198,23 @@ struct FokusFeld: NSViewRepresentable {
     let aendern: (String) -> Void
     let fertig: () -> Void
     let abbrechen: () -> Void
+    // Optional: Feld verliert den Fokus oder ein Klick landet außerhalb des Feldes (Neue Session: Entwurf verwerfen).
+    var verloren: (() -> Void)? = nil
 
     final class Feld: NSTextField {
         var allesMarkieren = false
         var gefokusst = false
+        var verloren: (() -> Void)?
+        private var klickMonitor: Any?
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
+            if let m = klickMonitor { NSEvent.removeMonitor(m); klickMonitor = nil }
+            if window != nil, verloren != nil {
+                klickMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] e in
+                    if let self, let w = self.window, e.window === w, !self.bounds.contains(self.convert(e.locationInWindow, from: nil)) { self.verloren?() }
+                    return e
+                }
+            }
             guard window != nil, !gefokusst else { return }
             gefokusst = true
             DispatchQueue.main.async { [weak self] in
@@ -220,6 +231,7 @@ struct FokusFeld: NSViewRepresentable {
     func makeNSView(context: Context) -> Feld {
         let t = Feld(frame: .zero)
         t.allesMarkieren = allesMarkieren
+        t.verloren = verloren
         t.font = .systemFont(ofSize: 13, weight: .semibold)
         t.isBordered = false
         t.isBezeled = false
@@ -236,6 +248,8 @@ struct FokusFeld: NSViewRepresentable {
         context.coordinator.aendern = aendern
         context.coordinator.fertig = fertig
         context.coordinator.abbrechen = abbrechen
+        context.coordinator.verloren = verloren
+        t.verloren = verloren
         t.placeholderString = platzhalter
         if t.currentEditor() == nil, t.stringValue != text { t.stringValue = text }
     }
@@ -245,9 +259,12 @@ struct FokusFeld: NSViewRepresentable {
         var aendern: (String) -> Void = { _ in }
         var fertig: () -> Void = {}
         var abbrechen: () -> Void = {}
+        var verloren: (() -> Void)?
         func controlTextDidChange(_ n: Notification) {
             if let t = n.object as? NSTextField { aendern(t.stringValue) }
         }
+        // Enter und Esc behandelt doCommandBy selbst. Hier kommt nur der Fokusverlust an (Tab, Klick auf ein anderes Feld).
+        func controlTextDidEndEditing(_ n: Notification) { verloren?() }
         func control(_ c: NSControl, textView: NSTextView, doCommandBy sel: Selector) -> Bool {
             if sel == #selector(NSResponder.insertNewline(_:)) { fertig(); return true }
             if sel == #selector(NSResponder.cancelOperation(_:)) { abbrechen(); return true }

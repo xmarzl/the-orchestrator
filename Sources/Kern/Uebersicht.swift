@@ -33,11 +33,15 @@ public struct AgentSession: Identifiable, Equatable {
         return String(pfad[..<r.lowerBound])
     }
 
-    public static func lesen(_ daten: Data) -> [AgentSession] {
+    public static func lesen(_ daten: Data) -> [AgentSession] { geprueft(daten) ?? [] }
+
+    // Wie `lesen`, aber nil, wenn die Ausgabe keine gültige Liste war (Fehler, Absturz, leere Antwort). Eine gültige leere
+    // Liste `[]` ist dagegen ein echtes „keine Session“: dann gilt der Stand als leer, die Anzeige darf nicht einfrieren.
+    public static func geprueft(_ daten: Data) -> [AgentSession]? {
         // Die Shell kann vor dem JSON etwas ausgeben: ab der ersten eckigen Klammer lesen.
         guard let anfang = daten.firstIndex(of: UInt8(ascii: "[")),
-              let liste = (try? JSONSerialization.jsonObject(with: daten[anfang...])) as? [[String: Any]] else { return [] }
-        return liste.compactMap { e in
+              let liste = (try? JSONSerialization.jsonObject(with: daten[anfang...])) as? [[String: Any]] else { return nil }
+        return liste.compactMap { e -> AgentSession? in
             guard let id = e["sessionId"] as? String, let cwd = e["cwd"] as? String else { return nil }
             let start = (e["startedAt"] as? NSNumber)?.doubleValue ?? Double((e["startedAt"] as? String) ?? "") ?? 0
             return AgentSession(
@@ -54,6 +58,21 @@ public struct Gruppe: Codable, Equatable, Identifiable {
     public var name: String
     public var zu: Bool
     public var sessions: [String]
+    public var angepinnt: Bool   // angepinnte Ordner stehen vor den anderen
+
+    public init(id: String, name: String, zu: Bool, sessions: [String], angepinnt: Bool = false) {
+        self.id = id; self.name = name; self.zu = zu; self.sessions = sessions; self.angepinnt = angepinnt
+    }
+
+    // Altes JSON ohne „angepinnt“ bleibt lesbar.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        zu = try c.decode(Bool.self, forKey: .zu)
+        sessions = try c.decode([String].self, forKey: .sessions)
+        angepinnt = try c.decodeIfPresent(Bool.self, forKey: .angepinnt) ?? false
+    }
 }
 
 public final class Projekte: ObservableObject {
@@ -73,7 +92,28 @@ public final class Projekte: ObservableObject {
     @Published public var sessionFolge: [String: [String]] = [:]   // lose Sessions je Projekt in eigener Reihenfolge
     @Published public var gruppen: [String: [Gruppe]] = [:]
     @Published public var angepinnt: [String: [String]] = [:]
-    @Published public var benennt: String? = nil    // Gruppe, deren Name gerade getippt wird
+    // Gruppe, deren Name gerade getippt wird. Ist die Gruppe beim Benennen noch ohne Namen (gerade angelegt), tragen ihre Sessions
+    // den Namen erst nach dem Benennen: sonst holt ordnerAusNamen sie schon beim ersten Buchstaben wieder aus der Gruppe.
+    @Published public var benennt: String? = nil {
+        didSet {
+            guard oldValue != benennt else { return }
+            if let alt = oldValue, benenntLeerStart == alt { gruppeBenannt(alt) }
+            if let neu = benennt, let g = gruppen.values.joined().first(where: { $0.id == neu }),
+               g.name.trimmingCharacters(in: .whitespaces).isEmpty { benenntLeerStart = neu }
+        }
+    }
+    var benenntLeerStart: String? = nil
+
+    // Nach dem Benennen einer neuen Gruppe: die Sessions in ihr bekommen den Gruppennamen in den Namen („<Projekt> - <Ordner> - <Name>“).
+    func gruppeBenannt(_ id: String) {
+        for (pfad, liste) in gruppen {
+            guard let g = liste.first(where: { $0.id == id }) else { continue }
+            guard !g.name.trimmingCharacters(in: .whitespaces).isEmpty else { return }   // noch ohne Namen: Zustand bleibt für das nächste Benennen
+            benenntLeerStart = nil
+            for sid in g.sessions { ordnerImNamen(sid, ziel: id, pfad: pfad) }
+            return
+        }
+    }
     @Published public var meldungOffen: Set<String> = []
     @Published public var ablage: String? = nil     // Gruppe, über der gerade eine Session schwebt
     // Reiter oben in der Übersicht: alle Projekte oder nur Sessions, die warten oder arbeiten.
@@ -119,6 +159,9 @@ public final class Projekte: ObservableObject {
     @Published public var entwurfGruppe: String? = nil
     @Published public var entwurfText = ""
     public var entwurfVorgabe = ""
+    // Leeres Feld mit Enter: roter Rahmen an der Zeile für 1 Sekunde. Maus auf „Starten“: Fokusverlust verwirft den Entwurf dann nicht.
+    @Published public var entwurfFehler = false
+    public var entwurfAufKnopf = false
 
     // Das Feld nimmt nur den Namen der Session. Projekt und Ordner setzt die App davor: „<Projekt> - <Ordner> - <Name>“.
     public func entwurfBeginnen(_ pfad: String, gruppe: String?) {
@@ -134,7 +177,12 @@ public final class Projekte: ObservableObject {
     public func entwurfFertig() {
         guard let pfad = entwurfPfad else { return }
         var name = entwurfText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty else { return NSSound.beep() }
+        guard !name.isEmpty else {
+            entwurfFehler = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.entwurfFehler = false }
+            NSSound.beep()
+            return
+        }
         var g = entwurfGruppe
         if g == nil, let m = SessionName.gruppenPraefix(name, gruppen: gruppenNamen(pfad)),
            let treffer = gruppen[pfad]?.first(where: { SessionName.gleich($0.name, m.gruppe) }) {
@@ -151,6 +199,13 @@ public final class Projekte: ObservableObject {
         entwurfPfad = nil
         entwurfGruppe = nil
         entwurfText = ""
+        entwurfFehler = false
+    }
+
+    // Fokus oder Klick außerhalb der Zeile: verwerfen, außer die Maus steht auf „Starten“.
+    func entwurfFokusVerloren() {
+        guard entwurfPfad != nil, !entwurfAufKnopf else { return }
+        entwurfAbbrechen()
     }
 
     // Name der Gruppe, in der die Session liegt.
@@ -164,6 +219,8 @@ public final class Projekte: ObservableObject {
     @Published public var namen: [String: String] = [:]
     public var umbenennen: ((AgentSession, String) -> Void)?
     public var beenden: ((AgentSession) -> Void)?
+    // „Aus der Liste entfernen“ bei Sessions, die nicht im Hintergrund laufen (Vordergrund, Chat): den Prozess beenden, nicht nur ausblenden.
+    public var vordergrundBeenden: ((AgentSession) -> Void)?
     // Skill in einer Session starten: Session öffnen, dann „/<skill>“ an Claude schicken.
     public var skillStarten: ((AgentSession, String) -> Void)?
     public var skillsLesen: (AgentSession) -> [String] = { SkillListe.lesen(id: $0.id, cwd: $0.cwd) }
@@ -256,6 +313,8 @@ public final class Projekte: ObservableObject {
     // Der Ordner steht im Namen: eine Session mit „<Projekt> - <Ordner> - …“ liegt wieder in diesem Ordner, auch nach Resume.
     func ordnerAusNamen(_ liste: [AgentSession]) {
         for s in liste {
+            // Die gerade gezogene Session ändert ihren Ordner erst beim Ablegen (zugFertig), der Name hinkt währenddessen hinterher.
+            if s.id == zieht { continue }
             guard let t = teile(s) else {
                 // Beginnt der Name schon mit „<Projekt> - “ und enthält ein zweites „ - “, gilt er als Schema und wird nie erneut präfixiert.
                 if let n = SessionName.nachProjekt(titel(s), projekt: Projekte.name(s.projekt)), n.rest.contains(SessionName.trenner) { continue }
@@ -272,6 +331,8 @@ public final class Projekte: ObservableObject {
             let jetztGruppe = alle.first { $0.id == jetzt }
             // Liegt die Session in einer Gruppe ohne Namen (gerade angelegt), sagt der Name nichts über den Ordner: nichts anfassen.
             if let jetztGruppe, jetztGruppe.name.trimmingCharacters(in: .whitespaces).isEmpty { continue }
+            // Dasselbe, solange der Name der Gruppe getippt wird: ihre Sessions bekommen den Namen erst danach (gruppeBenannt).
+            if let jetzt, jetzt == benennt { continue }
             if let gn = t.gruppe {
                 // Liegt sie schon in einer Gruppe dieses Namens (auch bei gleichnamigen Gruppen), bleibt sie dort.
                 if let jetztGruppe, SessionName.gleich(jetztGruppe.name, gn) { continue }
@@ -457,6 +518,47 @@ public final class Projekte: ObservableObject {
         return auto.filter { platz[$0.id] == nil } + auto.filter { platz[$0.id] != nil }.sorted { platz[$0.id]! < platz[$1.id]! }
     }
 
+    // Einstellungen der App (leere Ordner unten, Wartende nach oben). Für Selbsttests austauschbar.
+    public var einstellungen: AppEinstellungen = .shared
+
+    // Ordner in Anzeigereihenfolge: angepinnte zuerst (eigene Reihenfolge), dann die übrigen, bei „Wartende nach oben“ die mit
+    // wartender Session zuerst. `unten` sind bei „Leere Ordner unten“ die leeren, nicht angepinnten Ordner, alphabetisch.
+    // Ohne beide Einstellungen: angepinnte zuerst, sonst die gespeicherte Reihenfolge.
+    public func gruppenAnzeige(in pfad: String) -> (vorn: [Gruppe], unten: [Gruppe]) {
+        let alle = gruppen[pfad] ?? []
+        let pins = alle.filter(\.angepinnt)
+        var rest = alle.filter { !$0.angepinnt }
+        var unten: [Gruppe] = []
+        if einstellungen.leereOrdnerUnten {
+            unten = rest.filter { ordnerLeerUnten($0, pfad: pfad) }
+                .sorted { a, b in
+                    let c = a.name.localizedCaseInsensitiveCompare(b.name)
+                    return c == .orderedSame ? a.id < b.id : c == .orderedAscending
+                }
+            let ids = Set(unten.map(\.id))
+            rest = rest.filter { !ids.contains($0.id) }
+        }
+        if einstellungen.wartendeNachOben {
+            let wartend = rest.filter { g in inGruppe(g, pfad: pfad).contains { $0.wartet && !$0.beendet } }
+            let ids = Set(wartend.map(\.id))
+            rest = wartend + rest.filter { !ids.contains($0.id) }
+        }
+        return (pins + rest, unten)
+    }
+
+    // Leerer, nicht angepinnter Ordner, der bei „Leere Ordner unten“ ganz nach unten gehört. Ein Ordner, dessen Name gerade getippt
+    // wird oder in dem ein Entwurf steht, bleibt an seinem Platz.
+    func ordnerLeerUnten(_ g: Gruppe, pfad: String) -> Bool {
+        einstellungen.leereOrdnerUnten && !g.angepinnt && benennt != g.id && entwurfGruppe != g.id && inGruppe(g, pfad: pfad).isEmpty
+    }
+
+    // Lose Sessions in Anzeigereihenfolge. Bei „Wartende nach oben“ stehen wartende zuerst, sonst wie `lose(in:)`.
+    public func loseAnzeige(in pfad: String) -> [AgentSession] {
+        let l = lose(in: pfad)
+        guard einstellungen.wartendeNachOben else { return l }
+        return l.filter(\.wartet) + l.filter { !$0.wartet }
+    }
+
     public func gruppeVon(_ id: String, pfad: String) -> String? {
         (gruppen[pfad] ?? []).first { $0.sessions.contains(id) }?.id
     }
@@ -503,6 +605,10 @@ public final class Projekte: ObservableObject {
     public func gruppeVerschieben(_ id: String, zu ziel: String, pfad: String) {
         guard id != ziel, var g = gruppen[pfad], let von = g.firstIndex(where: { $0.id == id }),
               let nach = g.firstIndex(where: { $0.id == ziel }) else { return }
+        // Angepinnte und nicht angepinnte Ordner bleiben getrennt. Leere Ordner liegen unten und lassen sich nicht nach oben ziehen:
+        // weder sie selbst noch ein Ablegen vor oder hinter sie ändert die Reihenfolge (sonst spränge die Anzeige).
+        guard g[von].angepinnt == g[nach].angepinnt else { return }
+        if ordnerLeerUnten(g[von], pfad: pfad) || ordnerLeerUnten(g[nach], pfad: pfad) { return }
         g.move(fromOffsets: IndexSet(integer: von), toOffset: nach > von ? nach + 1 : nach)
         gruppen[pfad] = g
         sichern()
@@ -537,8 +643,10 @@ public final class Projekte: ObservableObject {
         if imProjekt == .aktiv { return aktive(in: pfad) }
         if imProjekt == .resume { return fortsetzbar(in: pfad) }
         var l = gepinnt(in: pfad)
-        for g in gruppen[pfad] ?? [] where !g.zu { l += inGruppe(g, pfad: pfad) }
-        l += lose(in: pfad)
+        let anzeige = gruppenAnzeige(in: pfad)
+        for g in anzeige.vorn where !g.zu { l += inGruppe(g, pfad: pfad) }
+        l += loseAnzeige(in: pfad)
+        for g in anzeige.unten where !g.zu { l += inGruppe(g, pfad: pfad) }
         if beendetOffen.contains(pfad) { l += beendete(in: pfad).prefix(60) }
         return l
     }
@@ -555,6 +663,8 @@ public final class Projekte: ObservableObject {
             return true
         case 36, 76:
             guard let m = markiert, let s = folge.first(where: { $0.id == m }) else { return false }
+            // Wie beim Mausklick: eine fortgesetzte Session, die ausgeblendet war, steht danach wieder in der Liste.
+            if ausgeblendet.contains(s.id) { einblenden(s.id) }
             sessionOeffnen?(s)
             return true
         case 53:
@@ -623,11 +733,19 @@ public final class Projekte: ObservableObject {
     }
 
     // Abgelegt: die neue Stelle gilt.
+    // Beim Überfahren wird nur verschoben (legen mit umbenennen: false). Erst hier zieht der Name mit, wenn die Session in einem
+    // anderen Ordner gelandet ist: ein abgebrochener Zug (ziehenAufraeumen) benennt nie um.
     public func zugFertig() {
+        let id = zieht, start = zugStart
         zieht = nil
         ablage = nil
         zugStart = nil
         losSeit = nil
+        guard let id, !id.hasPrefix(Projekte.gruppenZug), let start,
+              let pfad = sessions.first(where: { $0.id == id })?.projekt ?? offen else { return }
+        let vorher = (start.gruppen[pfad] ?? []).first { $0.sessions.contains(id) }?.id
+        let jetzt = gruppeVon(id, pfad: pfad)
+        if vorher != jetzt { ordnerImNamen(id, ziel: jetzt, pfad: pfad) }
     }
 
     // Abgebrochenes Ziehen: SwiftUI meldet kein Ende, also nach dem Loslassen der Maustaste aufräumen.
@@ -647,10 +765,18 @@ public final class Projekte: ObservableObject {
         losSeit = nil
     }
 
+    // Session zur ID: aus der Liste, sonst aus den Verläufen des Reiters Resume.
+    func sessionZu(_ id: String) -> AgentSession? {
+        if let s = sessions.first(where: { $0.id == id }) { return s }
+        for liste in verlaufAlle.values { if let s = liste.first(where: { $0.id == id }) { return s } }
+        return nil
+    }
+
     // Rechtsklick-Menü einer Session.
     // Menü für mehrere gewählte Sessions: jede Aktion gilt für alle.
     public func menueAuswahl() -> [MenuePunkt] {
-        let liste = auswahl.compactMap { id in sessions.first { $0.id == id } }
+        // Auch Sessions aus dem Reiter Resume: sie liegen nur in verlaufAlle, nicht in sessions (Verläufe über 7 Tage).
+        let liste = auswahl.compactMap { sessionZu($0) }
         guard !liste.isEmpty else { return [] }
         var punkte: [MenuePunkt] = []
         // Skills, die alle gewählten Sessions kennen. Klick startet den Skill in jeder von ihnen.
@@ -693,7 +819,7 @@ public final class Projekte: ObservableObject {
         }
         punkte.append(MenuePunkt("Aus der Liste entfernen", symbol: "xmark.circle", gefahr: true) { [weak self] in
             for s in liste {
-                if s.kind == "background" { self?.beenden?(s) }
+                self?.entfernenVorbereiten(s)
                 self?.ausblenden(s.id)
             }
             self?.auswahl = []
@@ -743,10 +869,16 @@ public final class Projekte: ObservableObject {
         }
         // Aus der Liste entfernen: läuft sie noch, wird sie vorher beendet. Der Verlauf bleibt.
         punkte.append(MenuePunkt("Aus der Liste entfernen", symbol: "xmark.circle", gefahr: true) { [weak self] in
-            if s.kind == "background" { self?.beenden?(s) }
+            self?.entfernenVorbereiten(s)
             self?.ausblenden(s.id)
         })
         return punkte
+    }
+
+    // Vor dem Ausblenden den Prozess beenden: Hintergrund-Sessions über `beenden`, Vordergrund-Sessions und Chats über
+    // `vordergrundBeenden`. Beendete Sessions haben keinen Prozess mehr.
+    func entfernenVorbereiten(_ s: AgentSession) {
+        if s.kind == "background" { beenden?(s) } else if !s.beendet { vordergrundBeenden?(s) }
     }
 
     public static func name(_ pfad: String) -> String { (pfad as NSString).lastPathComponent }
@@ -1279,6 +1411,7 @@ struct ProjektKarte: View {
 struct ProjektAnsicht: View {
     @ObservedObject var p: Projekte
     let pfad: String
+    @ObservedObject var einst = AppEinstellungen.shared   // Ordnen nach den Einstellungen: bei Änderung neu zeichnen
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -1327,26 +1460,11 @@ struct ProjektAnsicht: View {
     @ViewBuilder var alleSessions: some View {
                     if p.entwurfPfad == pfad, p.entwurfGruppe == nil { EntwurfZeile(p: p) }
                     ForEach(p.gepinnt(in: pfad)) { s in zeile(s, gruppe: nil, pin: true) }
-                    ForEach(p.gruppen[pfad] ?? []) { g in
-                        let drin = p.inGruppe(g, pfad: pfad)
-                        GruppenKopf(p: p, pfad: pfad, g: g, liste: drin)
-                            .onDrag {
-                                p.zugBeginnen(Projekte.gruppenZug + g.id)
-                                return NSItemProvider(object: (Projekte.gruppenZug + g.id) as NSString)
-                            }
-                            .onDrop(of: [UTType.text], delegate: GruppenAblage(gruppe: g.id, pfad: pfad, p: p))
-                        if !g.zu {
-                            if p.entwurfPfad == pfad, p.entwurfGruppe == g.id { EntwurfZeile(p: p).padding(.leading, 26) }
-                            ForEach(drin) { s in zeile(s, gruppe: g.id, pin: false).padding(.leading, 26) }
-                            // Leere Gruppe: sichtbare Fläche zum Hineinziehen.
-                            if drin.isEmpty, p.entwurfGruppe != g.id {
-                                AblageFlaeche(text: "Session hierher ziehen", aktiv: p.ablage == g.id)
-                                    .padding(.leading, 26)
-                                    .onDrop(of: [UTType.text], delegate: GruppenAblage(gruppe: g.id, pfad: pfad, p: p))
-                            }
-                        }
-                    }
-                    ForEach(p.lose(in: pfad)) { s in zeile(s, gruppe: nil, pin: false) }
+                    let anzeige = p.gruppenAnzeige(in: pfad)
+                    ForEach(anzeige.vorn) { g in gruppeZeilen(g) }
+                    ForEach(p.loseAnzeige(in: pfad)) { s in zeile(s, gruppe: nil, pin: false) }
+                    // Leere Ordner (Einstellung „Leere Ordner unten“): unter den losen Sessions, vor dem Bereich „Beendet“.
+                    ForEach(anzeige.unten) { g in gruppeZeilen(g) }
                     let ende = p.beendete(in: pfad)
                     if !ende.isEmpty {
                         let auf = p.beendetOffen.contains(pfad)
@@ -1367,6 +1485,27 @@ struct ProjektAnsicht: View {
                         AblageFlaeche(text: "Ohne Gruppe", aktiv: p.ablage == "lose")
                             .onDrop(of: [UTType.text], delegate: LoseAblage(pfad: pfad, p: p))
                     }
+    }
+
+    // Kopf eines Ordners mit seinen Sessions (oder der Fläche zum Hineinziehen, wenn er leer ist).
+    @ViewBuilder func gruppeZeilen(_ g: Gruppe) -> some View {
+        let drin = p.inGruppe(g, pfad: pfad)
+        GruppenKopf(p: p, pfad: pfad, g: g, liste: drin)
+            .onDrag {
+                p.zugBeginnen(Projekte.gruppenZug + g.id)
+                return NSItemProvider(object: (Projekte.gruppenZug + g.id) as NSString)
+            }
+            .onDrop(of: [UTType.text], delegate: GruppenAblage(gruppe: g.id, pfad: pfad, p: p))
+        if !g.zu {
+            if p.entwurfPfad == pfad, p.entwurfGruppe == g.id { EntwurfZeile(p: p).padding(.leading, 26) }
+            ForEach(drin) { s in zeile(s, gruppe: g.id, pin: false).padding(.leading, 26) }
+            // Leere Gruppe: sichtbare Fläche zum Hineinziehen.
+            if drin.isEmpty, p.entwurfGruppe != g.id {
+                AblageFlaeche(text: "Session hierher ziehen", aktiv: p.ablage == g.id)
+                    .padding(.leading, 26)
+                    .onDrop(of: [UTType.text], delegate: GruppenAblage(gruppe: g.id, pfad: pfad, p: p))
+            }
+        }
     }
 
     func zeile(_ s: AgentSession, gruppe: String?, pin: Bool) -> some View {
@@ -1405,6 +1544,7 @@ struct GruppenKopf: View {
             } else {
                 Text(g.name.isEmpty ? "Gruppe" : g.name).font(.system(size: 13, weight: .bold)).lineLimit(1)
             }
+            if g.angepinnt { Image(systemName: "pin.fill").font(.system(size: 10)).foregroundColor(Farbe.leise) }
             Spacer(minLength: 8)
             // Ganz rechts: Anzahl der Sessions im Ordner, einfache graue Zahl ohne Pille.
             Text("\(liste.count)")
@@ -1423,6 +1563,9 @@ struct GruppenKopf: View {
             Menue.zeigen([
                 MenuePunkt("Neue Session in dieser Gruppe", symbol: "plus") { p.entwurfBeginnen(pfad, gruppe: g.id) },
                 MenuePunkt("Umbenennen", symbol: "pencil") { p.benennt = g.id },
+                MenuePunkt(g.angepinnt ? "Ordner lösen" : "Ordner anpinnen", symbol: g.angepinnt ? "pin.slash" : "pin") {
+                    p.gruppeAendern(g.id, pfad: pfad) { $0.angepinnt.toggle() }
+                },
                 MenuePunkt("Gruppe auflösen", symbol: "folder.badge.minus", gefahr: true) { p.gruppeLoeschen(g.id, pfad: pfad) },
             ])
         }
@@ -1612,7 +1755,7 @@ struct SessionAblage: DropDelegate {
     let p: Projekte
     func dropEntered(info: DropInfo) {
         guard let z = p.zieht, z != ziel, !z.hasPrefix(Projekte.gruppenZug), !pin, !p.istGepinnt(z, pfad: pfad) else { return }
-        withAnimation(.easeInOut(duration: 0.15)) { p.legen(z, inGruppe: gruppe, vor: ziel, pfad: pfad) }
+        withAnimation(.easeInOut(duration: 0.15)) { p.legen(z, inGruppe: gruppe, vor: ziel, pfad: pfad, umbenennen: false) }
     }
     func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
     func performDrop(info: DropInfo) -> Bool {
@@ -1638,7 +1781,7 @@ struct GruppenAblage: DropDelegate {
     func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
     func performDrop(info: DropInfo) -> Bool {
         if let z = p.zieht, !z.hasPrefix(Projekte.gruppenZug), !p.istGepinnt(z, pfad: pfad) {
-            withAnimation(.easeInOut(duration: 0.15)) { p.legen(z, inGruppe: gruppe, pfad: pfad) }
+            withAnimation(.easeInOut(duration: 0.15)) { p.legen(z, inGruppe: gruppe, pfad: pfad, umbenennen: false) }
         }
         p.zugFertig()
         return true
@@ -1653,7 +1796,7 @@ struct LoseAblage: DropDelegate {
     func dropExited(info: DropInfo) { if p.ablage == "lose" { p.ablage = nil } }
     func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
     func performDrop(info: DropInfo) -> Bool {
-        if let z = p.zieht, !z.hasPrefix(Projekte.gruppenZug) { withAnimation(.easeInOut(duration: 0.15)) { p.legen(z, inGruppe: nil, ansEnde: true, pfad: pfad) } }
+        if let z = p.zieht, !z.hasPrefix(Projekte.gruppenZug) { withAnimation(.easeInOut(duration: 0.15)) { p.legen(z, inGruppe: nil, ansEnde: true, pfad: pfad, umbenennen: false) } }
         p.zugFertig()
         return true
     }
@@ -1667,10 +1810,11 @@ struct EntwurfZeile: View {
         HStack(spacing: 10) {
             RoundedRectangle(cornerRadius: 3).fill(Status.ruhig).frame(width: 6, height: 22)
             FokusFeld(text: p.entwurfText, platzhalter: "Name der Session",
-                      aendern: { p.entwurfText = $0 }, fertig: { p.entwurfFertig() }, abbrechen: { p.entwurfAbbrechen() })
+                      aendern: { p.entwurfText = $0 }, fertig: { p.entwurfFertig() }, abbrechen: { p.entwurfAbbrechen() },
+                      verloren: { p.entwurfFokusVerloren() })
                 .padding(.horizontal, 6).frame(height: 24)
                 .background(Farbe.flaeche)
-                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Farbe.hex(0x5B8DEF), lineWidth: 1.5))
+                .overlay(RoundedRectangle(cornerRadius: 6).stroke(p.entwurfFehler ? Farbe.warn : Farbe.hex(0x5B8DEF), lineWidth: 1.5))
                 .clipShape(RoundedRectangle(cornerRadius: 6))
                 .frame(maxWidth: 420)
             Spacer(minLength: 8)
@@ -1683,6 +1827,7 @@ struct EntwurfZeile: View {
             .background(Farbe.hex(0x62C466))
             .clipShape(RoundedRectangle(cornerRadius: 6))
             .contentShape(Rectangle())
+            .onHover { p.entwurfAufKnopf = $0 }
             .onTapGesture { p.entwurfFertig() }
             Image(systemName: "xmark").font(.system(size: 11, weight: .bold)).foregroundColor(Farbe.leise)
                 .frame(width: 24, height: 24).contentShape(Rectangle())
@@ -1690,7 +1835,8 @@ struct EntwurfZeile: View {
         }
         .padding(.horizontal, 10).padding(.vertical, 6)
         .background(Farbe.karte)
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Farbe.hex(0x5B8DEF), style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(p.entwurfFehler ? Farbe.warn : Farbe.hex(0x5B8DEF), style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])))
         .clipShape(RoundedRectangle(cornerRadius: 10))
+        .onDisappear { p.entwurfAufKnopf = false }
     }
 }

@@ -478,15 +478,18 @@ export const register: Register = on => {
   // Nächster Prompt: Rückmeldungen und offene Punkte gehen als Kontext mit, unsichtbar im Chat.
   on('prompt.submit', async ($, e, next) => {
     if (e.command || e.isMeta) return next(e)
+    // Die Eingabezeile von The Orchestrator hängt die Rückmeldungen selbst als sichtbares JSON an: nichts doppelt anhängen.
+    if (e.text.includes('Rückmeldungen aus dem Panel (JSON)')) return next(e)
     await laden($)
     const { bloecke } = lesen(await read($, text))
-    // In The Orchestrator stehen die Rückmeldungen sichtbar als JSON in der Nachricht: nichts unsichtbar anhängen.
-    if (await imLeitstand($)) return next(e)
-    const imFenster = false
-    // Im Leitstand kommen Haken und Antworten aus der Datei des Fensters.
+    // Zeigt The Orchestrator diese Session (Marke <id>.zeigt), kommen Haken und Antworten aus seiner Datei rueck.json.
+    // Wer im Reiter Terminal direkt in Claude Code tippt, benutzt die App-Eingabe nicht: dann gehen offene Haken hier mit.
+    const imFenster = await imLeitstand($)
     const datei = imFenster ? await json($, await bruecke($, 'rueck.json')) : null
     const h = imFenster ? stutzen((istMap(datei?.haken) ? datei.haken : {}) as Haken, bloecke) : await read($, haken)
     const a = imFenster ? (istMap(datei?.antworten) ? datei.antworten : {}) : await read($, antworten)
+    // In der App-Sitzung nur anhängen, wenn wirklich etwas abgehakt ist (sonst kein Anhang bei jeder Nachricht).
+    if (imFenster && !Object.values(h).includes('an')) return next(e)
     const t = anhang(bloecke, h, a, await pfad($))
     if (!t) return next(e)
     const r = await next({ ...e, context: [...(e.context ?? []), t] })

@@ -233,7 +233,8 @@ struct ChatAnsicht: View {
 
     var wartende: [Ausstehend] { m.ausstehend.filter { $0.sitzung == m.sitzungID } }
     // Der Chat zeigt Arbeit, sobald der Verlauf, das Terminal oder eine eben gesendete Nachricht darauf hinweist.
-    var arbeitet: Bool { m.laeuft || m.terminalStatus != nil || !wartende.isEmpty }
+    // Beendete Sessions (kein Prozess) zeigen kein „arbeitet“, auch wenn der Verlauf mitten in einer Runde endet.
+    var arbeitet: Bool { !m.beendet && (m.laeuft || m.terminalStatus != nil || !wartende.isEmpty) }
 
     var body: some View {
         FolgeListe(schluessel: "chat", anzahl: (m.chat.count + wartende.count) * 2 + (arbeitet ? 1 : 0), abstand: 16, z: z) {
@@ -256,7 +257,7 @@ struct ChatAnsicht: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .trailing)
             }
-            if arbeitet { ArbeitetZeile(text: m.terminalStatus ?? m.zwischen ?? (wartende.isEmpty ? nil : "wartet auf Claude")) }
+            if arbeitet { ArbeitetZeile(text: m.zwischen ?? (m.terminalStatus == nil && !wartende.isEmpty ? "wartet auf Claude" : nil), status: m.terminalStatus) }
         }
         .overlay { grossAnsicht }
         .onChange(of: m.sitzungID) { _ in z.offen = z.offen.filter { !$0.hasPrefix("zw") && !$0.hasPrefix("pj") } }   // ID-Nummern gelten je Session
@@ -401,15 +402,30 @@ struct ChatZeile: View {
     }
 }
 
-// Runde läuft: grüner Punkt, dazu der Text, den Claude zuletzt geschrieben hat.
+// Runde läuft: grüner Punkt, dazu die Arbeitszeile des Terminals (Status) und der Text, den Claude zuletzt geschrieben hat.
 struct ArbeitetZeile: View {
     let text: String?
+    var status: String? = nil
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Circle().fill(Status.arbeitet).frame(width: 8, height: 8)
-            Text("arbeitet").font(.system(size: 12, weight: .semibold)).foregroundColor(Status.arbeitet)
-            if let t = text {
-                Text(t).font(.system(size: 12)).foregroundColor(Farbe.leise).lineLimit(4).truncationMode(.tail)   // beim Schreiben ganz sichtbar, danach eingeklappt im Chat
+        if let st = status {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Circle().fill(Status.arbeitet).frame(width: 8, height: 8)
+                    Text("arbeitet").font(.system(size: 12, weight: .semibold)).foregroundColor(Status.arbeitet)
+                    Text(st).font(.system(size: 12)).foregroundColor(Farbe.leise).lineLimit(1).truncationMode(.tail)
+                }
+                if let t = text {
+                    // Der laufende Text bleibt lesbar, auch während ein langer Befehl läuft.
+                    Text(t).font(.system(size: 12)).foregroundColor(Farbe.leise).lineLimit(12).truncationMode(.tail).padding(.leading, 16)
+                }
+            }
+        } else {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Circle().fill(Status.arbeitet).frame(width: 8, height: 8)
+                Text("arbeitet").font(.system(size: 12, weight: .semibold)).foregroundColor(Status.arbeitet)
+                if let t = text {
+                    Text(t).font(.system(size: 12)).foregroundColor(Farbe.leise).lineLimit(12).truncationMode(.tail)
+                }
             }
         }
     }
