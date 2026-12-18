@@ -40,8 +40,17 @@ public final class Sitzung: ObservableObject {
     @Published public var start: Double? = nil
     @Published public var ende: Double? = nil
     @Published public var laeuft = false
-    @Published public var claudeSek: Double = 0
-    @Published public var aktivSek: Double = 0
+    // Aktiv und Claude stehen in einem eigenen Objekt: Ihr Sekundentakt zeichnet nur die FussLeiste neu.
+    public let uhr = SitzungsUhr()
+    public var aktivSek: Double {
+        get { uhr.aktivSek }
+        set { uhr.aktivSek = newValue }
+    }
+    // Claude-Zeit laut letzter Statuszeile (abgeschlossene Runden). Setzen = stehender Wert ohne laufende Runde.
+    public var claudeSek: Double {
+        get { uhr.claude.summe }
+        set { uhr.claude = ClaudeZaehler(summe: newValue) }
+    }
     @Published public var kopiert = false
     @Published public var ansicht = "terminal"
     // Klick in der Kopfleiste: "modus", "modell" oder "effort". Das Fenster schickt die passende Taste ins Terminal.
@@ -105,8 +114,8 @@ public final class Sitzung: ObservableObject {
         bloecke = Bloecke.lesen("")
         rueck = Rueckmeldung()
         wahl = nil; aufgeklappt = []; vonHandZu = []; verwaistePlatte = false
-        start = nil; ende = nil; laeuft = false; claudeSek = 0
-        aktivSek = 0; aktivGeladenFuer = ""
+        start = nil; ende = nil; laeuft = false
+        uhr.zuruecksetzen(); aktivGeladenFuer = ""
         markieren()
         laden()
     }
@@ -276,7 +285,12 @@ public final class Sitzung: ObservableObject {
             start = zahl(z["start"])
             ende = zahl(z["last"])
             laeuft = (z["in_turn"] as? Bool) ?? false
-            claudeSek = (zahl(z["claude_ms"]) ?? 0) / 1000
+            // Geschrieben wurde die Statuszeile zur Änderungszeit der Lagedatei (neu() hat sie gerade gemerkt).
+            let jetzt = Date().timeIntervalSince1970
+            var c = uhr.claude
+            c.statuszeile(summe: (zahl(z["claude_ms"]) ?? 0) / 1000, laeuft: laeuft, rundeSeit: zahl(z["turn_start"]),
+                          empfangen: min(zeitstempel[lagePfad]?.timeIntervalSince1970 ?? jetzt, jetzt), jetzt: jetzt)
+            if c != uhr.claude { uhr.claude = c }
         }
     }
 

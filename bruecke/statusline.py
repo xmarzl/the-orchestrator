@@ -43,9 +43,33 @@ def ist_prompt(e):
     return isinstance(c, list) and not any(isinstance(x, dict) and x.get("type") == "tool_result" for x in c)
 
 
+def texte(e):
+    c = (e.get("message") or {}).get("content")
+    if isinstance(c, str):
+        return [c]
+    if isinstance(c, list):
+        return [x.get("text") or "" for x in c if isinstance(x, dict) and x.get("type") == "text"]
+    return []
+
+
+def ende_ohne_dauer(e):
+    """Nutzerzeilen, nach denen keine turn_duration kommt: Abbruch mit Esc und Ausgabe eines lokalen Befehls (/model, /effort)."""
+    if e.get("type") != "user":
+        return None
+    for t in texte(e):
+        t = t.lstrip()
+        if t.startswith("[Request interrupted by user"):
+            return "abbruch"
+        if t.startswith("<local-command-stdout>"):
+            return "lokal"
+    return None
+
+
 def sessionzeit(pfad):
-    """Start, letzter Eintrag, läuft gerade ein Turn, Summe der Turn-Dauern aus dem Transkript."""
-    st = {"start": None, "last": None, "in_turn": False, "claude_ms": 0}
+    """Start, letzter Eintrag, läuft gerade ein Turn und seit wann, Summe der Turn-Dauern aus dem Transkript.
+    Ein abgebrochener Turn zählt bis zum Abbruch mit. Ein lokaler Befehl ist kein Turn."""
+    st = {"start": None, "last": None, "in_turn": False, "claude_ms": 0, "turn_start": None}
+    befehl = False  # der laufende Turn begann mit einem Slash-Befehl
     try:
         with open(pfad, encoding="utf-8", errors="replace") as f:
             for zeile in f:
@@ -62,10 +86,23 @@ def sessionzeit(pfad):
                 if st["start"] is None:
                     st["start"] = ts
                 st["last"] = max(st["last"] or ts, ts)
-                if ist_prompt(e):
+                ende = ende_ohne_dauer(e)
+                if ende == "lokal" and st["in_turn"] and not befehl:
+                    pass  # Ausgabe eines lokalen Befehls mitten in einem laufenden Turn: der Turn läuft weiter
+                elif ende:
+                    if ende == "abbruch" and st["in_turn"] and st["turn_start"] is not None:
+                        st["claude_ms"] += max(0, int((ts - st["turn_start"]) * 1000))
+                    st["in_turn"] = False
+                    st["turn_start"] = None
+                elif ist_prompt(e):
+                    # Weitere Nachrichten während eines Turns (eigene, Meldungen von Hintergrund-Agents) verlängern ihn nur.
+                    if not st["in_turn"]:
+                        st["turn_start"] = ts
+                        befehl = any(t.lstrip().startswith("<command-name>") for t in texte(e))
                     st["in_turn"] = True
                 elif dauer:
                     st["in_turn"] = False
+                    st["turn_start"] = None
     except OSError:
         pass
     return st

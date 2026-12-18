@@ -52,6 +52,7 @@ Danach fehlt nur die Anweisung für die Notizdatei: [bruecke/notizdatei-anleitun
 - Aktivzeit: Die App zählt selbst, wie lange du in einer Session aktiv warst. Sie zählt nur bei vorderem Fenster und Eingaben (Tippen, Klicken, Scrollen) in den letzten 60 Sekunden. Die Zeit steht unten rechts („Aktiv“), in jeder Sessionzeile und als Summe rechts am Ordner.
 - Ordner lassen sich anpinnen (Rechtsklick auf den Ordner). Angepinnte Ordner stehen oben. Leere Ordner rutschen ans Ende der Liste, alphabetisch, außer sie sind angepinnt (Einstellung „Leere Ordner nach unten“, Standard an).
 - Einstellung „Wartende nach oben“ (Standard aus): Ordner und lose Sessions, in denen etwas auf deine Eingabe wartet, rutschen nach oben, sofern nicht angepinnt.
+- Einstellung „Sekunden anzeigen“ (Standard an): „Aktiv“ und „Claude“ unten rechts stehen als dd:hh:mm:ss und zählen sichtbar jede Sekunde weiter. Claude zählt, solange eine Runde läuft. Aus: dd:hh:mm.
 - Einstellung „Benachrichtigungen“ (Standard an): macOS meldet sich, wenn eine Session auf dich wartet oder fertig ist. Ein Klick auf die Meldung öffnet die Session.
 - Neue Session: Das Plus fragt zuerst nach dem Namen. Esc, Klick auf das X oder ein Klick woanders brechen ab, dann entsteht keine Session. Der Name wird beim Start mitgegeben, es gibt kein Umbenennen danach.
 - Einstellungen der App: Neben jedem Titel steht ein Fragezeichen, der Tooltip erklärt die Wirkung.

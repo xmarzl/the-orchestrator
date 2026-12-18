@@ -226,10 +226,12 @@ public struct Rueckmeldung: Codable, Equatable {
 }
 
 public enum Zeit {
-    // Dauer als dd:hh:mm.
-    public static func dauer(sekunden: Double) -> String {
-        let min = max(0, Int(sekunden / 60))
-        return String(format: "%02d:%02d:%02d", min / 1440, (min / 60) % 24, min % 60)
+    // Dauer als dd:hh:mm, mit Sekunden als dd:hh:mm:ss.
+    public static func dauer(sekunden: Double, mitSekunden: Bool = false) -> String {
+        let s = sekunden.isFinite ? max(0, Int(min(sekunden, 1e12))) : 0
+        let m = s / 60
+        let t = String(format: "%02d:%02d:%02d", m / 1440, (m / 60) % 24, m % 60)
+        return mitSekunden ? t + String(format: ":%02d", s % 60) : t
     }
 
     // Dauer für Listen: „<1 min“, „12 min“, „2 h 05 min“.

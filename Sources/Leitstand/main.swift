@@ -414,9 +414,12 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
                 return s.wischAusloesen(rechts: rechts) ? nil : e
             }
         }
-        takt = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+        // Modus .common: Aktiv zählt auch weiter, während die Maus zieht oder das Fenster die Größe ändert.
+        let t = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.tick() }
         }
+        RunLoop.main.add(t, forMode: .common)
+        takt = t
         fussTakt = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.fussPruefen() }
         }

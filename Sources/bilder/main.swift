@@ -1459,3 +1459,4 @@ do {
 }
 MainActor.assumeIsolated { chatSelbsttest(ziel) }
 MainActor.assumeIsolated { markierSelbsttest(ziel) }
+MainActor.assumeIsolated { sekundenSelbsttest() }   // Zeitblöcke mit Sekunden (SekundenSelbsttest.swift)
