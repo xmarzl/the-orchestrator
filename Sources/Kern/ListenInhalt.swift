@@ -9,11 +9,12 @@ enum LF {
     static let text = NSColor(Farbe.text)
     static let leise = NSColor(Farbe.leise)
     static let linie = NSColor(Farbe.linie)
-    static let flaeche = NSColor(Farbe.flaeche)
+    // Eingelassene Flächen (Code, Kästen) auf der Inhaltsfläche: am Tag eine Stufe dunkler, am Abend eine Stufe heller.
+    static let flaeche = Design.ns(Design.t.dunkel ? Design.t.karte : Design.t.grund)
     static let warn = NSColor(Farbe.warn)
-    static let karte = NSColor.white
-    static let blase = NSColor(Farbe.hex(0xE6ECF8))
-    static let code = NSColor(Farbe.hex(0xECEEF2))
+    static let karte = Design.ns(Design.t.karte)
+    static let blase = Design.ns(Design.t.akzent, Design.t.dunkel ? 0.16 : 0.08)
+    static let code = Design.ns(Design.t.dunkel ? Design.t.karteHoch : Design.t.grundTief)
     static let arbeitet = NSColor(Status.arbeitet)
     static let ruhig = NSColor(Status.ruhig)
     static func block(_ f: String) -> NSColor { Farbe.block[f].map { NSColor($0) } ?? linie }
@@ -329,8 +330,8 @@ enum ListenBau {
         }
         if let json = teile.json {
             let n = PanelAnhang.anzahl(json)
-            let f = LF.sys(11, .semibold)
-            let z = Bau.anhang(Bau.symbol(pjOffen ? "chevron.down" : "chevron.right", 9, .bold, LF.leise), mitte: f, aktion: "umschalten:" + pj)
+            let f = LF.sys(11, .medium)
+            let z = Bau.anhang(Bau.symbol(pjOffen ? "chevron.down" : "chevron.right", 9, .medium, LF.leise), mitte: f, aktion: "umschalten:" + pj)
             z.append(Bau.luecke(6, f, kopie: ""))
             z.append(Bau.t(n > 0 ? "Rückmeldungen aus dem Panel (\(n))" : "Rückmeldungen aus dem Panel", f, LF.leise))
             aus.append(Bau.absaetze(Bau.aktion(z, "umschalten:" + pj), Bau.stil(aussen, ausrichtung: .right), nach: pjOffen ? 4 : 3))
@@ -371,15 +372,15 @@ enum ListenBau {
             let erste = (text.split(separator: "\n").first.map(String.init) ?? "").replacingOccurrences(of: "**", with: "")
                 .replacingOccurrences(of: "`", with: "").trimmingCharacters(in: CharacterSet(charactersIn: "# "))
             let f = LF.sys(12)
-            let z = Bau.anhang(Bau.symbol("chevron.right", 9, .bold, LF.leise), mitte: f, aktion: "umschalten:" + k)
+            let z = Bau.anhang(Bau.symbol("chevron.right", 9, .medium, LF.leise), mitte: f, aktion: "umschalten:" + k)
             z.append(Bau.luecke(6, f, kopie: ""))
             z.append(Bau.t(erste, f, LF.leise))
             return Bau.absaetze(Bau.aktion(z, "umschalten:" + k), Bau.stil(aussen, rechts: 40, umbruch: .byTruncatingTail), nach: nach)
         }
         let aus = NSMutableAttributedString()
         if zwischen {
-            let f = LF.sys(11, .semibold)
-            let z = Bau.anhang(Bau.symbol("chevron.down", 9, .bold, LF.leise), mitte: f, aktion: "umschalten:" + k)
+            let f = LF.sys(11, .medium)
+            let z = Bau.anhang(Bau.symbol("chevron.down", 9, .medium, LF.leise), mitte: f, aktion: "umschalten:" + k)
             z.append(Bau.luecke(6, f, kopie: ""))
             z.append(Bau.t("Zwischennachricht", f, LF.leise))
             aus.append(Bau.absaetze(Bau.aktion(z, "umschalten:" + k), Bau.stil(aussen, rechts: 40), nach: 5))
@@ -400,7 +401,7 @@ enum ListenBau {
     // Runde läuft: grüner Punkt, „arbeitet“, Arbeitszeile des Terminals, laufender Text.
     static func arbeitet(text: String?, status: String?, nach: CGFloat = 16) -> NSAttributedString {
         let f = LF.sys(12)
-        let fett = LF.sys(12, .semibold)
+        let fett = LF.sys(12, .medium)
         let z = Bau.anhang(Bau.kreis(8, LF.arbeitet), mitte: f)
         z.append(Bau.luecke(8, f, kopie: ""))
         z.append(Bau.t("arbeitet", fett, LF.arbeitet))
@@ -421,7 +422,7 @@ enum ListenBau {
     }
 
     static func aeltere(laedt: Bool, nach: CGFloat = 16) -> NSAttributedString {
-        let f = LF.sys(12, .semibold)
+        let f = LF.sys(12, .medium)
         let z = Bau.anhang(Bau.symbol("arrow.up.circle", 12, .semibold, LF.leise), mitte: f, aktion: "aeltere")
         z.append(Bau.luecke(6, f, kopie: ""))
         let t = Bau.t(laedt ? "lädt …" : "Ältere Nachrichten laden", f, LF.leise)
@@ -442,7 +443,7 @@ enum ListenBau {
             k.radius = 8
             k.dekos = [Deko(seite: .rechts, x: 10, y: 7, groesse: NSSize(width: ub + 1, height: 14), text: uhrText)]
             let f = LF.sys(12, .medium)
-            let pfeil = Bau.symbol("chevron.right", 10, .heavy, LF.leise)
+            let pfeil = Bau.symbol("chevron.right", 10, .medium, LF.leise)
             let z = Bau.anhang(pfeil, mitte: f)
             z.append(Bau.luecke(8, f, kopie: ""))
             z.append(Bau.t(Bau.kuerzen(e.text, zeilen: 2, zeichen: 300), f, LF.leise))
@@ -471,14 +472,14 @@ enum ListenBau {
         karte.rand = e.fehler ? LF.warn.withAlphaComponent(0.55) : LF.linie
         karte.radius = 8
         let status: NSImage = e.ergebnis == nil ? Bau.kreis(8, LF.arbeitet)
-            : e.fehler ? Bau.symbol("xmark", 11, .heavy, LF.warn) : Bau.symbol("checkmark", 11, .bold, LF.ruhig)
+            : e.fehler ? Bau.symbol("xmark", 11, .semibold, LF.warn) : Bau.symbol("checkmark", 11, .medium, LF.ruhig)
         karte.dekos = [
             Deko(seite: .links, x: 10, y: pad, groesse: NSSize(width: 16, height: 18), bild: zentriert(status, NSSize(width: 16, height: 18))),
             Deko(seite: .rechts, x: 10 + 22 + 2, y: pad + 3, groesse: NSSize(width: ub + 1, height: 14), text: uhr),
         ]
         if aufklappbar {
             karte.dekos.append(Deko(seite: .rechts, x: 10, y: pad, groesse: NSSize(width: 22, height: 18),
-                                    bild: Bau.symbol(offen ? "chevron.up" : "chevron.down", 10, .bold, LF.leise, kasten: NSSize(width: 22, height: 18)),
+                                    bild: Bau.symbol(offen ? "chevron.up" : "chevron.down", 10, .medium, LF.leise, kasten: NSSize(width: 22, height: 18)),
                                     aktion: "umschalten:" + k))
         }
         let bl = aussen + [karte]
@@ -491,7 +492,7 @@ enum ListenBau {
             let titel = offen ? e.titel : Bau.kuerzen(e.titel, zeilen: 3, zeichen: 360)
             aus.append(Bau.absaetze(Bau.t(titel, LF.mono(12)), Bau.stil(bl + [code]), leer: LF.mono(12)))
         } else {
-            let nf = LF.sys(11, .semibold)
+            let nf = LF.sys(11, .medium)
             let name = Bau.t(e.name, nf)
             name.addAttribute(.listenPille, value: Pille(LF.flaeche, dx: 6, dy: 0, radius: 5), range: NSRange(location: 0, length: name.length))
             let nb = Bau.breite(name)
@@ -593,7 +594,7 @@ enum ReiterListen {
             let offen = z.offen.contains(pj)
             aus.append(ListenStueck(id: id, stand: p.text.hashValue &+ (offen ? 1 : 0)) {
                 ListenBau.nutzer(text: p.text, zeit: p.zeit, pj: pj, pjOffen: offen,
-                                 zusatz: [Bau.t("wartet auf Claude", LF.sys(10, .semibold), LF.leise)], nach: 16)
+                                 zusatz: [Bau.t("wartet auf Claude", LF.sys(10, .medium), LF.leise)], nach: 16)
             })
         }
         if arbeitet {

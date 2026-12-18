@@ -704,7 +704,7 @@ public final class ListenFlaeche: NSScrollView {
 
 struct TextListe: NSViewRepresentable {
     let stuecke: [ListenStueck]
-    var hintergrund: NSColor = .white
+    var hintergrund: NSColor = Design.ns(Design.t.terminalGrund)
     let aktion: (String) -> Void
     var obenErreicht: (() -> Void)? = nil
 

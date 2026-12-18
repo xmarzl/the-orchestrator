@@ -141,7 +141,7 @@ func sekundenSelbsttest() {
         func bild<V: View>(_ v: V, _ breite: CGFloat, _ hoehe: CGFloat, _ name: String) {
             let h = NSHostingView(rootView: v.frame(width: breite, height: hoehe))
             h.frame = NSRect(x: 0, y: 0, width: breite, height: hoehe)
-            h.appearance = NSAppearance(named: .aqua)
+            h.appearance = Design.erscheinung
             h.layoutSubtreeIfNeeded()
             guard let rep = h.bitmapImageRepForCachingDisplay(in: h.bounds) else { return }
             h.cacheDisplay(in: h.bounds, to: rep)
@@ -164,13 +164,13 @@ func sekundenSelbsttest() {
             FussLeiste(f, einstellungen: an).frame(width: 340)
             FussLeiste(f, einstellungen: an).frame(width: 450)
             FussLeiste(f, einstellungen: aus).frame(width: 340)
-        }.padding(8).background(Color.white), 466, 180, "fuss-sekunden")
+        }.padding(8).background(Farbe.flaeche), 466, 180, "fuss-sekunden")
         let gross = Sitzung(fenster: "bild", ordner: "/tmp", sessionID: "")
         gross.start = 1796727412
         gross.ende = 1796735584
         gross.aktivSek = 100 * 86400 + 59
         gross.claudeSek = 99 * 86400 + 23 * 3600 + 59 * 60 + 59
-        bild(FussLeiste(gross, einstellungen: an).frame(width: 340).padding(8).background(Color.white), 356, 64, "fuss-gross")
+        bild(FussLeiste(gross, einstellungen: an).frame(width: 340).padding(8).background(Farbe.flaeche), 356, 64, "fuss-gross")
         UserDefaults(suiteName: suite + "-aus")!.removePersistentDomain(forName: suite + "-aus")
 
         // Einstellungsmenü, Gruppe „The Orchestrator“, mit einer erfundenen leeren settings.json.
@@ -181,7 +181,7 @@ func sekundenSelbsttest() {
         ein.laden()
         ein.gruppe = AppEinstellungen.gruppe
         ein.pfadAnzeige = "~/.claude/settings.json"
-        bild(EinstellungenAnsicht(ein).background(Color.white), 1200, 820, "einstellungen-app")
+        bild(EinstellungenAnsicht(ein).background(Farbe.flaeche), 1200, 820, "einstellungen-app")
         try? FileManager.default.removeItem(atPath: tmp)
     }
     d.removePersistentDomain(forName: suite)

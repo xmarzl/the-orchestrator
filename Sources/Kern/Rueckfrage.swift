@@ -264,13 +264,10 @@ public struct RueckfrageKarte: View {
                     default: freigabe(f)
                     }
                 }
-                .padding(14)
+                .padding(16)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Farbe.karte)
-                .overlay(RoundedRectangle(cornerRadius: 12).stroke(Status.wartet, lineWidth: 2))
-                .clipShape(RoundedRectangle(cornerRadius: 12))
-                .shadow(color: .black.opacity(0.14), radius: 8, y: 2)
-                .padding(8)
+                .warteKarte()
+                .padding(10)
             }
         }
         .fixedSize(horizontal: false, vertical: true)
@@ -282,21 +279,16 @@ public struct RueckfrageKarte: View {
 
     func kopf(_ f: Rueckfrage) -> some View {
         HStack(spacing: 8) {
-            Text(f.art == "auswahl" ? "Frage" : f.art == "plan" ? "Plan" : "Freigabe")
-                .font(.system(size: 12, weight: .bold))
-                .foregroundColor(.white)
-                .padding(.horizontal, 9).frame(height: 22)
-                .background(Status.wartet)
-                .clipShape(Capsule())
+            WarteMarke(t: f.art == "auswahl" ? "Frage" : f.art == "plan" ? "Plan" : "Freigabe")
             if f.art == "freigabe" { Text(f.werkzeug).font(.system(size: 14, weight: .semibold)) }
             if !f.agent.isEmpty {
-                Text(f.agent).font(.system(size: 11, weight: .semibold)).foregroundColor(Farbe.leise)
+                Text(f.agent).font(.system(size: 11, weight: .medium)).foregroundColor(Farbe.leise)
                     .padding(.horizontal, 7).frame(height: 20)
-                    .background(Farbe.flaeche).clipShape(Capsule())
+                    .background(Farbe.flaecheTief).clipShape(Capsule())
             }
             Spacer(minLength: 8)
             Text("Im Terminal")
-                .font(.system(size: 12, weight: .medium))
+                .font(.system(size: 12, weight: .regular))
                 .foregroundColor(Farbe.leise)
                 .contentShape(Rectangle())
                 .onTapGesture { z.imTerminal() }
@@ -315,8 +307,7 @@ public struct RueckfrageKarte: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 10).padding(.vertical, 8)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Farbe.flaeche)
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                    .flaeche(Farbe.einlage)
             }
             if !f.details.isEmpty {
                 Text(f.details).font(.system(size: 12)).foregroundColor(Farbe.leise).fixedSize(horizontal: false, vertical: true)
@@ -352,8 +343,7 @@ public struct RueckfrageKarte: View {
                         .padding(10)
                 }
                 .frame(height: planHoehe(f.details))
-                .background(Farbe.flaeche)
-                .clipShape(RoundedRectangle(cornerRadius: 8))
+                .flaeche(Farbe.einlage)
             }
             knoepfe(f.optionen)
             if z.textFuer != nil {
@@ -396,9 +386,7 @@ public struct RueckfrageKarte: View {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         if !t.kopf.isEmpty {
-                            Text(t.kopf).font(.system(size: 11, weight: .bold)).foregroundColor(Farbe.leise)
-                                .padding(.horizontal, 7).padding(.vertical, 2)
-                                .background(Farbe.flaeche).clipShape(Capsule())
+                            Etikett(t.kopf, farbe: Farbe.leise)
                         }
                         Text(t.frage).font(.system(size: 14, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
                     }
@@ -423,19 +411,17 @@ public struct RueckfrageKarte: View {
 
     func zeile(symbol: String, titel: String, text: String, an: Bool, _ aktion: @escaping () -> Void) -> some View {
         HStack(alignment: .top, spacing: 10) {
-            Image(systemName: symbol).font(.system(size: 15)).foregroundColor(an ? Farbe.text : Farbe.leise).frame(width: 18)
+            Image(systemName: symbol).font(.system(size: 15, weight: .light)).foregroundColor(an ? Farbe.akzent : Farbe.dezent).frame(width: 18)
             VStack(alignment: .leading, spacing: 2) {
-                Text(titel).font(.system(size: 13, weight: .semibold))
+                Text(titel).font(Schrift.zeile)
                 if !text.isEmpty {
                     Text(text).font(.system(size: 12)).foregroundColor(Farbe.leise).fixedSize(horizontal: false, vertical: true)
                 }
             }
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 10).padding(.vertical, 7)
-        .background(Farbe.karte)
-        .overlay(RoundedRectangle(cornerRadius: 8).stroke(an ? Farbe.text : Farbe.linie, lineWidth: an ? 1.5 : 1))
-        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .padding(.horizontal, 10).padding(.vertical, 8)
+        .flaeche(an ? Farbe.toenung(Farbe.akzent, 0.8) : Farbe.karte, rand: an ? Farbe.akzent : Farbe.linie, breite: an ? 1.5 : 1)
         .contentShape(Rectangle())
         .onTapGesture(perform: aktion)
     }
@@ -457,21 +443,22 @@ struct KartenKnopf: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
-            Text(titel).font(.system(size: 13, weight: .semibold))
+            Text(titel).font(Schrift.zeile)
             if !hinweis.isEmpty {
                 Text(hinweis).font(.system(size: 10.5, design: .monospaced)).opacity(0.75).lineLimit(1).truncationMode(.middle)
             }
         }
-        .foregroundColor(stil == .haupt ? .white : stil == .gefahr ? Farbe.warn : Farbe.text)
+        // Hauptknopf: die volle Akzentfläche. Gefahr: Warnfarbe als Schrift und Kontur.
+        .foregroundColor(stil == .haupt ? Farbe.akzentText : stil == .gefahr ? Farbe.warn : Farbe.text)
         .padding(.horizontal, 14).padding(.vertical, hinweis.isEmpty ? 0 : 4)
         .frame(minWidth: 96, minHeight: 32)
         .frame(maxWidth: 320)
         .fixedSize()
-        .background(stil == .haupt ? Farbe.text : Farbe.karte)
-        .overlay(RoundedRectangle(cornerRadius: 8).stroke(
-            stil == .gefahr ? Farbe.warn.opacity(hover ? 1 : 0.6) : (aktiv || hover ? Farbe.text : Farbe.linie),
-            lineWidth: aktiv || hover ? 2 : 1))
-        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .background(stil == .haupt ? Farbe.akzent : (hover ? Farbe.hover : Farbe.karte))
+        .overlay(RoundedRectangle(cornerRadius: Radius.mittel).strokeBorder(
+            stil == .haupt ? Color.clear : stil == .gefahr ? Farbe.warn.opacity(hover ? 0.9 : 0.5) : (aktiv ? Farbe.akzent : hover ? Farbe.linieStark : Farbe.linie),
+            lineWidth: aktiv ? 1.5 : 1))
+        .clipShape(RoundedRectangle(cornerRadius: Radius.mittel))
         .opacity(gesperrt ? 0.35 : 1)
         .contentShape(Rectangle())
         .onHover { drin in z.hover = drin ? titel : (z.hover == titel ? nil : z.hover) }
@@ -492,9 +479,9 @@ struct RueckfrageFeld: NSViewRepresentable {
         t.isRichText = false
         t.allowsUndo = true
         t.font = .systemFont(ofSize: 13)
-        t.textColor = NSColor(calibratedWhite: 0.09, alpha: 1)
-        t.backgroundColor = .white
-        t.insertionPointColor = NSColor(calibratedWhite: 0.09, alpha: 1)
+        t.textColor = Design.ns(Design.t.text)
+        t.backgroundColor = Design.ns(Design.t.karte)
+        t.insertionPointColor = Design.ns(Design.t.akzent)
         t.textContainerInset = NSSize(width: 5, height: 7)
         t.textContainer?.widthTracksTextView = true
         t.textContainer?.lineFragmentPadding = 2
@@ -503,9 +490,9 @@ struct RueckfrageFeld: NSViewRepresentable {
         t.isAutomaticQuoteSubstitutionEnabled = false
         t.isAutomaticDashSubstitutionEnabled = false
         t.wantsLayer = true
-        t.layer?.cornerRadius = 7
-        t.layer?.borderWidth = 1.5
-        t.layer?.borderColor = NSColor(calibratedRed: 0.94, green: 0.54, blue: 0.14, alpha: 1).cgColor
+        t.layer?.cornerRadius = Radius.klein
+        t.layer?.borderWidth = 1
+        t.layer?.borderColor = Design.ns(Design.t.akzent, 0.8).cgColor
         t.delegate = context.coordinator
         DispatchQueue.main.async {
             t.window?.makeFirstResponder(t)

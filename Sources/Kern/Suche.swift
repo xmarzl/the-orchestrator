@@ -363,7 +363,7 @@ public struct SucheAnsicht: View {
         let teile = z.abschnitte()
         GeometryReader { g in
             ZStack(alignment: .top) {
-                Color.black.opacity(0.14)
+                Farbe.schatten.opacity(Design.t.dunkel ? 0.35 : 0.12)
                     .contentShape(Rectangle())
                     .onTapGesture { z.schliessen() }
                 // Die Liste endet mit Abstand über dem Fensterrand.
@@ -379,7 +379,7 @@ public struct SucheAnsicht: View {
     func palette(_ teile: [Abschnitt], maxHoehe: CGFloat) -> some View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
-                Image(systemName: "magnifyingglass").font(.system(size: 16, weight: .bold)).foregroundColor(Farbe.leise)
+                Image(systemName: "magnifyingglass").font(.system(size: 16, weight: .regular)).foregroundColor(Farbe.dezent)
                 SucheFeld(z: z).frame(height: 26)
                 AusgeblendetSchalter(z: z)
             }
@@ -387,16 +387,16 @@ public struct SucheAnsicht: View {
             Rectangle().fill(Farbe.linie).frame(height: 1)
             if teile.isEmpty {
                 Text(z.text.trimmingCharacters(in: .whitespaces).isEmpty ? "Alles ruhig" : "Keine Treffer")
-                    .font(.system(size: 13, weight: .semibold)).foregroundColor(Farbe.leise)
+                    .font(Schrift.zeile).foregroundColor(Farbe.dezent)
                     .frame(maxWidth: .infinity).frame(height: 60)
             } else {
                 liste(teile, maxHoehe: maxHoehe)
             }
         }
-        .background(Farbe.karte)
+        .background(Farbe.karteHoch)
         .clipShape(RoundedRectangle(cornerRadius: 14))
-        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Farbe.linie))
-        .shadow(color: .black.opacity(0.18), radius: 24, y: 10)
+        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Farbe.linie))
+        .kartenSchatten(true)
         .contentShape(Rectangle())
         .onTapGesture { z.fokus() }
     }
@@ -416,9 +416,8 @@ public struct SucheAnsicht: View {
             ScrollView(.vertical) {
                 VStack(alignment: .leading, spacing: 2) {
                     ForEach(teile) { a in
-                        Text(a.titel)
-                            .font(.system(size: 11, weight: .bold)).foregroundColor(Farbe.leise)
-                            .padding(.horizontal, 10).padding(.bottom, 3)
+                        Etikett(a.titel)
+                            .padding(.horizontal, 10).padding(.bottom, 4)
                             .frame(height: SucheAnsicht.kopf, alignment: .bottom)
                         ForEach(Array(a.treffer.enumerated()), id: \.element.id) { j, t in
                             let i = (start[a.id] ?? 0) + j
@@ -442,13 +441,14 @@ public struct SucheAnsicht: View {
             case .ausgeblendet(let s): ausgeblendetInhalt(s)
             }
             if let nummer {
-                Text("⌘\(nummer)").font(.system(size: 11, weight: .semibold, design: .monospaced)).foregroundColor(Farbe.leise.opacity(0.75))
+                Text("⌘\(nummer)").font(Schrift.zahl).foregroundColor(Farbe.dezent)
                     .frame(width: 26, alignment: .trailing)
             }
         }
         .padding(.horizontal, 10).frame(height: SucheAnsicht.zeile)
-        .background(gewaehlt ? Farbe.hex(0xDCE6FB) : (z.hover == t.id ? Farbe.flaeche : Color.clear))
-        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .background(gewaehlt ? Farbe.toenung(Farbe.akzent, 1.2) : (z.hover == t.id ? Farbe.hover : Color.clear))
+        .overlay(RoundedRectangle(cornerRadius: Radius.mittel).strokeBorder(gewaehlt ? Farbe.akzent.opacity(0.5) : Color.clear))
+        .clipShape(RoundedRectangle(cornerRadius: Radius.mittel))
         .contentShape(Rectangle())
         .onTapGesture { z.nehmen(i) }
         .onHover { drin in z.hover = drin ? t.id : (z.hover == t.id ? nil : z.hover) }
@@ -457,13 +457,13 @@ public struct SucheAnsicht: View {
 
     @ViewBuilder
     func sessionInhalt(_ s: AgentSession, gewaehlt: Bool) -> some View {
-        RoundedRectangle(cornerRadius: 3).fill(Status.farbe(s)).frame(width: 6, height: 20).frame(width: 18)
-        Text(p.vollerName(s)).font(.system(size: 13, weight: .semibold)).lineLimit(1).layoutPriority(1)
+        Signal(farbe: Status.farbe(s), d: 7).frame(width: 18)
+        Text(p.vollerName(s)).font(Schrift.zeile).lineLimit(1).layoutPriority(1)
             .opacity(s.beendet ? 0.7 : 1)
         Spacer(minLength: 8)
-        if gewaehlt { Text(s.kurz).font(.system(size: 11, design: .monospaced)).foregroundColor(Farbe.leise).lineLimit(1) }
-        Text(Status.text(s)).font(.system(size: 11, weight: .bold)).lineLimit(1)
-            .foregroundColor(s.wartet ? Status.wartet : s.arbeitet ? Status.arbeitet : Farbe.leise)
+        if gewaehlt { Text(s.kurz).font(.system(size: 11, design: .monospaced)).foregroundColor(Farbe.dezent).lineLimit(1) }
+        Text(Status.text(s)).font(.system(size: 12, weight: s.wartet ? .medium : .regular)).lineLimit(1)
+            .foregroundColor(s.wartet ? Status.wartet : Farbe.leise)
     }
 
     @ViewBuilder
@@ -471,10 +471,10 @@ public struct SucheAnsicht: View {
         let liste = p.alle(in: pfad)
         let warten = liste.filter(\.wartet).count
         let arbeiten = liste.filter(\.arbeitet).count
-        Image(systemName: "folder.fill").font(.system(size: 14))
-            .foregroundColor(warten > 0 ? Status.wartet : Farbe.hex(0x5B8DEF)).frame(width: 18)
-        Text(Projekte.name(pfad)).font(.system(size: 13, weight: .semibold)).lineLimit(1).layoutPriority(1)
-        Text(Projekte.kurzPfad(pfad)).font(.system(size: 11, design: .monospaced)).foregroundColor(Farbe.leise)
+        Image(systemName: "folder").font(.system(size: 13))
+            .foregroundColor(warten > 0 ? Status.wartet : Farbe.leise).frame(width: 18)
+        Text(Projekte.name(pfad)).font(Schrift.zeile).lineLimit(1).layoutPriority(1)
+        Text(Projekte.kurzPfad(pfad)).font(.system(size: 11, design: .monospaced)).foregroundColor(Farbe.dezent)
             .lineLimit(1).truncationMode(.head)
         Spacer(minLength: 8)
         if warten > 0 { Zahl(n: warten, farbe: Status.wartet) }
@@ -486,10 +486,10 @@ public struct SucheAnsicht: View {
         let liste = p.inGruppe(g, pfad: pfad)
         let warten = liste.filter(\.wartet).count
         let arbeiten = liste.filter(\.arbeitet).count
-        Image(systemName: "folder").font(.system(size: 13, weight: .semibold))
-            .foregroundColor(warten > 0 ? Status.wartet : Farbe.hex(0x5B8DEF)).frame(width: 18)
-        Text(g.name.isEmpty ? "Gruppe" : g.name).font(.system(size: 13, weight: .semibold)).lineLimit(1).layoutPriority(1)
-        Text(Projekte.name(pfad)).font(.system(size: 12)).foregroundColor(Farbe.leise).lineLimit(1)
+        Image(systemName: "folder").font(.system(size: 13))
+            .foregroundColor(warten > 0 ? Status.wartet : Farbe.leise).frame(width: 18)
+        Text(g.name.isEmpty ? "Gruppe" : g.name).font(Schrift.zeile).lineLimit(1).layoutPriority(1)
+        Text(Projekte.name(pfad)).font(Schrift.klein).foregroundColor(Farbe.dezent).lineLimit(1)
         Spacer(minLength: 8)
         if warten > 0 { Zahl(n: warten, farbe: Status.wartet) }
         if arbeiten > 0 { Zahl(n: arbeiten, farbe: Status.arbeitet) }
@@ -497,17 +497,17 @@ public struct SucheAnsicht: View {
 
     @ViewBuilder
     func ausgeblendetInhalt(_ s: AgentSession) -> some View {
-        Image(systemName: "eye.slash").font(.system(size: 12, weight: .semibold)).foregroundColor(Farbe.leise).frame(width: 18)
-        Text(p.vollerName(s)).font(.system(size: 13, weight: .semibold)).foregroundColor(Farbe.leise).lineLimit(1).layoutPriority(1)
+        Image(systemName: "eye.slash").font(.system(size: 12, weight: .regular)).foregroundColor(Farbe.dezent).frame(width: 18)
+        Text(p.vollerName(s)).font(Schrift.zeile).foregroundColor(Farbe.leise).lineLimit(1).layoutPriority(1)
         Spacer(minLength: 8)
-        HStack(spacing: 5) {
-            Image(systemName: "eye").font(.system(size: 10, weight: .bold))
-            Text("Wieder einblenden").font(.system(size: 12, weight: .bold))
+        HStack(spacing: 6) {
+            Image(systemName: "eye").font(.system(size: 10, weight: .medium))
+            Text("Wieder einblenden").font(Schrift.kleinMittel)
         }
-        .foregroundColor(Farbe.hex(0x2F5FCB))
+        .foregroundColor(Farbe.akzent)
         .padding(.horizontal, 10).frame(height: 24)
         .background(Farbe.karte)
-        .overlay(Capsule().stroke(Farbe.hex(0x5B8DEF), lineWidth: 1.5))
+        .overlay(Capsule().strokeBorder(Farbe.akzent.opacity(0.6), lineWidth: 1))
         .clipShape(Capsule())
         .contentShape(Capsule())
         .onTapGesture { z.einblenden(s) }
@@ -521,12 +521,13 @@ struct AusgeblendetSchalter: View {
     var body: some View {
         let an = z.mitAusgeblendeten
         HStack(spacing: 6) {
-            Image(systemName: an ? "eye" : "eye.slash").font(.system(size: 11, weight: .bold))
-            Text("Ausgeblendete").font(.system(size: 12, weight: .bold))
+            Image(systemName: an ? "eye" : "eye.slash").font(.system(size: 11, weight: .medium))
+            Text("Ausgeblendete").font(Schrift.kleinMittel)
         }
-        .foregroundColor(an ? .white : Farbe.leise)
+        .foregroundColor(an ? Farbe.akzent : Farbe.leise)
         .padding(.horizontal, 10).frame(height: 26)
-        .background(an ? Farbe.hex(0x2F6FED) : Farbe.linie.opacity(0.6))
+        .background(an ? Farbe.toenung(Farbe.akzent, 1.2) : Farbe.flaecheTief)
+        .overlay(Capsule().strokeBorder(an ? Farbe.akzent.opacity(0.6) : Farbe.linie))
         .clipShape(Capsule())
         .contentShape(Capsule())
         .onTapGesture {
@@ -547,16 +548,16 @@ public struct SuchLeiste: View {
 
     public var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass").font(.system(size: 13, weight: .bold))
-            Text("Suchen").font(.system(size: 13, weight: .semibold))
+            Image(systemName: "magnifyingglass").font(.system(size: 12, weight: .regular)).foregroundColor(Farbe.dezent)
+            Text("Suchen").font(Schrift.text).foregroundColor(Farbe.dezent)
             Spacer(minLength: 8)
-            Text("⌘K").font(.system(size: 11, weight: .bold, design: .monospaced))
+            // Tastenkürzel als kleine Taste.
+            Text("⌘K").font(.system(size: 10.5, weight: .medium)).foregroundColor(Farbe.dezent)
+                .padding(.horizontal, 5).frame(height: 18)
+                .flaeche(Farbe.flaecheTief, radius: 4)
         }
-        .foregroundColor(Farbe.leise)
-        .padding(.horizontal, 12).frame(width: breite, height: 32)
-        .background(Farbe.karte)
-        .clipShape(RoundedRectangle(cornerRadius: 9))
-        .overlay(RoundedRectangle(cornerRadius: 9).stroke(Farbe.linie))
+        .padding(.leading, 12).padding(.trailing, 7).frame(width: breite, height: 32)
+        .flaeche()
         .contentShape(Rectangle())
         .onTapGesture(perform: oeffnen)
     }
@@ -579,14 +580,14 @@ struct SucheFeld: NSViewRepresentable {
         t.drawsBackground = false
         t.focusRingType = .none
         t.font = .systemFont(ofSize: 17)
-        t.textColor = NSColor(calibratedWhite: 0.09, alpha: 1)
+        t.textColor = Design.ns(Design.t.text)
         t.lineBreakMode = .byTruncatingTail
         t.cell?.usesSingleLineMode = true
         t.cell?.isScrollable = true
         t.cell?.wraps = false
         t.placeholderAttributedString = NSAttributedString(string: "Suchen", attributes: [
             .font: NSFont.systemFont(ofSize: 17),
-            .foregroundColor: NSColor(calibratedRed: 0.36, green: 0.39, blue: 0.44, alpha: 0.75),
+            .foregroundColor: Design.ns(Design.t.dezent),
         ])
         t.stringValue = z.text
         t.delegate = context.coordinator

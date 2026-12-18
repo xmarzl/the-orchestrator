@@ -23,6 +23,18 @@ final class AblageFlaeche: NSView {
 
 // Terminal, das bei aktivem Eingabefeld keinen Text annimmt: Tippen, Diktat (insertText) und Einfügen gehen ins Eingabefeld.
 // Unsere eigenen Sendungen laufen über send(txt:) und sind davon nicht betroffen.
+// Terminalfarben der gewählten Variante: Grund, Schrift, Cursor, Auswahl und die 16 ANSI-Farben.
+func terminalFarben(_ t: TerminalView) {
+    let d = Design.t
+    t.nativeBackgroundColor = Design.ns(d.terminalGrund)
+    t.nativeForegroundColor = Design.ns(d.terminalText)
+    t.caretColor = Design.ns(d.akzent)
+    t.selectedTextBackgroundColor = Design.ns(d.terminalAuswahl)
+    t.installColors(d.ansi.map { h in
+        SwiftTerm.Color(red8: UInt16((h >> 16) & 0xff), green8: UInt16((h >> 8) & 0xff), blue8: UInt16(h & 0xff))
+    })
+}
+
 final class OrchesterTerminal: LocalProcessTerminalView {
     var gesperrt: () -> Bool = { false }
     var textUmleiten: (String) -> Void = { _ in }
@@ -138,7 +150,7 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
         fenster.tabbingMode = .preferred
         fenster.tabbingIdentifier = "the-orchestrator"
         fenster.isReleasedWhenClosed = false
-        fenster.appearance = NSAppearance(named: .aqua)
+        fenster.appearance = Design.erscheinung
         fenster.minSize = NSSize(width: 900, height: 500)
         super.init()
 
@@ -250,7 +262,7 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
         uebersicht.translatesAutoresizingMaskIntoConstraints = false
         // Deckt die Zeile unter der Eingabe ab (Vim-Modus, Berechtigungsmodus): das steht schon in der Kopfleiste.
         fussDecke.wantsLayer = true
-        fussDecke.layer?.backgroundColor = NSColor.white.cgColor
+        fussDecke.layer?.backgroundColor = Design.ns(Design.t.terminalGrund).cgColor
         fussDecke.isHidden = true
         fussHoehe = fussDecke.heightAnchor.constraint(equalToConstant: 24)
         terminalUnten = terminalHalter.bottomAnchor.constraint(equalTo: inhalt.bottomAnchor)
@@ -291,7 +303,7 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
         inhaltUnten[0].isActive = true
         uebersichtEinhaengen(true)
         inhalt.wantsLayer = true
-        inhalt.layer?.backgroundColor = NSColor.white.cgColor
+        inhalt.layer?.backgroundColor = Design.ns(Design.t.terminalGrund).cgColor
         fenster.contentView = inhalt
         fenster.delegate = self
 
@@ -795,8 +807,7 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
         t.textUmleiten = { [weak self] text in self?.eingabe.textWeiter(text) }
         t.einfuegenUmleiten = { [weak self] in self?.eingabe.einfuegen() }
         t.font = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
-        t.nativeBackgroundColor = .white
-        t.nativeForegroundColor = NSColor(calibratedWhite: 0.09, alpha: 1)
+        terminalFarben(t)
         // Option bleibt die Sonderzeichen-Taste der deutschen Tastatur: Option+5 = [, Option+7 = |, Option+N = ~.
         t.optionAsMetaKey = false
         t.processDelegate = self

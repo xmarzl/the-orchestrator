@@ -28,10 +28,10 @@ public struct ChatSitzungAnsicht: View {
                 }
             }
             .fixedSize(horizontal: false, vertical: true)
-            .background(Color.white)
+            .background(Farbe.inhalt)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color.white)
+        .background(Farbe.inhalt)
         .foregroundColor(Farbe.text)
     }
 
@@ -45,26 +45,28 @@ public struct ChatSitzungAnsicht: View {
                 .textSelection(.enabled)
             if !modell.kopf.modell.isEmpty {
                 Text(Mitschrift.modellName(modell.kopf.modell))
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.system(size: 11, weight: .medium))
                     .foregroundColor(Farbe.leise)
-                    .padding(.horizontal, 6).padding(.vertical, 2)
-                    .background(Farbe.flaeche)
-                    .clipShape(RoundedRectangle(cornerRadius: 5))
+                    .padding(.horizontal, 7).padding(.vertical, 2)
+                    .background(Farbe.flaecheTief)
+                    .clipShape(Capsule())
             }
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 16)
         .frame(height: 36)
+        .background(Farbe.kopf)
         .overlay(Rectangle().fill(Farbe.linie).frame(height: 1), alignment: .bottom)
     }
 
     // Stopp, solange Claude arbeitet: control_request interrupt.
     var stopp: some View {
         Image(systemName: "stop.fill")
-            .font(.system(size: 11, weight: .heavy))
-            .foregroundColor(.white)
+            .font(.system(size: 10, weight: .medium))
+            .foregroundColor(Farbe.warn)
             .frame(width: 30, height: 30)
-            .background(Farbe.warn)
+            .background(Farbe.toenung(Farbe.warn, 1.4))
+            .overlay(Circle().strokeBorder(Farbe.warn.opacity(0.5)))
             .clipShape(Circle())
             .contentShape(Circle())
             .onTapGesture { modell.unterbrechen() }
@@ -75,11 +77,11 @@ public struct ChatSitzungAnsicht: View {
     // Nach unerwartetem Ende: dieselbe Session fortsetzen.
     var neuStarten: some View {
         Text("Neu starten")
-            .font(.system(size: 13, weight: .semibold))
-            .foregroundColor(.white)
+            .font(Schrift.zeile)
+            .foregroundColor(Farbe.akzentText)
             .padding(.horizontal, 12).frame(height: 30)
-            .background(Farbe.text)
-            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .background(Farbe.akzent)
+            .clipShape(RoundedRectangle(cornerRadius: Radius.mittel))
             .contentShape(Rectangle())
             .onTapGesture { modell.neuStarten() }
             .padding(.trailing, 12).padding(.bottom, 18)
@@ -143,10 +145,10 @@ struct ChatSitzungListe: View {
         switch e.art {
         case .nutzer:
             var zusatz: [NSMutableAttributedString] = []
-            if e.wartet { zusatz.append(Bau.t("wartet", LF.sys(10, .semibold), LF.leise)) }
+            if e.wartet { zusatz.append(Bau.t("wartet", LF.sys(10, .medium), LF.leise)) }
             if spulen {
-                let f = LF.sys(10, .semibold)
-                let r = Bau.anhang(Bau.symbol("arrow.uturn.backward", 9, .bold, LF.leise), mitte: f)
+                let f = LF.sys(10, .medium)
+                let r = Bau.anhang(Bau.symbol("arrow.uturn.backward", 9, .medium, LF.leise), mitte: f)
                 r.append(Bau.luecke(4, f, kopie: ""))
                 let t = Bau.t("Zurückspulen", f, LF.leise)
                 t.addAttribute(.listenErsatz, value: Ersatz(""), range: NSRange(location: 0, length: t.length))
@@ -166,7 +168,7 @@ struct ChatSitzungListe: View {
             return Bau.absaetze(Bau.t(e.text, LF.sys(12, .medium), LF.leise), Bau.stil(aussen), nach: nach)
         case .hook:
             let f = LF.mono(11)
-            let z = Bau.anhang(Bau.symbol("bolt", 9, .bold, LF.leise), mitte: f)
+            let z = Bau.anhang(Bau.symbol("bolt", 9, .medium, LF.leise), mitte: f)
             z.append(Bau.luecke(6, f, kopie: ""))
             z.append(Bau.t(e.detail.isEmpty ? e.text : "\(e.text): \(e.detail)", f, LF.leise))
             return Bau.absaetze(Bau.aktion(z, "umschalten:" + schluessel(e)), Bau.stil(aussen, folge: 15, umbruch: offen ? .byWordWrapping : .byTruncatingTail), nach: nach)
@@ -177,7 +179,7 @@ struct ChatSitzungListe: View {
     static func agentKarte(_ e: ChatModell.Eintrag, _ b: BefehlEintrag, z: AnsichtZustand, offen: Bool, aussen: [NSTextBlock], nach: CGFloat) -> NSAttributedString {
         let laeuft = b.ergebnis == nil
         let befehle = e.kinder.filter { $0.art == .tool }.count
-        let anzahl = Bau.t(befehle == 1 ? "1 Befehl" : "\(befehle) Befehle", LF.sys(11, .semibold))
+        let anzahl = Bau.t(befehle == 1 ? "1 Befehl" : "\(befehle) Befehle", LF.sys(11, .medium))
         let ab = Bau.breite(anzahl)
         let karte = Kasten(innen: (33, 12, 10, 10), aussen: (0, 0, 0, nach))
         let kopfRechts = 14 + 11 + ab + 8   // Platz für Anzahl und Pfeil: nur die Kopfzeilen, die Zeilen darunter gehen bis zum Rand
@@ -187,7 +189,7 @@ struct ChatSitzungListe: View {
         let punkt = Bau.kreis(10, laeuft ? LF.arbeitet : (b.fehler ? LF.warn : LF.ruhig))
         karte.dekos = [
             Deko(seite: .links, x: 12, y: 22, groesse: NSSize(width: 10, height: 10), bild: punkt),
-            Deko(seite: .rechts, x: 12, y: 18, groesse: NSSize(width: 14, height: 18), bild: Bau.symbol(offen ? "chevron.up" : "chevron.down", 11, .bold, LF.leise, kasten: NSSize(width: 14, height: 18)),
+            Deko(seite: .rechts, x: 12, y: 18, groesse: NSSize(width: 14, height: 18), bild: Bau.symbol(offen ? "chevron.up" : "chevron.down", 11, .medium, LF.leise, kasten: NSSize(width: 14, height: 18)),
                  aktion: "umschalten:" + schluessel(e)),
             Deko(seite: .rechts, x: 12 + 14 + 11, y: 20, groesse: NSSize(width: ab + 1, height: 16), text: anzahl),
         ]
@@ -200,7 +202,7 @@ struct ChatSitzungListe: View {
         if !zweite { karte.dekos = karte.dekos.map { var d = $0; d.y -= 10; return d } }
         aus.append(Bau.absaetze(titel, Bau.stil(bl, rechts: kopfRechts, umbruch: .byTruncatingTail), nach: zweite ? 4 : 0))
         if zweite {
-            let f = LF.sys(11, .semibold)
+            let f = LF.sys(11, .medium)
             let z = Bau.t(status, f, laeuft ? LF.arbeitet : LF.leise)
             if !typ.isEmpty {
                 if !status.isEmpty { z.append(Bau.luecke(13, f)) }

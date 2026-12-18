@@ -16,7 +16,7 @@ extension Fenster {
     func chatEinhaengen(kopf: NSView, rechts: NSView) {
         chatHalter.translatesAutoresizingMaskIntoConstraints = false
         chatHalter.wantsLayer = true
-        chatHalter.layer?.backgroundColor = NSColor.white.cgColor
+        chatHalter.layer?.backgroundColor = Design.ns(Design.t.terminalGrund).cgColor
         chatHalter.isHidden = true
         inhalt.addSubview(chatHalter)
         NSLayoutConstraint.activate([

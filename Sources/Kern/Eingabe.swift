@@ -526,8 +526,8 @@ struct EingabeFeld: NSViewRepresentable {
         t.isRichText = false
         t.allowsUndo = true
         t.font = .systemFont(ofSize: 14)
-        t.textColor = NSColor(calibratedWhite: 0.09, alpha: 1)
-        t.insertionPointColor = NSColor(calibratedWhite: 0.09, alpha: 1)
+        t.textColor = Design.ns(Design.t.text)
+        t.insertionPointColor = Design.ns(Design.t.akzent)
         t.drawsBackground = false
         t.textContainerInset = NSSize(width: 4, height: 8)
         t.textContainer?.widthTracksTextView = true
@@ -581,13 +581,13 @@ public struct EingabeAnsicht: View {
                         VStack(spacing: 2) {
                             ForEach(Array(z.vorschlaege.enumerated()), id: \.offset) { i, v in
                                 HStack(spacing: 12) {
-                                    Text(v.titel).font(.system(size: 13, weight: .semibold, design: .monospaced)).lineLimit(1)
-                                    Text(v.beschreibung).font(.system(size: 12)).foregroundColor(Farbe.leise).lineLimit(1)
+                                    Text(v.titel).font(.system(size: 12.5, weight: .medium, design: .monospaced)).foregroundColor(Farbe.text).lineLimit(1)
+                                    Text(v.beschreibung).font(Schrift.klein).foregroundColor(Farbe.leise).lineLimit(1)
                                     Spacer(minLength: 0)
                                 }
                                 .padding(.horizontal, 10).frame(height: 28)
-                                .background(i == z.wahl ? Farbe.hex(0xDCE6FB) : Color.clear)
-                                .clipShape(RoundedRectangle(cornerRadius: 6))
+                                .background(i == z.wahl ? Farbe.toenung(Farbe.akzent, 1.2) : Color.clear)
+                                .clipShape(RoundedRectangle(cornerRadius: Radius.klein))
                                 .contentShape(Rectangle())
                                 .onTapGesture { z.vorschlagNehmen(i) }
                                 .id(i)
@@ -598,18 +598,16 @@ public struct EingabeAnsicht: View {
                     .frame(height: min(6, CGFloat(z.vorschlaege.count)) * 30 + 10)
                     .onChange(of: z.wahl) { w in leser.scrollTo(w) }
                 }
-                .background(Farbe.karte)
-                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Farbe.linie))
-                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .flaeche(Farbe.karteHoch, radius: 10)
             }
             HStack(alignment: .bottom, spacing: 8) {
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 13, weight: .heavy))
-                    .foregroundColor(Farbe.leise)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundColor(z.hatFokus ? Farbe.akzent : Farbe.dezent)
                     .frame(height: 34)
                 ZStack(alignment: .topLeading) {
                     if z.text.isEmpty {
-                        Text("Nachricht an Claude").font(.system(size: 14)).foregroundColor(Farbe.leise.opacity(0.8))
+                        Text("Nachricht an Claude").font(.system(size: 14)).foregroundColor(Farbe.dezent)
                             .padding(.leading, 9).padding(.top, 8)
                             .allowsHitTesting(false)
                     }
@@ -617,37 +615,39 @@ public struct EingabeAnsicht: View {
                 }
                 if z.panelAntworten > 0 {
                     // Sichtbar vor dem Senden: so viele Rückmeldungen aus dem Panel gehen mit.
-                    HStack(spacing: 5) {
-                        Image(systemName: "checklist").font(.system(size: 11, weight: .bold))
-                        Text("\(z.panelAntworten) aus dem Panel").font(.system(size: 12, weight: .bold))
+                    HStack(spacing: 6) {
+                        Image(systemName: "checklist").font(.system(size: 11, weight: .regular))
+                        Text("\(z.panelAntworten) aus dem Panel").font(Schrift.kleinMittel)
                     }
-                    .foregroundColor(.white)
-                    .padding(.horizontal, 9).frame(height: 24)
-                    .background(Farbe.hex(0x3B5BA5))
+                    .foregroundColor(Farbe.akzent)
+                    .padding(.horizontal, 10).frame(height: 24)
+                    .background(Farbe.toenung(Farbe.akzent, 1.2))
+                    .overlay(Capsule().strokeBorder(Farbe.akzent.opacity(0.35)))
                     .clipShape(Capsule())
                     .padding(.bottom, 5)
                     .help("Diese Rückmeldungen gehen mit der nächsten Nachricht an Claude")
                 }
+                // Primärknopf: volle Akzentfläche, sobald es etwas zu senden gibt.
+                let leer = z.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && z.panelAntworten == 0
                 Image(systemName: "arrow.up")
-                    .font(.system(size: 13, weight: .heavy))
-                    .foregroundColor(.white)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(leer ? Farbe.dezent : Farbe.akzentText)
                     .frame(width: 30, height: 30)
-                    .background(z.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && z.panelAntworten == 0 ? Farbe.leise.opacity(0.4) : Farbe.text)
+                    .background(leer ? Farbe.flaecheTief : Farbe.akzent)
                     .clipShape(Circle())
                     .padding(.bottom, 2)
                     .contentShape(Circle())
                     .onTapGesture { z.abschicken() }
             }
             .padding(.horizontal, 10).padding(.vertical, 4)
-            .background(Farbe.karte)
-            .overlay(RoundedRectangle(cornerRadius: 12).stroke(z.hatFokus ? Farbe.hex(0x5B8DEF) : Farbe.linie, lineWidth: 1.5))
-            .clipShape(RoundedRectangle(cornerRadius: 12))
+            .flaeche(Farbe.karte, rand: z.hatFokus ? Farbe.akzent.opacity(0.8) : Farbe.linieStark, radius: Radius.gross)
+            .kartenSchatten()
             .contentShape(Rectangle())
             .onTapGesture { z.fokus() }
         }
-        .padding(.horizontal, 10).padding(.top, 6).padding(.bottom, 10)
+        .padding(.horizontal, 12).padding(.top, 6).padding(.bottom, 10)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-        .background(Color.white)
+        .background(Farbe.inhalt)
     }
 }
 

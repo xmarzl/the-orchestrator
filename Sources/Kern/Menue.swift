@@ -54,9 +54,9 @@ struct MenueAnsicht: View {
             if let o = z.offen, let p = punkte.first(where: { $0.id == o }), let unter = p.unter {
                 ScrollView(.vertical) { liste(unter, haupt: false) }
                     .frame(width: MenueAnsicht.breite, height: MenueAnsicht.hoehe(min(6, unter.count)))
-                    .background(Farbe.flaeche)
-                    .overlay(RoundedRectangle(cornerRadius: 11).stroke(Farbe.linie))
-                    .clipShape(RoundedRectangle(cornerRadius: 11))
+                    .background(Farbe.karteHoch)
+                    .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Farbe.linie))
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
             }
             Spacer(minLength: 0)
         }
@@ -78,15 +78,16 @@ struct MenueAnsicht: View {
             ForEach(haupt ? l : MenueAnsicht.sortiert(l, z)) { p in
                 HStack(spacing: 9) {
                     if !p.symbol.isEmpty {
-                        Image(systemName: p.symbol).font(.system(size: 12, weight: .semibold)).frame(width: 16)
+                        Image(systemName: p.symbol).font(.system(size: 12, weight: .regular))
+                            .foregroundColor(p.gefahr ? Farbe.warn : Farbe.leise).frame(width: 16)
                     }
-                    Text(p.titel).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                    Text(p.titel).font(.system(size: 13)).lineLimit(1)
                     Spacer(minLength: 8)
-                    if p.unter != nil { Image(systemName: "chevron.right").font(.system(size: 10, weight: .bold)) }
+                    if p.unter != nil { Image(systemName: "chevron.right").font(.system(size: 9, weight: .medium)).foregroundColor(Farbe.dezent) }
                     if let st = MenueAnsicht.stern(p, z) {
                         Image(systemName: st ? "star.fill" : "star")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundColor(st ? Farbe.hex(0xE8A317) : Farbe.leise)
+                            .font(.system(size: 11, weight: .regular))
+                            .foregroundColor(st ? Farbe.balkenGelb : Farbe.dezent)
                             .frame(width: 24, height: 24)
                             .contentShape(Rectangle())
                             .onTapGesture {
@@ -97,8 +98,8 @@ struct MenueAnsicht: View {
                 }
                 .foregroundColor(p.gefahr ? Farbe.warn : Farbe.text)
                 .padding(.horizontal, 10).frame(height: MenueAnsicht.zeile)
-                .background(z.hover == p.id || (haupt && z.offen == p.id) ? Farbe.hex(0xDCE6FB) : Color.clear)
-                .clipShape(RoundedRectangle(cornerRadius: 7))
+                .background(z.hover == p.id || (haupt && z.offen == p.id) ? (p.gefahr ? Farbe.toenung(Farbe.warn) : Farbe.hover) : Color.clear)
+                .clipShape(RoundedRectangle(cornerRadius: Radius.klein))
                 .contentShape(Rectangle())
                 .onHover { drin in
                     if drin {
@@ -116,9 +117,9 @@ struct MenueAnsicht: View {
         }
         .padding(5)
         .frame(width: MenueAnsicht.breite)
-        .background(haupt ? Farbe.flaeche : Color.clear)
-        .overlay(haupt ? RoundedRectangle(cornerRadius: 11).stroke(Farbe.linie) : nil)
-        .clipShape(RoundedRectangle(cornerRadius: 11))
+        .background(haupt ? Farbe.karteHoch : Color.clear)
+        .overlay(haupt ? RoundedRectangle(cornerRadius: 10).strokeBorder(Farbe.linie) : nil)
+        .clipShape(RoundedRectangle(cornerRadius: 10))
     }
 
     // Unterliste öffnen: das Fenster wächst nach rechts, die Hauptliste bleibt stehen.
@@ -232,7 +233,8 @@ struct FokusFeld: NSViewRepresentable {
         let t = Feld(frame: .zero)
         t.allesMarkieren = allesMarkieren
         t.verloren = verloren
-        t.font = .systemFont(ofSize: 13, weight: .semibold)
+        t.font = .systemFont(ofSize: 13, weight: .medium)
+        t.textColor = Design.ns(Design.t.text)
         t.isBordered = false
         t.isBezeled = false
         t.drawsBackground = false

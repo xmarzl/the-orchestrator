@@ -116,14 +116,14 @@ func chatSelbsttest(_ ziel: String) {
 
     // Bilder: Liste mit Subagent und MCP, offene Karte, Kopfleiste einer Session im Chat (ohne Umschalter Terminal | Chat).
     m.einspielen(frage("r4", "touch /tmp/beispiel/y", vorschlaege: true))
-    png(ChatSitzungAnsicht(m).background(Color.white), 1000, 720, "chat-ansicht")
+    png(ChatSitzungAnsicht(m).background(Farbe.inhalt), 1000, 720, "chat-ansicht")
     let s = Sitzung(fenster: "selbsttest", ordner: "/tmp/beispiel", sessionID: "s1")
     s.name = "Beispiel-Session"
     s.ansicht = "chat"
     png(KopfLeiste(s), 1060, 48, "kopf-chat")
     let k = ChatModell(ordner: "/tmp/beispiel", name: "Beispiel-Session", starten: false)
     for l in [zeilen[0], zeilen[3], frage("k1", "touch /tmp/beispiel/x", vorschlaege: true)] { k.einspielen(l) }
-    png(ChatSitzungAnsicht(k).background(Color.white), 1000, 520, "chat-karte")
+    png(ChatSitzungAnsicht(k).background(Farbe.inhalt), 1000, 520, "chat-karte")
 
     print("Selbsttest Chat \(geprueft - fehler)/\(geprueft) \(fehler == 0 ? "grün" : "ROT")")
     if fehler > 0 { exit(1) }

@@ -230,17 +230,12 @@ public struct DialogKarte: View {
             if let d = z.dialog {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack(spacing: 8) {
-                        Text("Auswahl")
-                            .font(.system(size: 12, weight: .bold))
-                            .foregroundColor(.white)
-                            .padding(.horizontal, 9).frame(height: 22)
-                            .background(Status.wartet)
-                            .clipShape(Capsule())
+                        WarteMarke(t: "Auswahl")
                         if !d.titel.isEmpty { Text(d.titel).font(.system(size: 14, weight: .semibold)).lineLimit(1) }
                         Spacer(minLength: 8)
                         if z.imTerminal != nil {
                             Text("Im Terminal")
-                                .font(.system(size: 12, weight: .medium))
+                                .font(.system(size: 12, weight: .regular))
                                 .foregroundColor(Farbe.leise)
                                 .contentShape(Rectangle())
                                 .onTapGesture { z.terminal() }
@@ -258,8 +253,7 @@ public struct DialogKarte: View {
                                             .fixedSize(horizontal: false, vertical: true)
                                             .padding(.horizontal, 10).padding(.vertical, 8)
                                             .frame(maxWidth: .infinity, alignment: .leading)
-                                            .background(Farbe.flaeche)
-                                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                                            .flaeche(Farbe.einlage)
                                     } else {
                                         Text(g.text).font(.system(size: 12.5)).foregroundColor(Farbe.leise)
                                             .textSelection(.enabled)
@@ -271,25 +265,22 @@ public struct DialogKarte: View {
                         }
                         .frame(maxHeight: Self.maxInhaltHoehe)
                     }
-                    if !d.frage.isEmpty { Text(d.frage).font(.system(size: 14, weight: .semibold)) }
+                    if !d.frage.isEmpty { Text(d.frage).font(.system(size: 14, weight: .semibold)).padding(.top, 2) }
                     VStack(alignment: .leading, spacing: 6) {
                         ForEach(d.optionen, id: \.index) { o in knopf(o, haupt: o.index == d.markiert) }
                     }
                     if d.abbrechbar {
                         Text("Abbrechen")
-                            .font(.system(size: 12, weight: .medium))
+                            .font(.system(size: 12, weight: .regular))
                             .foregroundColor(Farbe.leise)
                             .contentShape(Rectangle())
                             .onTapGesture { z.abbrechen() }
                     }
                 }
-                .padding(14)
+                .padding(16)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Farbe.karte)
-                .overlay(RoundedRectangle(cornerRadius: 12).stroke(Status.wartet, lineWidth: 2))
-                .clipShape(RoundedRectangle(cornerRadius: 12))
-                .shadow(color: .black.opacity(0.14), radius: 8, y: 2)
-                .padding(8)
+                .warteKarte()
+                .padding(10)
             }
         }
         .fixedSize(horizontal: false, vertical: true)
@@ -302,21 +293,22 @@ public struct DialogKarte: View {
     func knopf(_ o: TerminalDialog.Option, haupt: Bool) -> some View {
         let hover = z.hover == o.index
         return HStack(spacing: 10) {
+            // Ziffer als kleine Taste. Die markierte Option ist der Hauptknopf in der Akzentfarbe.
             Text(o.nr.map(String.init) ?? "\(o.index + 1)")
-                .font(.system(size: 11, weight: .bold, design: .rounded))
-                .foregroundColor(haupt ? Farbe.text : Farbe.leise)
+                .font(.system(size: 11, weight: .medium).monospacedDigit())
+                .foregroundColor(haupt ? Farbe.akzentText : Farbe.leise)
                 .frame(width: 20, height: 20)
-                .background(haupt ? Color.white : Farbe.flaeche)
-                .clipShape(Circle())
-            Text(o.text).font(.system(size: 13, weight: .semibold)).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                .background(haupt ? Farbe.akzentText.opacity(0.16) : Farbe.flaecheTief)
+                .clipShape(RoundedRectangle(cornerRadius: 5))
+            Text(o.text).font(Schrift.zeile).lineLimit(2).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
         }
-        .foregroundColor(haupt ? .white : Farbe.text)
+        .foregroundColor(haupt ? Farbe.akzentText : Farbe.text)
         .padding(.horizontal, 12).padding(.vertical, 7)
         .frame(maxWidth: 560, alignment: .leading)
-        .background(haupt ? Farbe.text : Farbe.karte)
-        .overlay(RoundedRectangle(cornerRadius: 8).stroke(hover ? Farbe.text : Farbe.linie, lineWidth: hover ? 2 : 1))
-        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .background(haupt ? Farbe.akzent : (hover ? Farbe.hover : Farbe.karte))
+        .overlay(RoundedRectangle(cornerRadius: Radius.mittel).strokeBorder(haupt ? Color.clear : (hover ? Farbe.linieStark : Farbe.linie), lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: Radius.mittel))
         .contentShape(Rectangle())
         .onHover { drin in z.hover = drin ? o.index : (z.hover == o.index ? nil : z.hover) }
         .onTapGesture { z.waehlen(o) }

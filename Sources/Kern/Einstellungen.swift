@@ -285,7 +285,7 @@ public struct EinstellungenAnsicht: View {
     public var body: some View {
         GeometryReader { g in
             ZStack {
-                Color.black.opacity(0.14)
+                Farbe.schatten.opacity(Design.t.dunkel ? 0.35 : 0.12)
                     .contentShape(Rectangle())
                     .onTapGesture { z.schliessen() }
                 karte
@@ -299,19 +299,18 @@ public struct EinstellungenAnsicht: View {
     var karte: some View {
         VStack(spacing: 0) {
             HStack(spacing: 14) {
-                Text("Einstellungen").font(.system(size: 16, weight: .bold))
+                Text("Einstellungen").font(.system(size: 16, weight: .semibold))
                 HStack(spacing: 8) {
-                    Image(systemName: "magnifyingglass").font(.system(size: 13, weight: .bold)).foregroundColor(Farbe.leise)
+                    Image(systemName: "magnifyingglass").font(.system(size: 12, weight: .regular)).foregroundColor(Farbe.dezent)
                     EinstellSuche(z: z).frame(height: 22)
                 }
                 .padding(.horizontal, 10).frame(width: 300, height: 32)
-                .background(Farbe.flaeche)
-                .clipShape(RoundedRectangle(cornerRadius: 8))
+                .flaeche(Farbe.flaecheTief)
                 Spacer(minLength: 8)
                 Text(z.pfadAnzeige ?? (z.datei as NSString).abbreviatingWithTildeInPath)
-                    .font(.system(size: 12, design: .monospaced)).foregroundColor(Farbe.leise).lineLimit(1)
+                    .font(.system(size: 11.5, design: .monospaced)).foregroundColor(Farbe.dezent).lineLimit(1)
                 Image(systemName: "xmark")
-                    .font(.system(size: 13, weight: .bold)).foregroundColor(Farbe.leise)
+                    .font(.system(size: 12, weight: .medium)).foregroundColor(Farbe.leise)
                     .frame(width: 28, height: 28).contentShape(Rectangle())
                     .onTapGesture { z.schliessen() }
             }
@@ -319,10 +318,10 @@ public struct EinstellungenAnsicht: View {
             Rectangle().fill(Farbe.linie).frame(height: 1)
             if let f = z.lesefehler {
                 Text("\((z.datei as NSString).lastPathComponent) \(f)")
-                    .font(.system(size: 13, weight: .semibold)).foregroundColor(.white)
+                    .font(Schrift.zeile).foregroundColor(Farbe.warn)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 18).frame(height: 34)
-                    .background(Farbe.warn)
+                    .background(Farbe.toenung(Farbe.warn, 1.2))
             }
             HStack(spacing: 0) {
                 seitenleiste.frame(width: 290)
@@ -330,10 +329,10 @@ public struct EinstellungenAnsicht: View {
                 zeilen
             }
         }
-        .background(Farbe.karte)
+        .background(Farbe.karteHoch)
         .clipShape(RoundedRectangle(cornerRadius: 14))
-        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Farbe.linie))
-        .shadow(color: .black.opacity(0.18), radius: 24, y: 10)
+        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Farbe.linie))
+        .kartenSchatten(true)
     }
 
     var seitenleiste: some View {
@@ -343,14 +342,15 @@ public struct EinstellungenAnsicht: View {
                 ForEach([AppEinstellungen.gruppe, Einstellungen.gesetzt] + Einstellungen.gruppen, id: \.self) { g in
                     let aktiv = !suche && z.gruppe == g
                     HStack(spacing: 8) {
-                        Text(g).font(.system(size: 13, weight: aktiv ? .semibold : .regular)).lineLimit(1)
+                        Text(g).font(.system(size: 13, weight: aktiv ? .medium : .regular)).foregroundColor(aktiv ? Farbe.text : Farbe.leise).lineLimit(1)
                         Spacer(minLength: 4)
-                        Text("\(g == AppEinstellungen.gruppe ? AppEinstellungen.anzahl : z.anzahl(g))").font(.system(size: 11, weight: .semibold)).foregroundColor(Farbe.leise)
+                        Text("\(g == AppEinstellungen.gruppe ? AppEinstellungen.anzahl : z.anzahl(g))").font(Schrift.zahl).foregroundColor(Farbe.dezent)
                     }
                     .padding(.horizontal, 10).frame(height: 30)
-                    .background(aktiv ? Farbe.karte : (z.hover == "g:" + g ? Farbe.karte.opacity(0.6) : Color.clear))
-                    .overlay(RoundedRectangle(cornerRadius: 7).stroke(aktiv ? Farbe.linie : Color.clear))
-                    .clipShape(RoundedRectangle(cornerRadius: 7))
+                    .background(aktiv ? Farbe.karte : (z.hover == "g:" + g ? Farbe.hover : Color.clear))
+                    .overlay(RoundedRectangle(cornerRadius: Radius.klein).strokeBorder(aktiv ? Farbe.linie : Color.clear))
+                    .overlay(alignment: .leading) { if aktiv { Capsule().fill(Farbe.akzent).frame(width: 2, height: 14).padding(.leading, 3) } }
+                    .clipShape(RoundedRectangle(cornerRadius: Radius.klein))
                     .contentShape(Rectangle())
                     .onHover { drin in z.hover = drin ? "g:" + g : (z.hover == "g:" + g ? nil : z.hover) }
                     .onTapGesture {
@@ -375,12 +375,12 @@ public struct EinstellungenAnsicht: View {
                     AppEinstellungenListe()
                 } else if l.isEmpty {
                     Text(suche ? "Keine Treffer" : "Keine Einstellung gesetzt")
-                        .font(.system(size: 13, weight: .semibold)).foregroundColor(Farbe.leise)
+                        .font(Schrift.zeile).foregroundColor(Farbe.dezent)
                         .frame(maxWidth: .infinity).frame(height: 80)
                 }
                 ForEach(l) { e in
                     EinstellZeile(z: z, e: e, gruppeZeigen: suche || z.gruppe == Einstellungen.gesetzt)
-                    Rectangle().fill(Farbe.linie.opacity(0.6)).frame(height: 1)
+                    Rectangle().fill(Farbe.linie).frame(height: 1)
                 }
             }
             .padding(.horizontal, 22)
@@ -398,11 +398,11 @@ struct EinstellZeile: View {
         let ist = z.wert(e)
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
-                Text(e.schluessel).font(.system(size: 13, weight: .semibold, design: .monospaced)).textSelection(.enabled)
+                Text(e.schluessel).font(.system(size: 12.5, weight: .medium, design: .monospaced)).textSelection(.enabled)
                 if !e.schreibbar { marke(e.status == "unbekannt" ? "unbekannt" : e.status == "entfernt" ? "entfernt" : e.sensibel ? "sensibel" : "nur lesen") }
                 if e.status == "veraltet" { marke("veraltet") }
                 if gruppeZeigen, e.gruppe != Einstellungen.gesetzt {
-                    Text(e.gruppe).font(.system(size: 11)).foregroundColor(Farbe.leise)
+                    Text(e.gruppe).font(.system(size: 11)).foregroundColor(Farbe.dezent)
                 }
             }
             if !e.beschreibung.isEmpty {
@@ -411,7 +411,7 @@ struct EinstellZeile: View {
             }
             steuerung(ist).disabled(z.lesefehler != nil)
             if let f = z.fehler[e.id] {
-                Text(f).font(.system(size: 12, weight: .semibold)).foregroundColor(Farbe.warn)
+                Text(f).font(Schrift.kleinMittel).foregroundColor(Farbe.warn)
             }
         }
         .padding(.vertical, 12)
@@ -419,9 +419,9 @@ struct EinstellZeile: View {
     }
 
     func marke(_ t: String) -> some View {
-        Text(t).font(.system(size: 10.5, weight: .semibold)).foregroundColor(Farbe.leise)
-            .padding(.horizontal, 6).frame(height: 18)
-            .background(Farbe.flaeche).clipShape(Capsule())
+        Text(t).font(.system(size: 10.5, weight: .medium)).foregroundColor(Farbe.leise)
+            .padding(.horizontal, 7).frame(height: 18)
+            .background(Farbe.flaecheTief).clipShape(Capsule())
     }
 
     @ViewBuilder
@@ -453,13 +453,13 @@ struct EinstellZeile: View {
             let t = ist?.schreiben() ?? ""
             JSONFeld(text: t, platzhalter: e.standard?.schreiben() ?? "nicht gesetzt") { z.eingabe(typ, $0) }
                 .padding(1)
-                .overlay(RoundedRectangle(cornerRadius: 7).stroke(Farbe.linie))
+                .overlay(RoundedRectangle(cornerRadius: Radius.klein).strokeBorder(Farbe.linie))
                 .frame(maxWidth: 620)
                 .frame(height: CGFloat(min(12, max(1, t.components(separatedBy: "\n").count))) * 17 + 14)
         }
     }
 
-    // Knöpfe je Wert. Gesetzter Wert dunkel. Nicht gesetzt: der Standard grau.
+    // Knöpfe je Wert. Gesetzter Wert mit Akzentkontur. Nicht gesetzt: der Standard grau.
     func knoepfe(_ l: [(String, JWert)], _ ist: JWert?) -> some View {
         let ohneStandard = e.standard == nil || !l.contains { JWert.gleich($0.1, e.standard!) }
         return Fluss(abstand: 6) {
@@ -477,12 +477,12 @@ struct EinstellZeile: View {
         let id = e.id + "|" + t
         let hover = z.hover == id
         return Text(t)
-            .font(.system(size: 12.5, weight: gesetzt ? .semibold : .medium))
-            .foregroundColor(gesetzt ? .white : standard ? Farbe.leise : Farbe.text)
+            .font(.system(size: 12.5, weight: .medium))
+            .foregroundColor(gesetzt ? Farbe.akzent : standard ? Farbe.leise : Farbe.text)
             .padding(.horizontal, 11).frame(height: 26)
-            .background(gesetzt ? Farbe.text : standard ? Farbe.flaeche : Farbe.karte)
-            .overlay(RoundedRectangle(cornerRadius: 7).stroke(gesetzt ? Farbe.text : hover ? Farbe.text : standard ? Farbe.leise.opacity(0.45) : Farbe.linie, lineWidth: hover ? 1.5 : 1))
-            .clipShape(RoundedRectangle(cornerRadius: 7))
+            .background(gesetzt ? Farbe.toenung(Farbe.akzent) : standard ? Farbe.flaecheTief : (hover ? Farbe.hover : Farbe.karte))
+            .overlay(RoundedRectangle(cornerRadius: Radius.klein).strokeBorder(gesetzt ? Farbe.akzent.opacity(0.75) : hover ? Farbe.linieStark : standard ? Farbe.linieStark : Farbe.linie, lineWidth: 1))
+            .clipShape(RoundedRectangle(cornerRadius: Radius.klein))
             .contentShape(Rectangle())
             .onHover { drin in z.hover = drin ? id : (z.hover == id ? nil : z.hover) }
             .onTapGesture(perform: aktion)
@@ -574,6 +574,7 @@ struct EinstellFeld: NSViewRepresentable {
     func makeNSView(context: Context) -> NSTextField {
         let t = NSTextField(frame: .zero)
         t.font = .monospacedSystemFont(ofSize: 12.5, weight: .regular)
+        t.textColor = Design.ns(Design.t.text)
         t.isBezeled = true
         t.bezelStyle = .roundedBezel
         t.focusRingType = .none
@@ -631,8 +632,13 @@ struct JSONFeld: NSViewRepresentable {
         s.borderType = .noBorder
         s.hasVerticalScroller = true
         s.autohidesScrollers = true
+        s.drawsBackground = true
+        s.backgroundColor = Design.ns(Design.t.karte)
         if let t = s.documentView as? NSTextView {
             t.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
+            t.backgroundColor = Design.ns(Design.t.karte)
+            t.textColor = Design.ns(Design.t.text)
+            t.insertionPointColor = Design.ns(Design.t.akzent)
             t.isRichText = false
             t.isAutomaticQuoteSubstitutionEnabled = false
             t.isAutomaticDashSubstitutionEnabled = false
@@ -651,7 +657,7 @@ struct JSONFeld: NSViewRepresentable {
         t.isEditable = context.environment.isEnabled
         t.setValue(NSAttributedString(string: platzhalter, attributes: [
             .font: NSFont.monospacedSystemFont(ofSize: 12, weight: .regular),
-            .foregroundColor: NSColor(calibratedRed: 0.36, green: 0.39, blue: 0.44, alpha: 0.75),
+            .foregroundColor: Design.ns(Design.t.dezent),
         ]), forKey: "placeholderAttributedString")
         if t.window?.firstResponder !== t, t.string != text { t.string = text }
     }

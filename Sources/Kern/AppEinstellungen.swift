@@ -61,15 +61,15 @@ public struct AppEinstellungenListe: View {
     public var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             zeile("Chat-Ansicht", AppEinstellungenListe.chatText, a.chatAnsicht) { a.chatAnsicht = $0 }
-            Rectangle().fill(Farbe.linie.opacity(0.6)).frame(height: 1)
+            Rectangle().fill(Farbe.linie).frame(height: 1)
             zeile("Cmd+Q beendet Chats", AppEinstellungenListe.cmdQText, a.cmdQBeendetChats) { a.cmdQBeendetChats = $0 }
-            Rectangle().fill(Farbe.linie.opacity(0.6)).frame(height: 1)
+            Rectangle().fill(Farbe.linie).frame(height: 1)
             zeile("Leere Ordner unten", AppEinstellungenListe.leereText, a.leereOrdnerUnten) { a.leereOrdnerUnten = $0 }
-            Rectangle().fill(Farbe.linie.opacity(0.6)).frame(height: 1)
+            Rectangle().fill(Farbe.linie).frame(height: 1)
             zeile("Wartende nach oben", AppEinstellungenListe.wartendeText, a.wartendeNachOben) { a.wartendeNachOben = $0 }
-            Rectangle().fill(Farbe.linie.opacity(0.6)).frame(height: 1)
+            Rectangle().fill(Farbe.linie).frame(height: 1)
             zeile("Sekunden anzeigen", AppEinstellungenListe.sekundenText, a.sekundenAnzeigen) { a.sekundenAnzeigen = $0 }
-            Rectangle().fill(Farbe.linie.opacity(0.6)).frame(height: 1)
+            Rectangle().fill(Farbe.linie).frame(height: 1)
             zeile("Benachrichtigungen", AppEinstellungenListe.meldungText, a.benachrichtigungen) { a.benachrichtigungen = $0 }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -79,10 +79,10 @@ public struct AppEinstellungenListe: View {
     func zeile(_ titel: String, _ text: String, _ wert: Bool, _ setzen: @escaping (Bool) -> Void) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
-                Text(titel).font(.system(size: 13, weight: .semibold))
+                Text(titel).font(Schrift.kopf)
                 Image(systemName: "questionmark.circle")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundColor(Farbe.leise)
+                    .font(.system(size: 12, weight: .regular))
+                    .foregroundColor(Farbe.dezent)
                     .contentShape(Rectangle())
                     .help(text)
             }
@@ -95,15 +95,13 @@ public struct AppEinstellungenListe: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    // Optik wie EinstellZeile.knopf: gesetzter Wert dunkel.
+    // Optik wie EinstellZeile.knopf: gesetzter Wert mit Akzentkontur und zarter Tönung.
     func knopf(_ t: String, _ gesetzt: Bool, _ aktion: @escaping () -> Void) -> some View {
         Text(t)
-            .font(.system(size: 12.5, weight: gesetzt ? .semibold : .medium))
-            .foregroundColor(gesetzt ? .white : Farbe.text)
+            .font(.system(size: 12.5, weight: .medium))
+            .foregroundColor(gesetzt ? Farbe.akzent : Farbe.leise)
             .padding(.horizontal, 11).frame(height: 26)
-            .background(gesetzt ? Farbe.text : Farbe.karte)
-            .overlay(RoundedRectangle(cornerRadius: 7).stroke(gesetzt ? Farbe.text : Farbe.linie))
-            .clipShape(RoundedRectangle(cornerRadius: 7))
+            .flaeche(gesetzt ? Farbe.toenung(Farbe.akzent) : Farbe.karte, rand: gesetzt ? Farbe.akzent.opacity(0.7) : Farbe.linie, radius: Radius.klein)
             .contentShape(Rectangle())
             .onTapGesture(perform: aktion)
     }

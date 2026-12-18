@@ -93,7 +93,7 @@ public struct ReiterLeiste: View {
         }
         .padding(.leading, 8).padding(.trailing, 0)
         .frame(height: 34)
-        .background(Farbe.karte)
+        .background(Farbe.kopf)
         .overlay(Rectangle().fill(Farbe.linie).frame(height: 1), alignment: .bottom)
     }
 
@@ -101,15 +101,8 @@ public struct ReiterLeiste: View {
         let an = r.aktiv == x
         let arbeiten = x == .agents ? m.arbeitendeAgents : 0
         return HStack(spacing: 5) {
-            Text(x.titel).font(.system(size: 13, weight: an ? .semibold : .regular))
-            if arbeiten > 0 {
-                Text("\(arbeiten)")
-                    .font(.system(size: 10, weight: .bold, design: .rounded))
-                    .foregroundColor(.white)
-                    .padding(.horizontal, 5).frame(minWidth: 16, minHeight: 16)
-                    .background(Status.arbeitet)
-                    .clipShape(Capsule())
-            }
+            Text(x.titel).font(.system(size: 13, weight: an ? .medium : .regular))
+            if arbeiten > 0 { Zahl(n: arbeiten, farbe: Status.arbeitet) }
             if x == .terminal, r.dialog, !an {
                 Circle().fill(Status.wartet).frame(width: 8, height: 8)
             }
@@ -117,7 +110,7 @@ public struct ReiterLeiste: View {
         .foregroundColor(an ? Farbe.text : Farbe.leise)
         .padding(.horizontal, 10)
         .frame(height: 33)
-        .overlay(Rectangle().fill(an ? Farbe.text : Color.clear).frame(height: 2), alignment: .bottom)
+        .overlay(Capsule().fill(an ? Farbe.akzent : Color.clear).frame(height: 2), alignment: .bottom)
         .contentShape(Rectangle())
         .onTapGesture { r.waehlen(x) }
     }
@@ -139,12 +132,12 @@ public struct ReiterInhalt: View {
             case .log: LogText(eintraege: m.log, z: r.ansicht)
             case .befehle: BefehlText(schluessel: "befehle", eintraege: m.befehle, z: r.ansicht)
             case .agents: AgentsAnsicht(m: m, z: r.ansicht)
-            case .terminal: Color.white
+            case .terminal: Farbe.inhalt
             }
         }
         .id(m.sitzungID + "/" + r.aktiv.rawValue)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color.white)
+        .background(Farbe.inhalt)
         .foregroundColor(Farbe.text)
     }
 }
@@ -283,7 +276,7 @@ struct LogZeile: View {
     var body: some View {
         if e.vonNutzer {
             HStack(alignment: .top, spacing: 8) {
-                Image(systemName: "chevron.right").font(.system(size: 10, weight: .heavy)).padding(.top, 3)
+                Image(systemName: "chevron.right").font(.system(size: 10, weight: .medium)).padding(.top, 3)
                 Text(e.text).font(.system(size: 12, weight: .medium)).lineLimit(2).truncationMode(.tail)
                 Spacer(minLength: 0)
                 Text(Uhr.text(e.zeit)).font(.system(size: 10, design: .monospaced))
@@ -389,7 +382,7 @@ struct BefehlZeile: View {
             HStack(spacing: 2) {
                 Text(Uhr.text(e.zeit)).font(.system(size: 10, design: .monospaced)).foregroundColor(Farbe.leise)
                 Image(systemName: offen ? "chevron.up" : "chevron.down")
-                    .font(.system(size: 10, weight: .bold))
+                    .font(.system(size: 10, weight: .medium))
                     .foregroundColor(Farbe.leise)
                     .frame(width: 22, height: 18)
                     .contentShape(Rectangle())
@@ -400,17 +393,17 @@ struct BefehlZeile: View {
         }
         .padding(.horizontal, 10).padding(.vertical, e.istShell ? 10 : 7)
         .background(Farbe.karte)
-        .overlay(RoundedRectangle(cornerRadius: 8).stroke(e.fehler ? Farbe.warn.opacity(0.55) : Farbe.linie))
-        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: Radius.mittel).strokeBorder(e.fehler ? Farbe.warn.opacity(0.55) : Farbe.linie))
+        .clipShape(RoundedRectangle(cornerRadius: Radius.mittel))
     }
 
     @ViewBuilder var zustand: some View {
         if e.ergebnis == nil {
             Circle().fill(Status.arbeitet).frame(width: 8, height: 8)
         } else if e.fehler {
-            Image(systemName: "xmark").font(.system(size: 11, weight: .heavy)).foregroundColor(Farbe.warn)
+            Image(systemName: "xmark").font(.system(size: 11, weight: .semibold)).foregroundColor(Farbe.warn)
         } else {
-            Image(systemName: "checkmark").font(.system(size: 11, weight: .bold)).foregroundColor(Status.ruhig)
+            Image(systemName: "checkmark").font(.system(size: 11, weight: .medium)).foregroundColor(Status.ruhig)
         }
     }
 }
@@ -453,31 +446,29 @@ struct AgentKarte: View {
     let a: AgentInfo
     var body: some View {
         HStack(spacing: 11) {
-            Circle().fill(AgentFarbe.farbe(a.zustand)).frame(width: 10, height: 10)
+            Signal(farbe: AgentFarbe.farbe(a.zustand), d: 8)
             VStack(alignment: .leading, spacing: 4) {
-                Text(a.beschreibung).font(.system(size: 13, weight: .semibold)).lineLimit(1).truncationMode(.tail)
+                Text(a.beschreibung).font(Schrift.zeile).lineLimit(1).truncationMode(.tail)
                 HStack(spacing: 7) {
-                    Text(a.zustand.rawValue).font(.system(size: 11, weight: .semibold)).foregroundColor(AgentFarbe.farbe(a.zustand))
+                    Text(a.zustand.rawValue).font(.system(size: 11, weight: .medium)).foregroundColor(a.zustand == .arbeitet ? Status.arbeitet : Farbe.leise)
                     if !a.typ.isEmpty {
-                        Text(a.typ).font(.system(size: 11, weight: .medium))
-                            .padding(.horizontal, 6).padding(.vertical, 1)
-                            .background(Farbe.flaeche)
-                            .clipShape(RoundedRectangle(cornerRadius: 5))
+                        Text(a.typ).font(.system(size: 11, weight: .medium)).foregroundColor(Farbe.leise)
+                            .padding(.horizontal, 7).padding(.vertical, 1)
+                            .background(Farbe.flaecheTief)
+                            .clipShape(Capsule())
                     }
                     if !a.modell.isEmpty { Text(a.modell).font(.system(size: 11)).foregroundColor(Farbe.leise) }
                 }
             }
             Spacer(minLength: 8)
             VStack(alignment: .trailing, spacing: 4) {
-                Text(a.befehle.count == 1 ? "1 Befehl" : "\(a.befehle.count) Befehle").font(.system(size: 11, weight: .semibold))
+                Text(a.befehle.count == 1 ? "1 Befehl" : "\(a.befehle.count) Befehle").font(.system(size: 11, weight: .medium))
                 Text("\(Uhr.text(a.start)) – \(Uhr.text(a.letzte))").font(.system(size: 11, design: .monospaced)).foregroundColor(Farbe.leise)
             }
-            Image(systemName: "chevron.right").font(.system(size: 11, weight: .bold)).foregroundColor(Farbe.leise)
+            Image(systemName: "chevron.right").font(.system(size: 10, weight: .medium)).foregroundColor(Farbe.dezent)
         }
-        .padding(.horizontal, 12).padding(.vertical, 10)
-        .background(Farbe.karte)
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Farbe.linie))
-        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .padding(.horizontal, 14).padding(.vertical, 11)
+        .flaeche(Farbe.karte, radius: Radius.gross)
     }
 }
 
@@ -499,12 +490,12 @@ struct AgentDetail: View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
                 Image(systemName: "chevron.left")
-                    .font(.system(size: 13, weight: .bold))
+                    .font(.system(size: 12, weight: .medium))
                     .frame(width: 28, height: 28)
                     .contentShape(Rectangle())
                     .onTapGesture(perform: zurueck)
-                Circle().fill(AgentFarbe.farbe(a.zustand)).frame(width: 9, height: 9)
-                Text(a.beschreibung).font(.system(size: 13, weight: .semibold)).lineLimit(1).truncationMode(.tail)
+                Signal(farbe: AgentFarbe.farbe(a.zustand), d: 8)
+                Text(a.beschreibung).font(Schrift.kopf).lineLimit(1).truncationMode(.tail)
                 if !a.modell.isEmpty { Text(a.modell).font(.system(size: 11)).foregroundColor(Farbe.leise) }
                 Spacer(minLength: 8)
                 // Gleiches Design wie die Reiterleiste oben: aktiver Reiter fett und unterstrichen.
@@ -512,20 +503,17 @@ struct AgentDetail: View {
                     ForEach([Reiter.log, .befehle], id: \.self) { t in
                         let an = teil == t
                         HStack(spacing: 5) {
-                            Text(t == .log ? "Log" : "Befehle").font(.system(size: 13, weight: an ? .semibold : .regular))
+                            Text(t == .log ? "Log" : "Befehle").font(.system(size: 13, weight: an ? .medium : .regular))
                             if t == .befehle, !a.befehle.isEmpty {
                                 Text("\(a.befehle.count)")
-                                    .font(.system(size: 10, weight: .bold, design: .rounded))
-                                    .foregroundColor(an ? Farbe.text : Farbe.leise)
-                                    .padding(.horizontal, 5).frame(minWidth: 16, minHeight: 16)
-                                    .background(Farbe.flaeche)
-                                    .clipShape(Capsule())
+                                    .font(Schrift.zahl)
+                                    .foregroundColor(Farbe.dezent)
                             }
                         }
                         .foregroundColor(an ? Farbe.text : Farbe.leise)
                         .padding(.horizontal, 10)
                         .frame(height: 42)
-                        .overlay(Rectangle().fill(an ? Farbe.text : Color.clear).frame(height: 2), alignment: .bottom)
+                        .overlay(Capsule().fill(an ? Farbe.akzent : Color.clear).frame(height: 2), alignment: .bottom)
                         .contentShape(Rectangle())
                         .onTapGesture { teil = t }
                     }
@@ -539,8 +527,8 @@ struct AgentDetail: View {
             if !a.auftrag.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 5) {
-                        Text("Auftrag").font(.system(size: 11, weight: .semibold))
-                        Image(systemName: auftragOffen ? "chevron.up" : "chevron.down").font(.system(size: 9, weight: .bold))
+                        Etikett("Auftrag", farbe: Farbe.leise)
+                        Image(systemName: auftragOffen ? "chevron.up" : "chevron.down").font(.system(size: 9, weight: .medium))
                         Spacer()
                     }
                     .foregroundColor(Farbe.leise)
@@ -704,7 +692,7 @@ enum Markdown {
         var a = (try? AttributedString(markdown: s, options: opt)) ?? AttributedString(s)
         for lauf in a.runs where lauf.inlinePresentationIntent?.contains(.code) == true {
             a[lauf.range].font = .system(size: groesse - 1, design: .monospaced)
-            a[lauf.range].backgroundColor = Farbe.hex(0xECEEF2)
+            a[lauf.range].backgroundColor = Farbe.hex(Design.t.dunkel ? Design.t.karteHoch : Design.t.grundTief)
         }
         return a
     }
@@ -743,12 +731,12 @@ struct MarkdownAnsicht: View {
             Text(Markdown.zeile(b.text, groesse)).font(.system(size: groesse)).fixedSize(horizontal: false, vertical: true)
         case .ueberschrift:
             Text(Markdown.zeile(b.text, groesse + 1))
-                .font(.system(size: b.ebene <= 2 ? groesse + 2 : groesse + 1, weight: .bold))
+                .font(.system(size: b.ebene <= 2 ? groesse + 2 : groesse + 1, weight: .semibold))
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 3)
         case .punkt:
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(b.marke).font(.system(size: groesse, weight: b.marke == "•" ? .bold : .regular)).foregroundColor(Farbe.leise)
+                Text(b.marke).font(.system(size: groesse, weight: .regular)).foregroundColor(Farbe.leise)
                 Text(Markdown.zeile(b.text, groesse)).font(.system(size: groesse)).fixedSize(horizontal: false, vertical: true)
             }
             .padding(.leading, CGFloat(b.ebene) * 16)

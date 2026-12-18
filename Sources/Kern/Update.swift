@@ -94,22 +94,22 @@ struct VersionZeile: View {
 
     func zeile(github: Bool, quelle: Bool) -> some View {
         HStack(spacing: 10) {
-            Text("v\(u.installiert)").font(.system(size: 11, weight: .semibold, design: .monospaced))
+            Text("v\(u.installiert)").font(.system(size: 11, weight: .medium).monospacedDigit())
             if github { link("GitHub", UpdateInfo.projektURL) }
             if quelle { Text("Open Source by Marcell Dirbach").font(.system(size: 11)).lineLimit(1) }
             if let neu = u.neu {
                 Text("Neue Version \(neu)")
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundColor(.white)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundColor(Status.wartet)
                     .padding(.horizontal, 9).frame(height: 22)
-                    .background(Status.wartet)
+                    .background(Farbe.toenung(Status.wartet, 1.2))
                     .clipShape(Capsule())
                     .contentShape(Capsule())
                     .onTapGesture { NSWorkspace.shared.open(URL(string: UpdateInfo.projektURL)!) }
                     .help("Projektseite öffnen")
             }
         }
-        .foregroundColor(Farbe.leise)
+        .foregroundColor(Farbe.dezent)
         .lineLimit(1)
         .fixedSize(horizontal: true, vertical: false)
     }

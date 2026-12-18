@@ -200,8 +200,9 @@ s.modus = "bypassPermissions"
 s.modell = "Fable 5.2"
 s.effort = "medium"
 s.balken = [
-    Balken(name: "Kontext", prozent: 21, text: "21 %"), Balken(name: "5h", prozent: 74, text: "74 % · 260 min"),
-    Balken(name: "7 Tage", prozent: 43, text: "43 % · Fr. 11:00"), Balken(name: "Fable", prozent: 30, text: "30 % · Fr. 11:00"),
+    // Demo-Text mit Prognose, wie ihn das Paket kontingent-prognose liefert.
+    Balken(name: "Kontext", prozent: 21, text: "21 %"), Balken(name: "5h", prozent: 74, text: "74 % · 260 min (reicht bis 13:10)"),
+    Balken(name: "7 Tage", prozent: 43, text: "43 % · Fr. 11:00 (reicht bis Reset)"), Balken(name: "Fable", prozent: 30, text: "30 % · Fr. 11:00 (reicht bis Reset)"),
 ]
 s.bloecke = b
 s.aufgeklappt = ["4", "1", "2"]
@@ -224,12 +225,14 @@ s.aktivSek = 4380
 func png<V: View>(_ v: V, _ breite: CGFloat, _ hoehe: CGFloat, _ name: String) {
     let h = NSHostingView(rootView: v.frame(width: breite, height: hoehe))
     h.frame = NSRect(x: 0, y: 0, width: breite, height: hoehe)
-    h.appearance = NSAppearance(named: .aqua)
+    h.appearance = Design.erscheinung
     h.layoutSubtreeIfNeeded()
     guard let rep = h.bitmapImageRepForCachingDisplay(in: h.bounds) else { return }
     h.cacheDisplay(in: h.bounds, to: rep)
     let pfad = "\(ziel)/\(name).png"
-    try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: pfad))
+    // In sRGB speichern: so zeigt jeder Betrachter die Farben der Tokens, auch ohne Farbmanagement.
+    let srgb = rep.converting(to: .sRGB, renderingIntent: .default) ?? rep
+    try? srgb.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: pfad))
     print(pfad)
 }
 
@@ -264,19 +267,21 @@ if let g = pr.gruppen[web]?.first {
 
 // Terminalfläche als Bild: so sieht Claude Code darin aus (das echte Terminal lässt sich offscreen nicht zeichnen).
 struct BeispielTerminal: View {
+    // Farben wie im echten Terminal der Variante: Schrift, ANSI-Grau (8) und ANSI-Grün (2).
+    static let schrift = Farbe.hex(Design.t.terminalText)
     let zeilen: [(String, Color)] = [
-        ("❯ Die Fehlermeldungen im Login sollen direkt unter dem Feld stehen.", Farbe.text),
-        ("", Farbe.text),
-        ("⏺ Ich passe das Formular an und nutze die vorhandene Validierung.", Farbe.text),
-        ("", Farbe.text),
-        ("⏺ Update(src/login/Formular.tsx)", Farbe.text),
-        ("  ⎿  12 Zeilen geändert", Farbe.leise),
-        ("", Farbe.text),
-        ("⏺ Bash(npm test -- login)", Farbe.text),
-        ("  ⎿  Tests: 18 bestanden, 18 gesamt", Farbe.hex(0x3DA35D)),
-        ("", Farbe.text),
-        ("⏺ Fertig: Die Fehlermeldung steht jetzt unter jedem Feld.", Farbe.text),
-        ("  Offen ist die Frage zu „Angemeldet bleiben“ rechts im Panel.", Farbe.text),
+        ("❯ Die Fehlermeldungen im Login sollen direkt unter dem Feld stehen.", Self.schrift),
+        ("", Self.schrift),
+        ("⏺ Ich passe das Formular an und nutze die vorhandene Validierung.", Self.schrift),
+        ("", Self.schrift),
+        ("⏺ Update(src/login/Formular.tsx)", Self.schrift),
+        ("  ⎿  12 Zeilen geändert", Farbe.hex(Design.t.ansi[8])),
+        ("", Self.schrift),
+        ("⏺ Bash(npm test -- login)", Self.schrift),
+        ("  ⎿  Tests: 18 bestanden, 18 gesamt", Farbe.hex(Design.t.ansi[2])),
+        ("", Self.schrift),
+        ("⏺ Fertig: Die Fehlermeldung steht jetzt unter jedem Feld.", Self.schrift),
+        ("  Offen ist die Frage zu „Angemeldet bleiben“ rechts im Panel.", Self.schrift),
     ]
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
@@ -287,7 +292,7 @@ struct BeispielTerminal: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(Color.white)
+        .background(Farbe.inhalt)
     }
 }
 
@@ -305,10 +310,10 @@ png(
 
 png(KopfLeiste(s), 1060, 48, "kopf")
 png(HStack(alignment: .top, spacing: 12) {
-    Auswahl.vorschau(Auswahl.modi, aktuell: "bypassPermissions").frame(width: 190)
-    Auswahl.vorschau(Auswahl.modelle, aktuell: "fable").frame(width: 190)
-    Auswahl.vorschau(Auswahl.efforts, aktuell: "medium").frame(width: 190)
-}.padding(12), 630, 210, "dropdowns")
+    Auswahl.vorschau(Auswahl.modi, aktuell: "bypassPermissions").frame(width: 210)
+    Auswahl.vorschau(Auswahl.modelle, aktuell: "fable").frame(width: 210)
+    Auswahl.vorschau(Auswahl.efforts, aktuell: "medium").frame(width: 210)
+}.padding(12).background(Farbe.flaeche), 690, 210, "dropdowns")
 MainActor.assumeIsolated {
     precondition(UpdateInfo.neuer("0.19.0", als: "0.18.7") && UpdateInfo.neuer("0.18.10", als: "0.18.9") && UpdateInfo.neuer("1.0", als: "0.99.9"), "Update: neuere Version erkannt")
     precondition(!UpdateInfo.neuer("0.18.7", als: "0.18.7") && !UpdateInfo.neuer("0.18.2", als: "0.18.7") && !UpdateInfo.neuer("abc", als: "0.18.7"), "Update: gleiche, ältere und ungültige Version nicht")
@@ -567,7 +572,7 @@ MainActor.assumeIsolated {
     @MainActor func karte(_ f: Rueckfrage, _ name: String, hoehe: CGFloat, gewaehlt: [Int: [String]] = [:], anders: [Int: String] = [:], textFuer: String? = nil) {
         let z = RueckfrageZustand()
         z.zeigen(f, gewaehlt: gewaehlt, anders: anders, textFuer: textFuer)
-        png(RueckfrageKarte(z).background(Color.white), 760, hoehe, name)
+        png(RueckfrageKarte(z).background(Farbe.inhalt), 760, hoehe, name)
     }
     karte(rfFreigabe, "rueckfrage-freigabe", hoehe: 220)
     karte(rfAuswahl, "rueckfrage-auswahl", hoehe: 300)
@@ -1312,7 +1317,7 @@ do {
         }.frame(height: max(ha, ho), alignment: .top), max(ha, ho))
     }
     let (auf, hAuf) = paar(pa, po), (zu, hZu) = paar(paZu, poZu)
-    png(VStack(alignment: .leading, spacing: 16) { auf; zu }.padding(12).frame(maxHeight: .infinity, alignment: .top).background(Color.white),
+    png(VStack(alignment: .leading, spacing: 16) { auf; zu }.padding(12).frame(maxHeight: .infinity, alignment: .top).background(Farbe.flaeche),
         Meldungen.breite * 2 + 40, hAuf + hZu + 40, "popups")
     print("Selbsttest Popups \(geprueft)/\(geprueft) grün")
 }
@@ -1321,7 +1326,7 @@ MainActor.assumeIsolated {
     dz.imTerminal = {}   // Terminal-Karte zeigt „Im Terminal“, im Chat fehlt der Knopf
     dz.zeigen(TerminalDialog.lesen(bildschirmFreigabe))
     precondition(dz.dialog != nil, "Karte zeigt den Dialog")
-    png(DialogKarte(dz).background(Color.white), 760, 470, "dialog-karte")
+    png(DialogKarte(dz).background(Farbe.inhalt), 760, 470, "dialog-karte")
     var gesendet = ""
     dz.senden = { gesendet = $0 }
     dz.waehlen(dz.dialog!.optionen[0])
@@ -1338,7 +1343,7 @@ MainActor.assumeIsolated {
     precondition(DialogKarte.gruppen(ld!.zeilen).count <= 2, "Diff-Zeilen werden ein Block")
     let lz = DialogZustand()
     lz.zeigen(ld)
-    png(DialogKarte(lz).background(Color.white), 760, 560, "dialog-karte-lang")
+    png(DialogKarte(lz).background(Farbe.inhalt), 760, 560, "dialog-karte-lang")
 }
 
 // MARK: - Bilderablage: neuer Ordner, Löschung nach 7 Tagen (Wegwerf-Ordner unter /tmp)
@@ -1453,7 +1458,7 @@ do {
         b.laden()
         b.gruppe = "Modell und Denken"
         b.pfadAnzeige = "~/.claude/settings.json"
-        png(EinstellungenAnsicht(b).background(Color.white), 1200, 820, "einstellungen")
+        png(EinstellungenAnsicht(b).background(Farbe.flaeche), 1200, 820, "einstellungen")
     }
     try? FileManager.default.removeItem(atPath: ordner)
     print("Selbsttest Einstellungen \(geprueft)/\(geprueft) grün")

@@ -8,20 +8,33 @@ public enum Farbe {
     public static func hex(_ h: UInt32) -> Color {
         Color(red: Double((h >> 16) & 0xff) / 255, green: Double((h >> 8) & 0xff) / 255, blue: Double(h & 0xff) / 255)
     }
-    // Blockfarben der 6 Blöcke.
-    public static let block: [String: Color] = [
-        "4": hex(0xEE6F66), "1": hex(0x3B5BA5), "6": hex(0xF7DC65),
-        "2": hex(0x62C466), "5": hex(0x8B7FE8), "3": hex(0xC9D9F9),
-    ]
-    static let hellAufDunkel: Set<String> = ["1"]
-    public static let flaeche = hex(0xF4F5F7)
-    public static let karte = Color.white
-    public static let linie = hex(0xD9DCE3)
-    public static let text = hex(0x16181D)
-    public static let leise = hex(0x5C6370)
-    public static let warn = hex(0xC0261B)
-    static let balkenBlau = hex(0x5B8DEF)
-    static let balkenGelb = hex(0xF2C94C)
+    // Alle Werte kommen aus den Tokens der gewählten Variante (Design.swift).
+    // Blockfarben der 6 Blöcke: Erkennungsfarbe als Punkt, Kante oder zarte Tönung, nie als Vollfläche.
+    public static let block: [String: Color] = Design.t.block.mapValues(hex)
+    public static let flaeche = hex(Design.t.grund)
+    public static let flaecheTief = hex(Design.t.grundTief)
+    // Eingelassene Fläche in Karten (Code, Felder): am Tag Stein, am Abend eine Stufe tiefer.
+    public static let einlage = hex(Design.t.dunkel ? Design.t.grundTief : Design.t.grund)
+    public static let kopf = hex(Design.t.kopf)
+    public static let karte = hex(Design.t.karte)
+    public static let karteHoch = hex(Design.t.karteHoch)
+    public static let hover = hex(Design.t.hover)
+    public static let linie = hex(Design.t.linie)
+    public static let linieStark = hex(Design.t.linieStark)
+    public static let text = hex(Design.t.text)
+    public static let leise = hex(Design.t.leise)
+    public static let dezent = hex(Design.t.dezent)
+    public static let akzent = hex(Design.t.akzent)
+    public static let akzentText = hex(Design.t.akzentText)
+    public static let warn = hex(Design.t.warn)
+    public static let schatten = hex(Design.t.schatten)
+    // Inhaltsfläche links: Terminal, Chat, Log und das Feld darunter.
+    public static let inhalt = hex(Design.t.terminalGrund)
+    // Balken: ruhig im Akzent, ab 70 % Messing, ab 90 % Warnfarbe.
+    static let balkenBlau = akzent
+    static let balkenGelb = hex(Design.t.wartet)
+    // Zarte Tönung einer Signalfarbe als Hintergrund.
+    static func toenung(_ c: Color, _ staerke: Double = 1) -> Color { c.opacity((Design.t.dunkel ? 0.16 : 0.10) * staerke) }
 }
 
 // MARK: - Kopfleiste über dem Terminal
@@ -31,15 +44,14 @@ public struct KopfLeiste: View {
     public init(_ s: Sitzung) { self.s = s }
 
     public var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: Abstand.s2) {
             // Zurück zu den Projekten.
             Button(action: { s.aktion?("uebersicht") }) {
                 Image(systemName: "arrow.left")
-                    .font(.system(size: 14, weight: .bold))
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundColor(Farbe.leise)
                     .frame(width: 32, height: 32)
-                    .background(Farbe.karte)
-                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(Farbe.linie))
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                    .flaeche()
             }
             .buttonStyle(.plain)
             .focusable(false)
@@ -50,29 +62,31 @@ public struct KopfLeiste: View {
             Button(action: kopieren) {
                 // Name der Session, wenn Platz ist. Sonst hinten mit „…“ gekürzt. Ohne Namen die ID. Die ID steht im Tooltip.
                 Text(s.kopiert ? "kopiert" : (s.sessionID.isEmpty ? "Agents" : (s.name.isEmpty ? s.sessionID : s.name)))
-                    .font(.system(size: 13, weight: .semibold, design: s.name.isEmpty ? .monospaced : .default))
+                    .font(s.name.isEmpty ? .system(size: 12, design: .monospaced) : .system(size: 13, weight: .semibold))
+                    .foregroundColor(s.name.isEmpty ? Farbe.leise : Farbe.text)
                     .lineLimit(1).truncationMode(s.name.isEmpty ? .middle : .tail)
-                    .frame(minWidth: 78, maxWidth: 310)
-                    .padding(.horizontal, 10).frame(height: 32)
-                    .background(Farbe.karte)
-                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(Farbe.linie))
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                    .frame(minWidth: 78, maxWidth: 300)
+                    .padding(.horizontal, 11).frame(height: 32)
+                    .flaeche()
             }
             .buttonStyle(.plain)
             .focusable(false)
             .help(s.sessionID)
             .layoutPriority(1)
 
-            // Dropdown: Berechtigungsmodus wählen. Der Knopf trägt die Farbe des Modus.
-            wahlKnopf(modusText, Auswahl.eintrag(Auswahl.modi, s.modus)) {
+            // Dropdown: Berechtigungsmodus wählen. Der Knopf zeigt die Farbe des Modus als Punkt.
+            wahlKnopf(modusText, Auswahl.eintrag(Auswahl.modi, s.modus), warnung: istBypass) {
                 Auswahl.zeigen(Auswahl.modi, aktuell: s.modus) { s.aktion?("modus:\($0)") }
             }
 
-            VStack(spacing: 2) {
-                ForEach(Array(s.balken.enumerated()), id: \.offset) { _, b in BalkenZeile(b: b) }
+            Spacer(minLength: Abstand.s3)
+
+            // Oben steht nur der Kontext. 5h, 7 Tage und Fable stehen im Panel über den Zeitblöcken.
+            ForEach(Array(s.balken.filter { $0.name == "Kontext" }.enumerated()), id: \.offset) { _, b in
+                KontextAnzeige(b: b).frame(minWidth: 110, maxWidth: 200)
             }
-            .frame(minWidth: 140, maxWidth: .infinity)
             .layoutPriority(0)
+            .padding(.trailing, Abstand.s2)
 
             // Dropdowns: Modell und Effort wählen. Der Mod der Session führt /model und /effort aus.
             if !s.modell.isEmpty {
@@ -85,9 +99,9 @@ public struct KopfLeiste: View {
                 }
             }
         }
-        .padding(.horizontal, 10)
+        .padding(.horizontal, Abstand.s3)
         .frame(height: 48)
-        .background(Farbe.flaeche)
+        .background(Farbe.kopf)
         .overlay(Rectangle().fill(Farbe.linie).frame(height: 1), alignment: .bottom)
         .foregroundColor(Farbe.text)
     }
@@ -105,22 +119,21 @@ public struct KopfLeiste: View {
         }
     }
 
-    func wahlKnopf(_ t: String, _ e: Auswahl.Eintrag?, _ aktion: @escaping () -> Void) -> some View {
-        chip(t, hinter: e?.farbe ?? Farbe.karte, vorn: (e?.weiss ?? false) ? .white : Farbe.text)
+    func wahlKnopf(_ t: String, _ e: Auswahl.Eintrag?, warnung: Bool = false, _ aktion: @escaping () -> Void) -> some View {
+        chip(t, punkt: e?.farbe, warnung: warnung)
             .contentShape(Rectangle())
             .onTapGesture(perform: aktion)
     }
 
-    func chip(_ t: String, hinter: Color, vorn: Color) -> some View {
-        HStack(spacing: 5) {
-            Text(t).font(.system(size: 13, weight: .semibold))
-            Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold)).opacity(0.7)
+    // Ruhiger Knopf: Farbpunkt als Erkennung, Schrift in Tinte. Bypass bleibt als Warnung erkennbar: rote Schrift, zarte Tönung.
+    func chip(_ t: String, punkt: Color?, warnung: Bool) -> some View {
+        HStack(spacing: 7) {
+            if let punkt { Signal(farbe: punkt) }
+            Text(t).font(Schrift.zeile).foregroundColor(warnung ? Farbe.warn : Farbe.text)
+            Image(systemName: "chevron.down").font(.system(size: 9, weight: .medium)).foregroundColor(warnung ? Farbe.warn.opacity(0.7) : Farbe.dezent)
         }
-            .foregroundColor(vorn)
-            .padding(.horizontal, 12).frame(height: 32)
-            .background(hinter)
-            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Farbe.linie.opacity(hinter == Farbe.karte ? 1 : 0)))
-            .clipShape(RoundedRectangle(cornerRadius: 8))
+        .padding(.horizontal, 11).frame(height: 32)
+        .flaeche(warnung ? Farbe.toenung(Farbe.warn) : Farbe.karte, rand: warnung ? Farbe.warn.opacity(0.4) : Farbe.linie)
     }
 
     func kopieren() {
@@ -132,24 +145,75 @@ public struct KopfLeiste: View {
     }
 }
 
-struct BalkenZeile: View {
-    let b: Balken
+// Messbalken: dünne Spur, ruhig im Akzent, ab 70 % Messing, ab 90 % Warnfarbe.
+struct MessBalken: View {
+    let prozent: Double
+    var hoehe: CGFloat = 4
     var body: some View {
         GeometryReader { g in
             ZStack(alignment: .leading) {
-                Rectangle().fill(Farbe.karte)
-                Rectangle().fill(farbe).frame(width: g.size.width * CGFloat(max(0, min(100, b.prozent)) / 100))
-                Text(b.prozent < 0 ? b.name : "\(b.name) \(b.text)")
-                    .font(.system(size: 8, weight: .medium))
-                    .foregroundColor(Farbe.text)
-                    .frame(maxWidth: .infinity)
+                Capsule().fill(Farbe.linie)
+                Capsule().fill(farbe).frame(width: max(prozent > 0 ? hoehe : 0, g.size.width * CGFloat(max(0, min(100, prozent)) / 100)))
             }
         }
-        .frame(height: 10)
-        .overlay(Rectangle().stroke(Farbe.linie, lineWidth: 0.5))
+        .frame(height: hoehe)
     }
-    // Erst ab Schwellwert einfärben: unter 70 % ruhig blau.
-    var farbe: Color { b.prozent >= 90 ? Farbe.warn : b.prozent >= 70 ? Farbe.balkenGelb : Farbe.balkenBlau }
+    var farbe: Color { prozent >= 90 ? Farbe.warn : prozent >= 70 ? Farbe.balkenGelb : Farbe.balkenBlau }
+}
+
+// Kontext in der Kopfleiste: Label und Prozent über einem feinen Balken.
+struct KontextAnzeige: View {
+    let b: Balken
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 6) {
+                Etikett(b.name)
+                Spacer(minLength: 4)
+                Text(b.prozent < 0 ? "–" : b.text).font(Schrift.zahl).foregroundColor(Farbe.text).lineLimit(1)
+            }
+            MessBalken(prozent: b.prozent, hoehe: 3)
+        }
+    }
+}
+
+// Kontingent im Panel über den Zeitblöcken: je Balken eine Zeile mit Name, Balken, Prozent und dem Rest (Reset, Prognose).
+// Als Raster: Balken, Prozent und Rest stehen in allen Zeilen genau untereinander.
+struct BalkenZeile: View {
+    let b: Balken
+    // Text der Statuszeile: „74 % · 260 min (reicht bis 13:10)“. Vorne das Prozent, dahinter der Rest.
+    var teile: (prozent: String, rest: String) {
+        guard b.prozent >= 0 else { return ("–", "") }
+        guard let r = b.text.range(of: " · ") else { return (b.text, "") }
+        return (String(b.text[..<r.lowerBound]), String(b.text[r.upperBound...]))
+    }
+    var body: some View {
+        GridRow {
+            Text(b.name).font(Schrift.kleinMittel).foregroundColor(Farbe.leise).lineLimit(1)
+            MessBalken(prozent: b.prozent).frame(minWidth: 36)
+            Text(teile.prozent).font(Schrift.zahl).foregroundColor(Farbe.text).lineLimit(1)
+                .gridColumnAlignment(.trailing)
+            Text(teile.rest).font(Schrift.klein.monospacedDigit()).foregroundColor(Farbe.leise).lineLimit(1)
+                .truncationMode(.middle).layoutPriority(1)
+        }
+        .frame(height: 18)
+    }
+}
+
+public struct KontingentBereich: View {
+    @ObservedObject var s: Sitzung
+    public init(_ s: Sitzung) { self.s = s }
+    public var body: some View {
+        let l = s.balken.filter { $0.name != "Kontext" }
+        if !l.isEmpty {
+            Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 6) {
+                ForEach(Array(l.enumerated()), id: \.offset) { _, b in BalkenZeile(b: b) }
+            }
+            .padding(.horizontal, Abstand.s4).padding(.vertical, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Farbe.kopf)
+            .overlay(Rectangle().fill(Farbe.linie).frame(height: 1), alignment: .top)
+        }
+    }
 }
 
 // MARK: - Panel mit den 6 Blöcken
@@ -160,43 +224,43 @@ public struct PanelAnsicht: View {
 
     public var body: some View {
         ScrollView(.vertical) {
-            VStack(spacing: 8) {
+            VStack(spacing: 10) {
                 ForEach(s.bloecke) { b in BlockAnsicht(s: s, b: b) }
             }
-            .padding(10)
+            .padding(Abstand.s3)
         }
         .background(Farbe.flaeche)
     }
 }
 
+// Block als Karte: zarter Kopfstreifen in der Blockfarbe, farbige Kante am Titel. Punkte durch Haarlinien getrennt.
 struct BlockAnsicht: View {
     @ObservedObject var s: Sitzung
     let b: Block
 
     var farbe: Color { Farbe.block[b.c] ?? Farbe.leise }
-    var schrift: Color { Farbe.hellAufDunkel.contains(b.c) ? .white : Farbe.text }
     var offen: Bool { s.aufgeklappt.contains(b.c) && !b.punkte.isEmpty }
     var unerledigt: Int { b.punkte.filter { s.rueck.haken[$0.k] == nil }.count }
 
     var body: some View {
         VStack(spacing: 0) {
             Button(action: { s.umklappen(b.c) }) {
-                HStack(spacing: 8) {
-                    Text(b.titel).font(.system(size: 14, weight: .semibold))
+                HStack(spacing: 10) {
+                    RoundedRectangle(cornerRadius: 1.5).fill(farbe).frame(width: 3, height: 14)
+                    Text(b.titel).font(Schrift.kopf).foregroundColor(Farbe.text)
                     Spacer()
                     if !b.punkte.isEmpty {
                         Text("\(unerledigt)/\(b.punkte.count)")
-                            .font(.system(size: 12, weight: .bold, design: .monospaced))
-                            .padding(.horizontal, 7).padding(.vertical, 2)
-                            .background(Color.black.opacity(0.14))
-                            .clipShape(Capsule())
-                        Image(systemName: offen ? "chevron.up" : "chevron.down").font(.system(size: 11, weight: .bold))
+                            .font(Schrift.zahl)
+                            .foregroundColor(unerledigt > 0 ? Farbe.leise : Farbe.dezent)
+                        Image(systemName: offen ? "chevron.up" : "chevron.down")
+                            .font(.system(size: 10, weight: .medium)).foregroundColor(Farbe.dezent)
+                            .frame(width: 12)
                     }
                 }
-                .foregroundColor(schrift)
                 .padding(.horizontal, 14)
                 .frame(height: 40)
-                .background(farbe)
+                .background(Farbe.toenung(farbe, offen ? 0.6 : 0.35))
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -204,17 +268,18 @@ struct BlockAnsicht: View {
             .disabled(b.punkte.isEmpty)
 
             if offen {
-                VStack(spacing: 6) {
+                VStack(spacing: 0) {
                     ForEach(Array(b.punkte.enumerated()), id: \.element.id) { i, p in
+                        if i > 0 { Rectangle().fill(Farbe.linie).frame(height: 1) }
                         PunktKarte(s: s, p: p, c: b.c, nr: i + 1, farbe: farbe)
                     }
                 }
-                .padding(8)
-                .background(farbe.opacity(0.18))
+                .overlay(Rectangle().fill(Farbe.linie).frame(height: 1), alignment: .top)
             }
         }
-        .clipShape(RoundedRectangle(cornerRadius: 10))
-        .opacity(b.punkte.isEmpty ? 0.55 : 1)
+        .flaeche(Farbe.karte, radius: Radius.gross)
+        .kartenSchatten()
+        .opacity(b.punkte.isEmpty ? 0.6 : 1)
     }
 }
 
@@ -247,29 +312,31 @@ struct PunktKarte: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
             Button(action: { s.klick(p.k) }) {
-                HStack(alignment: .top, spacing: 9) {
+                HStack(alignment: .top, spacing: 10) {
                     Image(systemName: stand == nil ? "square" : "checkmark.square.fill")
-                        .font(.system(size: 17))
-                        .foregroundColor(stand == nil ? Farbe.leise : Farbe.text)
+                        .font(.system(size: 15, weight: .light))
+                        .foregroundColor(stand == nil ? Farbe.linieStark : (stand == "gesendet" ? Farbe.dezent : Farbe.akzent))
+                        .padding(.top, 1)
                     VStack(alignment: .leading, spacing: 3) {
                         Text("\(nr). \(p.t)")
-                            .font(.system(size: 13, weight: .semibold))
+                            .font(Schrift.zeile)
                             .foregroundColor(Farbe.text)
                             .fixedSize(horizontal: false, vertical: true)
                         ForEach(Array(details.enumerated()), id: \.offset) { _, d in
-                            Text(d).font(.system(size: 12)).foregroundColor(Farbe.leise)
+                            Text(d).font(Schrift.klein).foregroundColor(Farbe.leise)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     }
                     Spacer(minLength: 0)
                     if let st = stand {
-                        Text(st == "gesendet" ? "gesendet" : "Entwurf")
-                            .font(.system(size: 10, weight: .bold))
-                            .foregroundColor(st == "gesendet" ? Farbe.leise : Farbe.text)
-                            .padding(.horizontal, 6).padding(.vertical, 2)
-                            .background(st == "gesendet" ? Farbe.flaeche : Farbe.balkenGelb.opacity(0.7))
+                        let gesendet = st == "gesendet"
+                        Text(gesendet ? "gesendet" : "Entwurf")
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundColor(gesendet ? Farbe.dezent : Farbe.balkenGelb)
+                            .padding(.horizontal, gesendet ? 0 : 7).padding(.vertical, 2)
+                            .background(gesendet ? Color.clear : Farbe.toenung(Farbe.balkenGelb, 1.2))
                             .clipShape(Capsule())
                     }
                 }
@@ -285,28 +352,26 @@ struct PunktKarte: View {
                 }
                 Group {
                     // Optionen untereinander (lange Texte), sonst nebeneinander.
-                    if c == "1" { VStack(alignment: .leading, spacing: 5) { reihe } } else { HStack(spacing: 6) { reihe } }
+                    if c == "1" { VStack(alignment: .leading, spacing: 6) { reihe } } else { HStack(spacing: 6) { reihe } }
                 }
-                .padding(.leading, 26)
+                .padding(.leading, 25)
             }
 
             if feldZeigen {
                 AntwortFeld(text: Binding(get: { antwort }, set: { s.antwort(p.k, $0) }), fokus: gewaehlt)
-                    .padding(.leading, 26)
+                    .padding(.leading, 25)
             }
         }
-        .padding(10)
-        .background(Farbe.karte)
-        .overlay(
-            RoundedRectangle(cornerRadius: 8)
-                .stroke(stand == "an" ? Farbe.text : Farbe.linie, lineWidth: stand == "an" ? 1.5 : 1)
-        )
-        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .padding(.horizontal, 14).padding(.vertical, 11)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        // Entwurf: zarte Tönung und feine Kante in der Blockfarbe.
+        .background(stand == "an" ? Farbe.toenung(farbe, 0.45) : Color.clear)
+        .overlay(alignment: .leading) { if stand == "an" { Rectangle().fill(farbe).frame(width: 2) } }
         .opacity(stand == "gesendet" ? 0.6 : 1)
     }
 }
 
-// Kleiner Knopf in der Farbe des Blocks. Gewählt: voll eingefärbt mit Haken.
+// Kleiner ruhiger Knopf. Gewählt: Haken und Kontur in der Blockfarbe, zarte Tönung.
 struct SchnellKnopf: View {
     @ObservedObject var s: Sitzung
     let id: String
@@ -318,22 +383,22 @@ struct SchnellKnopf: View {
     var drueber: Bool { s.knopfHover == id }
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 5) {
-            if an { Image(systemName: "checkmark").font(.system(size: 9, weight: .heavy)) }
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            if an { Image(systemName: "checkmark").font(.system(size: 9, weight: .semibold)).foregroundColor(farbe) }
             Text(titel)
-                .font(.system(size: 12, weight: an ? .bold : .medium))
+                .font(.system(size: 12, weight: .medium))
+                .foregroundColor(an ? Farbe.text : Farbe.leise)
                 .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .foregroundColor(an && Farbe.hellAufDunkel.contains(c) ? .white : Farbe.text)
-        .padding(.horizontal, 9).padding(.vertical, 4)
-        .frame(minHeight: 24)
-        .background(an ? farbe : farbe.opacity(drueber ? 0.34 : 0.16))
+        .padding(.horizontal, 10).padding(.vertical, 5)
+        .frame(minHeight: 26)
+        .background(an ? Farbe.toenung(farbe, 1.3) : (drueber ? Farbe.hover : Farbe.karte))
         .overlay(
-            RoundedRectangle(cornerRadius: 6)
-                .stroke(an ? Farbe.text.opacity(0.8) : farbe.opacity(0.75), lineWidth: an ? 1.2 : 1)
+            RoundedRectangle(cornerRadius: Radius.klein)
+                .strokeBorder(an ? farbe.opacity(0.75) : (drueber ? Farbe.linieStark : Farbe.linie), lineWidth: 1)
         )
-        .clipShape(RoundedRectangle(cornerRadius: 6))
+        .clipShape(RoundedRectangle(cornerRadius: Radius.klein))
         .contentShape(Rectangle())
         .onTapGesture(perform: aktion)
         .onHover { drin in s.knopfHover = drin ? id : (s.knopfHover == id ? nil : s.knopfHover) }
@@ -371,10 +436,10 @@ struct AntwortFeld: NSViewRepresentable {
         t.isRichText = false
         t.allowsUndo = true
         t.font = .systemFont(ofSize: 13)
-        t.textColor = NSColor(calibratedWhite: 0.09, alpha: 1)
-        t.backgroundColor = .white
-        t.insertionPointColor = NSColor(calibratedWhite: 0.09, alpha: 1)
-        t.textContainerInset = NSSize(width: 5, height: 7)
+        t.textColor = Design.ns(Design.t.text)
+        t.backgroundColor = Design.ns(Design.t.karte)
+        t.insertionPointColor = Design.ns(Design.t.akzent)
+        t.textContainerInset = NSSize(width: 6, height: 7)
         t.textContainer?.widthTracksTextView = true
         t.textContainer?.lineFragmentPadding = 2
         t.isVerticallyResizable = false
@@ -382,9 +447,9 @@ struct AntwortFeld: NSViewRepresentable {
         t.isAutomaticQuoteSubstitutionEnabled = false
         t.isAutomaticDashSubstitutionEnabled = false
         t.wantsLayer = true
-        t.layer?.cornerRadius = 7
-        t.layer?.borderWidth = 1.5
-        t.layer?.borderColor = NSColor(calibratedRed: 0.36, green: 0.55, blue: 0.94, alpha: 1).cgColor
+        t.layer?.cornerRadius = Radius.klein
+        t.layer?.borderWidth = 1
+        t.layer?.borderColor = Design.ns(Design.t.akzent, 0.8).cgColor
         t.delegate = context.coordinator
         context.coordinator.getippt = text
         context.coordinator.fokusVorher = fokus
@@ -477,23 +542,23 @@ public struct FussLeiste: View {
             }
         }
         .frame(height: 48)
-        .background(Farbe.karte)
+        .background(Farbe.kopf)
         .overlay(Rectangle().fill(Farbe.linie).frame(height: 1), alignment: .top)
     }
 
     func zelle(_ name: String, _ wert: String, letzte: Bool = false) -> some View {
-        VStack(spacing: 2) {
-            Text(name).font(.system(size: 10, weight: .semibold)).foregroundColor(Farbe.leise)
+        VStack(spacing: 4) {
+            Etikett(name)
             // Abstand zur Trennlinie: Lange Werte (dd:hh:mm:ss) schrumpfen lieber etwas, als an den Nachbarn zu stoßen.
-            Text(wert).font(.system(size: 13, weight: .semibold, design: .monospaced)).foregroundColor(Farbe.text)
+            Text(wert).font(Schrift.zahlGross).foregroundColor(Farbe.text)
                 .lineLimit(1).minimumScaleFactor(0.8).padding(.horizontal, 3)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .overlay(Rectangle().fill(letzte ? Color.clear : Farbe.linie).frame(width: 1), alignment: .trailing)
+        .overlay(Rectangle().fill(letzte ? Color.clear : Farbe.linie).frame(width: 1).padding(.vertical, 12), alignment: .trailing)
     }
 }
 
-// Rechte Spalte: oben die Leiste mit der Glühbirne, darunter das Panel, unten die Zeitblöcke neben der Eingabe.
+// Rechte Spalte: oben die Leiste mit der Glühbirne, darunter das Panel, unten Kontingent und Zeitblöcke neben der Eingabe.
 public struct RechteSpalte: View {
     @ObservedObject var s: Sitzung
     let p: Projekte?
@@ -508,19 +573,20 @@ public struct RechteSpalte: View {
                     Spacer()
                     Gluehbirne(p)
                 }
-                .padding(.horizontal, 10)
+                .padding(.horizontal, Abstand.s3)
                 .frame(height: 48)
-                .background(Farbe.flaeche)
+                .background(Farbe.kopf)
                 .overlay(Rectangle().fill(Farbe.linie).frame(height: 1), alignment: .bottom)
             }
             PanelAnsicht(s)
+            KontingentBereich(s)
             FussLeiste(s)
         }
         .overlay(Rectangle().fill(Farbe.linie).frame(width: 1), alignment: .leading)
     }
 }
 
-// Eigenes Dropdown (kein macOS-Menü): randloses Fenster unter dem Mauszeiger. Jeder Eintrag hat seine eigene Farbe.
+// Eigenes Dropdown (kein macOS-Menü): randloses Fenster unter dem Mauszeiger. Jeder Eintrag trägt seine Farbe als Punkt.
 final class AuswahlZustand: ObservableObject {
     @Published var hover: String? = nil
 }
@@ -534,25 +600,26 @@ struct AuswahlListe: View {
     var body: some View {
         VStack(spacing: 3) {
             ForEach(eintraege, id: \.wert) { e in
-                HStack(spacing: 8) {
-                    Text(e.titel).font(.system(size: 13, weight: e.wert == aktuell ? .heavy : .semibold))
+                let an = e.wert == aktuell
+                HStack(spacing: 9) {
+                    Signal(farbe: e.farbe, d: 8)
+                    Text(e.titel).font(.system(size: 13, weight: an ? .medium : .regular))
                     Spacer(minLength: 12)
-                    Image(systemName: "checkmark").font(.system(size: 11, weight: .heavy)).opacity(e.wert == aktuell ? 1 : 0)
+                    Image(systemName: "checkmark").font(.system(size: 11, weight: .semibold)).foregroundColor(Farbe.akzent).opacity(an ? 1 : 0)
                 }
-                .foregroundColor(e.weiss ? .white : Farbe.text)
-                .padding(.horizontal, 12).frame(height: 32)
-                .background(e.farbe)
-                .overlay(RoundedRectangle(cornerRadius: 7).stroke(Farbe.text.opacity(z.hover == e.wert ? 0.9 : (e.farbe == Farbe.karte ? 0.12 : 0)), lineWidth: z.hover == e.wert ? 2 : 1))
-                .clipShape(RoundedRectangle(cornerRadius: 7))
+                .foregroundColor(Farbe.text)
+                .padding(.horizontal, 10).frame(height: 32)
+                .background(z.hover == e.wert ? Farbe.hover : (an ? Farbe.toenung(Farbe.akzent, 0.6) : Color.clear))
+                .clipShape(RoundedRectangle(cornerRadius: Radius.klein))
                 .contentShape(Rectangle())
                 .onTapGesture { wahl(e.wert) }
                 .onHover { drin in z.hover = drin ? e.wert : (z.hover == e.wert ? nil : z.hover) }
             }
         }
         .padding(6)
-        .background(Farbe.flaeche)
-        .overlay(RoundedRectangle(cornerRadius: 11).stroke(Farbe.linie))
-        .clipShape(RoundedRectangle(cornerRadius: 11))
+        .background(Farbe.karteHoch)
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Farbe.linie))
+        .clipShape(RoundedRectangle(cornerRadius: 10))
     }
 }
 
@@ -561,24 +628,26 @@ public final class Auswahl: NSObject {
         public let wert: String
         public let titel: String
         public let farbe: Color
-        public let weiss: Bool   // weiße Schrift auf kräftiger Farbe
+        public let weiss: Bool   // früher: weiße Schrift auf kräftiger Farbe. Heute steht die Farbe nur als Punkt.
     }
-    static func e(_ w: String, _ t: String, _ f: UInt32, _ weiss: Bool = true) -> Eintrag {
-        Eintrag(wert: w, titel: t, farbe: Farbe.hex(f), weiss: weiss)
+    static func e(_ w: String, _ t: String, _ f: UInt32?, _ weiss: Bool = true) -> Eintrag {
+        Eintrag(wert: w, titel: t, farbe: Farbe.hex(f ?? Design.t.dezent), weiss: weiss)
     }
-    // Farben wie in der bisherigen Statusline: Fable magenta, Opus orange, Sonnet blau, Haiku grün.
+    // Erkennungsfarben aus den Tokens: Fable magenta, Opus orange, Sonnet blau, Haiku grün.
     public static let modelle: [Eintrag] = [
-        e("fable", "Fable 5.2", 0xB94FC9), e("opus", "Opus 5.5", 0xE8842A), e("sonnet", "Sonnet 5.5", 0x3B7DED), e("haiku", "Haiku 5.5", 0x3DA35D),
+        e("fable", "Fable 5.2", Design.t.modelle["fable"]), e("opus", "Opus 5.5", Design.t.modelle["opus"]),
+        e("sonnet", "Sonnet 5.5", Design.t.modelle["sonnet"]), e("haiku", "Haiku 5.5", Design.t.modelle["haiku"]),
     ]
     // Effort: grün, cyan, orange, rot, dunkelrot. Je höher, desto wärmer und dunkler.
     public static let efforts: [Eintrag] = [
-        e("low", "Low", 0x62C466, false), e("medium", "Medium", 0x4FC3D9, false), e("high", "High", 0xF2A33C, false),
-        e("xhigh", "XHigh", 0xE0524A), e("max", "Max", 0x8E1B16),
+        e("low", "Low", Design.t.efforts["low"], false), e("medium", "Medium", Design.t.efforts["medium"], false),
+        e("high", "High", Design.t.efforts["high"], false), e("xhigh", "XHigh", Design.t.efforts["xhigh"]), e("max", "Max", Design.t.efforts["max"]),
     ]
-    // Modus: Nachfragen weiß, Edits frei violett, Plan petrol, Auto gelb, Bypass rot.
+    // Modus: Nachfragen grau, Edits frei violett, Plan petrol, Auto gelb, Bypass rot.
     public static let modi: [Eintrag] = [
-        e("default", "Nachfragen", 0xFFFFFF, false), e("acceptEdits", "Edits frei", 0x8B6FE0), e("plan", "Plan", 0x2F8F86),
-        e("auto", "Auto", 0xF2C94C, false), e("bypassPermissions", "Bypass", 0xC0261B),
+        e("default", "Nachfragen", Design.t.modi["default"], false), e("acceptEdits", "Edits frei", Design.t.modi["acceptEdits"]),
+        e("plan", "Plan", Design.t.modi["plan"]), e("auto", "Auto", Design.t.modi["auto"], false),
+        e("bypassPermissions", "Bypass", Design.t.modi["bypassPermissions"]),
     ]
 
     // Eintrag zum aktuellen Wert: seine Farbe trägt auch der Knopf in der Kopfleiste.
@@ -597,7 +666,7 @@ public final class Auswahl: NSObject {
             schliessen()
             wahl(w)
         }, z: AuswahlZustand())
-        panelZeigen(AnyView(liste), breite: 190, hoehe: CGFloat(eintraege.count) * 35 + 9)
+        panelZeigen(AnyView(liste), breite: 210, hoehe: CGFloat(eintraege.count) * 35 + 9)
     }
 
     // Beliebige Ansicht als randloses Fenster unter dem Mauszeiger. Klick daneben oder Esc schließt es.
@@ -610,7 +679,7 @@ public final class Auswahl: NSObject {
         p.backgroundColor = .clear
         p.hasShadow = true
         p.level = .popUpMenu
-        p.appearance = NSAppearance(named: .aqua)
+        p.appearance = Design.erscheinung
         let h = NSHostingView(rootView: AnyView(ansicht.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)))
         h.autoresizingMask = [.width, .height]
         p.contentView = h

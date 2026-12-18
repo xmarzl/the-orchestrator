@@ -89,12 +89,12 @@ public enum Logo {
 // Logo oben links in der Übersicht: gleiche Größe wie die Knöpfe daneben.
 struct LogoKachel: View {
     var body: some View {
-        Image(nsImage: Logo.klein).resizable().interpolation(.high)
-            .frame(width: 28, height: 28)
+        // Form bleibt, Tönung folgt der Variante (Tinte).
+        Image(nsImage: Logo.klein).renderingMode(.template).resizable().interpolation(.high)
+            .foregroundColor(Farbe.text)
+            .frame(width: 26, height: 26)
             .frame(width: 32, height: 32)
-            .background(Farbe.karte)
-            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Farbe.linie))
-            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .flaeche()
             .help("The Orchestrator")
     }
 }

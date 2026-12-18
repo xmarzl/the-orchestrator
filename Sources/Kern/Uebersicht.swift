@@ -991,9 +991,9 @@ public final class Projekte: ObservableObject {
 }
 
 enum Status {
-    static let wartet = Farbe.hex(0xF08A24)     // die eine Signalfarbe: wartet auf Antwort
-    static let arbeitet = Farbe.hex(0x3DA35D)   // grün = hier wird gearbeitet
-    static let ruhig = Farbe.hex(0x9AA1AD)
+    static let wartet = Farbe.hex(Design.t.wartet)     // die eine Signalfarbe: wartet auf Antwort (warmer Messington)
+    static let arbeitet = Farbe.hex(Design.t.arbeitet)  // grün = hier wird gearbeitet
+    static let ruhig = Farbe.hex(Design.t.ruhig)
 
     static func farbe(_ s: AgentSession) -> Color { s.wartet ? wartet : s.arbeitet ? arbeitet : ruhig }
     static func text(_ s: AgentSession) -> String {
@@ -1032,12 +1032,10 @@ struct ZahnradKnopf: View {
     let aktion: () -> Void
     var body: some View {
         Image(systemName: "gearshape")
-            .font(.system(size: 15, weight: .semibold))
+            .font(.system(size: 14, weight: .regular))
             .foregroundColor(Farbe.leise)
-            .frame(width: 36, height: 36)
-            .background(Farbe.karte)
-            .overlay(RoundedRectangle(cornerRadius: 10).stroke(Farbe.linie))
-            .clipShape(RoundedRectangle(cornerRadius: 10))
+            .frame(width: 32, height: 32)
+            .flaeche()
             .contentShape(Rectangle())
             .onTapGesture(perform: aktion)
             .help("Einstellungen")
@@ -1048,12 +1046,12 @@ struct PlusKnopf: View {
     var hilfe = "Ordner hinzufügen"
     let aktion: () -> Void
     var body: some View {
+        // Akzent als zarte Tönung: sichtbar, aber nicht laut.
         Image(systemName: "plus")
-            .font(.system(size: 15, weight: .heavy))
-            .foregroundColor(Farbe.hex(0x0F4A1C))
+            .font(.system(size: 14, weight: .medium))
+            .foregroundColor(Farbe.akzent)
             .frame(width: 32, height: 32)
-            .background(Farbe.hex(0x62C466))
-            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .flaeche(Farbe.toenung(Farbe.akzent, 1.1), rand: Farbe.akzent.opacity(0.3))
             .contentShape(Rectangle())
             .onTapGesture(perform: aktion)
             .help(hilfe)
@@ -1065,11 +1063,10 @@ struct PfeilKnopf: View {
     let aktion: () -> Void
     var body: some View {
         Image(systemName: "arrow.left")
-            .font(.system(size: 14, weight: .bold))
+            .font(.system(size: 13, weight: .medium))
+            .foregroundColor(Farbe.leise)
             .frame(width: 32, height: 32)
-            .background(Farbe.karte)
-            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Farbe.linie))
-            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .flaeche()
             .contentShape(Rectangle())
             .onTapGesture(perform: aktion)
             .help("Zurück")
@@ -1128,19 +1125,14 @@ struct NavKopf: View {
         if !(p.markiert.map { m in folge.contains { $0.id == m } } ?? false) { p.markiert = folge.first?.id }
     }
 
-    // Reiter: fett und unterstrichen, wenn aktiv. Die Zahl zeigt wartende oder arbeitende Sessions.
+    // Reiter: Tinte und feine Akzentlinie, wenn aktiv. Die Zahl zeigt wartende oder arbeitende Sessions.
     func reiter(_ t: String, an: Bool, zahl: Int?, warten: Bool, _ aktion: @escaping () -> Void) -> some View {
-        HStack(spacing: 7) {
-            Text(t).font(.system(size: 22, weight: .bold)).foregroundColor(an ? Farbe.text : Farbe.leise).lineLimit(1)
-            if let zahl, zahl > 0 {
-                Text("\(zahl)").font(.system(size: 12, weight: .bold, design: .monospaced)).foregroundColor(.white)
-                    .padding(.horizontal, 7).frame(height: 20)
-                    .background(warten ? Status.wartet : Status.arbeitet)
-                    .clipShape(Capsule())
-            }
+        HStack(spacing: 8) {
+            Text(t).font(Schrift.reiter).tracking(-0.2).foregroundColor(an ? Farbe.text : Farbe.dezent).lineLimit(1)
+            if let zahl, zahl > 0 { Zahl(n: zahl, farbe: warten ? Status.wartet : Status.arbeitet) }
         }
-        .padding(.horizontal, 4).frame(height: 38)
-        .overlay(Rectangle().fill(an ? Farbe.text : Color.clear).frame(height: 3), alignment: .bottom)
+        .padding(.horizontal, 2).frame(height: 38)
+        .overlay(Capsule().fill(an ? Farbe.akzent : Color.clear).frame(height: 2), alignment: .bottom)
         .contentShape(Rectangle())
         .onTapGesture(perform: aktion)
     }
@@ -1150,14 +1142,10 @@ struct NavKopf: View {
 struct KontextBalken: View {
     let prozent: Int
     var body: some View {
-        HStack(spacing: 6) {
-            ZStack(alignment: .leading) {
-                Capsule().fill(Farbe.flaeche)
-                Capsule().fill(farbe).frame(width: 64 * CGFloat(min(100, max(0, prozent))) / 100)
-            }
-            .frame(width: 64, height: 6)
-            Text("\(prozent) %").font(.system(size: 11, weight: .semibold, design: .monospaced)).foregroundColor(Farbe.leise)
-                .frame(width: 42, alignment: .trailing)
+        HStack(spacing: 8) {
+            MessBalken(prozent: Double(prozent)).frame(width: 64)
+            Text("\(prozent) %").font(Schrift.zahl).foregroundColor(Farbe.leise)
+                .frame(width: 40, alignment: .trailing)
         }
         .help("Kontext")
     }
@@ -1181,16 +1169,14 @@ public struct Gluehbirne: View {
     @ViewBuilder var offenBereich: some View {
         let n = p.offeneSessions().count
         if n > 0 {
-            HStack(spacing: 5) {
+            HStack(spacing: 7) {
                 Image(systemName: "pause.circle")
-                    .font(.system(size: 17, weight: .semibold))
+                    .font(.system(size: 14, weight: .regular))
                     .foregroundColor(Farbe.leise)
                 Zahl(n: n, farbe: Status.ruhig)
             }
             .padding(.horizontal, 10).frame(height: 32)
-            .background(Farbe.karte)
-            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Farbe.linie, lineWidth: 1))
-            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .flaeche()
             .contentShape(Rectangle())
             .onTapGesture { Meldungen.offeneZeigen(p) }
             .help("Offene Sessions: Claude ist fertig, die Session ist nicht ausgeblendet")
@@ -1202,17 +1188,16 @@ public struct Gluehbirne: View {
         let arbeiten = p.sessions.filter(\.arbeitet).count
         return TimelineView(.periodic(from: .now, by: 0.55)) { zeit in
             let an = warten > 0 ? Int(zeit.date.timeIntervalSinceReferenceDate / 0.55) % 2 == 0 : arbeiten > 0
-            HStack(spacing: 5) {
+            HStack(spacing: 7) {
                 Image(systemName: an ? "lightbulb.fill" : "lightbulb")
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundColor(an ? (warten > 0 ? Status.wartet : Farbe.hex(0xF2B91E)) : Farbe.leise)
+                    .font(.system(size: 14, weight: .regular))
+                    .foregroundColor(an ? Status.wartet : Farbe.leise)
+                    .frame(width: 14)
                 if warten > 0 { Zahl(n: warten, farbe: Status.wartet) }
                 if arbeiten > 0 { Zahl(n: arbeiten, farbe: Status.arbeitet) }
             }
             .padding(.horizontal, 10).frame(height: 32)
-            .background(Farbe.karte)
-            .overlay(RoundedRectangle(cornerRadius: 8).stroke(warten > 0 ? Status.wartet : Farbe.linie, lineWidth: warten > 0 ? 2 : 1))
-            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .flaeche(warten > 0 ? Farbe.toenung(Status.wartet, 0.6) : Farbe.karte, rand: warten > 0 ? Status.wartet.opacity(0.55) : Farbe.linie)
         }
         .contentShape(Rectangle())
         .onTapGesture { Meldungen.zeigen(p) }
@@ -1231,7 +1216,7 @@ struct MeldungsListe: View {
         ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: Meldungen.abstand) {
                 if zeilen.isEmpty {
-                    Text(offen ? "Nichts offen" : "Alles ruhig").font(.system(size: 13, weight: .semibold)).foregroundColor(Farbe.leise)
+                    Text(offen ? "Nichts offen" : "Alles ruhig").font(Schrift.zeile).foregroundColor(Farbe.dezent)
                         .frame(maxWidth: .infinity).padding(.vertical, 14)
                 }
                 ForEach(Array(zeilen.enumerated()), id: \.element.id) { i, z in
@@ -1247,9 +1232,9 @@ struct MeldungsListe: View {
             }
             .padding(8)
         }
-        .background(Farbe.flaeche)
-        .overlay(RoundedRectangle(cornerRadius: 11).stroke(Farbe.linie))
-        .clipShape(RoundedRectangle(cornerRadius: 11))
+        .background(Farbe.karteHoch)
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Farbe.linie))
+        .clipShape(RoundedRectangle(cornerRadius: 10))
         .foregroundColor(Farbe.text)
     }
 }
@@ -1314,16 +1299,17 @@ struct MeldungsReiter: View {
     var body: some View {
         let projekt = z.ebene == 0
         HStack(spacing: projekt ? 8 : 6) {
-            Image(systemName: z.auf ? "chevron.down" : "chevron.right").font(.system(size: 10, weight: .bold)).frame(width: 12)
-            if !projekt { Image(systemName: "folder.fill").font(.system(size: 11)).foregroundColor(Farbe.leise) }
-            Text(z.titel).font(.system(size: projekt ? 13 : 12, weight: .bold)).lineLimit(1)
+            Image(systemName: z.auf ? "chevron.down" : "chevron.right").font(.system(size: 9, weight: .medium))
+                .foregroundColor(Farbe.dezent).frame(width: 12)
+            if !projekt { Image(systemName: "folder").font(.system(size: 11)).foregroundColor(Farbe.dezent) }
+            Text(z.titel).font(projekt ? Schrift.kopf : Schrift.kleinMittel).foregroundColor(projekt ? Farbe.text : Farbe.leise).lineLimit(1)
             Spacer(minLength: 6)
             if z.warten > 0 { Zahl(n: z.warten, farbe: Status.wartet) }
             if z.arbeiten > 0 { Zahl(n: z.arbeiten, farbe: Status.arbeitet) }
         }
         .padding(.leading, Meldungen.einzug(z.ebene)).padding(.trailing, 10).frame(height: Meldungen.hoehe(z))
-        .background(Farbe.karte.opacity(projekt ? 1 : 0.55))
-        .clipShape(RoundedRectangle(cornerRadius: 7))
+        .background(projekt ? Farbe.hover : Color.clear)
+        .clipShape(RoundedRectangle(cornerRadius: Radius.klein))
         .contentShape(Rectangle())
         .onTapGesture {
             Meldungen.klappen(p, z.id)
@@ -1341,16 +1327,15 @@ struct MeldungsSession: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            RoundedRectangle(cornerRadius: 2).fill(Status.farbe(s)).frame(width: 5, height: 18)
-            Text(p.ordnerUndName(s).name).font(.system(size: 12, weight: .semibold)).lineLimit(1)
+            Signal(farbe: Status.farbe(s), d: 6)
+            Text(p.ordnerUndName(s).name).font(.system(size: 12.5)).foregroundColor(Farbe.text).lineLimit(1)
             Spacer(minLength: 6)
             if status {
-                Text(Status.text(s)).font(.system(size: 10, weight: .bold)).foregroundColor(s.wartet ? Status.wartet : Farbe.leise)
+                Text(Status.text(s)).font(.system(size: 11, weight: s.wartet ? .medium : .regular)).foregroundColor(s.wartet ? Status.wartet : Farbe.dezent)
             }
         }
-        .padding(.leading, einzug).padding(.trailing, 10).frame(height: Meldungen.zeilenHoehe)
-        .background(Farbe.karte.opacity(0.7))
-        .clipShape(RoundedRectangle(cornerRadius: 7))
+        .padding(.leading, einzug + 2).padding(.trailing, 10).frame(height: Meldungen.zeilenHoehe)
+        .clipShape(RoundedRectangle(cornerRadius: Radius.klein))
         .contentShape(Rectangle())
         .onTapGesture {
             Auswahl.schliessen()
@@ -1359,16 +1344,16 @@ struct MeldungsSession: View {
     }
 }
 
+// Zähler wie an einem Instrument: Farbpunkt als Signal, Zahl in Tinte.
 struct Zahl: View {
     let n: Int
     let farbe: Color
     var body: some View {
-        Text("\(n)")
-            .font(.system(size: 12, weight: .heavy, design: .monospaced))
-            .foregroundColor(.white)
-            .padding(.horizontal, 8).padding(.vertical, 2)
-            .background(farbe)
-            .clipShape(Capsule())
+        HStack(spacing: 5) {
+            Signal(farbe: farbe, d: 6)
+            Text("\(n)").font(Schrift.zahl).foregroundColor(Farbe.text)
+        }
+        .fixedSize()
     }
 }
 
@@ -1503,7 +1488,7 @@ struct AktivAnsicht: View {
                 VStack(spacing: 5) {
                     if l.isEmpty {
                         Text("Keine Session wartet oder arbeitet")
-                            .font(.system(size: 14, weight: .semibold)).foregroundColor(Farbe.leise)
+                            .font(Schrift.zeile).foregroundColor(Farbe.dezent)
                             .frame(maxWidth: .infinity).frame(height: 80)
                     }
                     ForEach(l) { s in
@@ -1545,48 +1530,54 @@ struct ProjektKarte: View {
         // Kein Button: ein Button schluckt das Ziehen. Tippen öffnet, Ziehen ordnet um.
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .top, spacing: 6) {
-                Image(systemName: "folder.fill")
-                    .font(.system(size: 20))
-                    .foregroundColor(warten > 0 ? Status.wartet : Farbe.hex(0x5B8DEF))
+                Image(systemName: "folder")
+                    .font(.system(size: 15, weight: .regular))
+                    .foregroundColor(warten > 0 ? Status.wartet : Farbe.dezent)
                 Spacer()
-                // Farbige Zahlen nur, wenn es sie gibt: orange = warten, grün = arbeiten. Grau = alle Sessions.
-                if warten > 0 { Zahl(n: warten, farbe: Status.wartet) }
-                if arbeiten > 0 { Zahl(n: arbeiten, farbe: Status.arbeitet) }
-                Text("\(liste.count)")
-                    .font(.system(size: 12, weight: .bold, design: .monospaced))
-                    .foregroundColor(Farbe.leise)
-                    .padding(.horizontal, 8).padding(.vertical, 2)
-                    .background(Farbe.flaeche)
-                    .clipShape(Capsule())
+                // Zähler nur, wenn es sie gibt: Messing = warten, grün = arbeiten. Grau = alle Sessions.
+                HStack(spacing: 10) {
+                    if warten > 0 { Zahl(n: warten, farbe: Status.wartet) }
+                    if arbeiten > 0 { Zahl(n: arbeiten, farbe: Status.arbeitet) }
+                    Text("\(liste.count)")
+                        .font(Schrift.zahl)
+                        .foregroundColor(Farbe.dezent)
+                        .padding(.horizontal, 7).frame(height: 18)
+                        .background(Farbe.flaecheTief)
+                        .clipShape(Capsule())
+                }
             }
+            .padding(.bottom, 4)
             Text(Projekte.name(pfad))
-                .font(.system(size: 17, weight: .bold))
+                .font(Schrift.titel)
                 .lineLimit(2)
                 .multilineTextAlignment(.leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
             // Der Pfad erscheint erst unter dem Mauszeiger. Die Zeile ist immer reserviert, nichts springt.
             Text(Projekte.kurzPfad(pfad))
                 .font(.system(size: 11, design: .monospaced))
-                .foregroundColor(Farbe.leise)
+                .foregroundColor(Farbe.dezent)
                 .lineLimit(1).truncationMode(.head)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .opacity(oben ? 1 : 0)
-            HStack(spacing: 6) {
+            Spacer(minLength: 0)
+            Rectangle().fill(Farbe.linie).frame(height: 1).padding(.horizontal, -16)
+            HStack(spacing: 14) {
                 if warten > 0 { marke("\(warten) warten", Status.wartet, voll: true) }
                 if arbeiten > 0 { marke("\(arbeiten) arbeiten", Status.arbeitet, voll: false) }
                 if warten == 0 && arbeiten == 0 { marke(liste.isEmpty ? "leer" : "ruhig", Status.ruhig, voll: false) }
                 Spacer(minLength: 0)
             }
+            .padding(.top, 2)
         }
         .padding(16)
         .frame(maxWidth: .infinity, minHeight: 150, alignment: .topLeading)
         .background(Farbe.karte)
         .overlay(
-            RoundedRectangle(cornerRadius: 14)
-                .stroke(warten > 0 ? Status.wartet : (mark ? Farbe.text : (oben ? Farbe.text.opacity(0.45) : Farbe.linie)), lineWidth: warten > 0 || oben || mark ? 2 : 1)
+            RoundedRectangle(cornerRadius: Radius.gross)
+                .strokeBorder(mark ? Farbe.akzent : (warten > 0 ? Status.wartet.opacity(0.6) : (oben ? Farbe.linieStark : Farbe.linie)), lineWidth: mark ? 1.5 : 1)
         )
-        .clipShape(RoundedRectangle(cornerRadius: 14))
-        .shadow(color: .black.opacity(oben ? 0.12 : 0.04), radius: oben ? 10 : 3, y: oben ? 4 : 1)
+        .clipShape(RoundedRectangle(cornerRadius: Radius.gross))
+        .shadow(color: Farbe.schatten.opacity(Design.t.schattenKarte * (oben ? 2.2 : 1)), radius: oben ? 16 : 10, y: oben ? 6 : 3)
         .contentShape(Rectangle())
         .onTapGesture { p.markiertProjekt = pfad; p.offen = pfad }
         .onHover { drin in p.hover = drin ? pfad : (p.hover == pfad ? nil : p.hover) }
@@ -1599,14 +1590,12 @@ struct ProjektKarte: View {
         .opacity(p.zieht == pfad ? 0.45 : 1)
     }
 
+    // Zustand als Punkt und Text. „voll“ (wartet) zeigt den Text in der Signalfarbe.
     func marke(_ t: String, _ f: Color, voll: Bool) -> some View {
-        HStack(spacing: 5) {
-            if !voll { Circle().fill(f).frame(width: 8, height: 8) }
-            Text(t).font(.system(size: 12, weight: .semibold)).foregroundColor(voll ? .white : Farbe.text)
+        HStack(spacing: 6) {
+            Signal(farbe: f, d: 6)
+            Text(t).font(.system(size: 12, weight: voll ? .medium : .regular)).foregroundColor(voll ? f : Farbe.leise)
         }
-        .padding(.horizontal, voll ? 9 : 0).padding(.vertical, 3)
-        .background(voll ? f : Color.clear)
-        .clipShape(Capsule())
     }
 }
 
@@ -1644,7 +1633,7 @@ struct ProjektAnsicht: View {
         let l = p.aktive(in: pfad)
         if l.isEmpty {
             Text("Keine Session wartet oder arbeitet")
-                .font(.system(size: 14, weight: .semibold)).foregroundColor(Farbe.leise)
+                .font(Schrift.zeile).foregroundColor(Farbe.dezent)
                 .frame(maxWidth: .infinity).frame(height: 80)
         }
         // Resume zeigt immer den vollen Namen „Projekt - Ordner - Name“, damit die Zuordnung auch außerhalb der App sichtbar bleibt.
@@ -1656,7 +1645,7 @@ struct ProjektAnsicht: View {
         let l = p.fortsetzbar(in: pfad)
         if l.isEmpty {
             Text("Keine Session")
-                .font(.system(size: 14, weight: .semibold)).foregroundColor(Farbe.leise)
+                .font(Schrift.zeile).foregroundColor(Farbe.dezent)
                 .frame(maxWidth: .infinity).frame(height: 80)
         }
         ForEach(l) { s in SessionZeile(p: p, s: s, pfad: pfad, pin: p.istGepinnt(s.id, pfad: pfad), gruppeZeigen: true).id(s.id) }
@@ -1674,10 +1663,11 @@ struct ProjektAnsicht: View {
                     if !ende.isEmpty {
                         let auf = p.beendetOffen.contains(pfad)
                         HStack(spacing: 8) {
-                            Image(systemName: auf ? "chevron.down" : "chevron.right").font(.system(size: 11, weight: .bold)).frame(width: 14)
-                            Text("Beendet · letzte 7 Tage").font(.system(size: 13, weight: .bold)).foregroundColor(Farbe.leise)
+                            Image(systemName: auf ? "chevron.down" : "chevron.right").font(.system(size: 10, weight: .medium))
+                                .foregroundColor(Farbe.dezent).frame(width: 14)
+                            Etikett("Beendet · letzte 7 Tage", farbe: Farbe.leise)
                             Spacer()
-                            Text("\(ende.count)").font(.system(size: 12, weight: .bold, design: .monospaced)).foregroundColor(Farbe.leise)
+                            Text("\(ende.count)").font(Schrift.zahl).foregroundColor(Farbe.dezent)
                         }
                         .padding(.horizontal, 10).frame(height: 32)
                         .contentShape(Rectangle())
@@ -1735,9 +1725,10 @@ struct GruppenKopf: View {
         let arbeiten = liste.filter(\.arbeitet).count
         let ziel = p.ablage == g.id
         HStack(spacing: 8) {
-            Image(systemName: g.zu ? "chevron.right" : "chevron.down").font(.system(size: 11, weight: .bold)).frame(width: 14)
-            Image(systemName: ziel ? "folder.fill.badge.plus" : "folder.fill").font(.system(size: 13))
-                .foregroundColor(warten > 0 ? Status.wartet : Farbe.hex(0x5B8DEF))
+            Image(systemName: g.zu ? "chevron.right" : "chevron.down").font(.system(size: 10, weight: .medium))
+                .foregroundColor(Farbe.dezent).frame(width: 14)
+            Image(systemName: ziel ? "folder.badge.plus" : "folder").font(.system(size: 13))
+                .foregroundColor(ziel ? Farbe.akzent : (warten > 0 ? Status.wartet : Farbe.leise))
             // Ganz links nur grün = arbeiten und orange = warten (je nur wenn > 0). Die Gesamtzahl steht rechts.
             if arbeiten > 0 { Zahl(n: arbeiten, farbe: Status.arbeitet) }
             if warten > 0 { Zahl(n: warten, farbe: Status.wartet) }
@@ -1747,20 +1738,20 @@ struct GruppenKopf: View {
                           fertig: { p.benennt = nil }, abbrechen: { p.benennt = nil })
                     .frame(height: 22)
             } else {
-                Text(g.name.isEmpty ? "Gruppe" : g.name).font(.system(size: 13, weight: .bold)).lineLimit(1)
+                Text(g.name.isEmpty ? "Gruppe" : g.name).font(Schrift.kopf).lineLimit(1)
             }
-            if g.angepinnt { Image(systemName: "pin.fill").font(.system(size: 10)).foregroundColor(Farbe.leise) }
+            if g.angepinnt { Image(systemName: "pin").font(.system(size: 10)).foregroundColor(Farbe.dezent) }
             Spacer(minLength: 8)
             // Ganz rechts: Anzahl der Sessions im Ordner, einfache graue Zahl ohne Pille.
             Text("\(liste.count)")
-                .font(.system(size: 12, weight: .semibold, design: .monospaced))
-                .foregroundColor(Farbe.leise).lineLimit(1)
+                .font(Schrift.zahl)
+                .foregroundColor(Farbe.dezent).lineLimit(1)
                 .help("Sessions im Ordner")
         }
         .padding(.horizontal, 10).frame(height: 34)
-        .background(ziel ? Farbe.hex(0xDCE6FB) : Farbe.hex(0xE6EAF2))
-        .overlay(RoundedRectangle(cornerRadius: 9).stroke(ziel ? Farbe.hex(0x5B8DEF) : Color.clear, lineWidth: 2))
-        .clipShape(RoundedRectangle(cornerRadius: 9))
+        .background(ziel ? Farbe.toenung(Farbe.akzent) : Farbe.flaecheTief)
+        .overlay(RoundedRectangle(cornerRadius: Radius.mittel).strokeBorder(ziel ? Farbe.akzent : Color.clear, lineWidth: 1.5))
+        .clipShape(RoundedRectangle(cornerRadius: Radius.mittel))
         .contentShape(Rectangle())
         .onTapGesture { if p.benennt != g.id { p.gruppeAendern(g.id, pfad: pfad) { $0.zu.toggle() } } }
         .opacity(p.zieht == Projekte.gruppenZug + g.id ? 0.45 : 1)
@@ -1782,15 +1773,15 @@ struct AblageFlaeche: View {
     let aktiv: Bool
     var body: some View {
         HStack {
-            Image(systemName: "arrow.down.to.line").font(.system(size: 11, weight: .bold))
-            Text(text).font(.system(size: 12, weight: .semibold))
+            Image(systemName: "arrow.down.to.line").font(.system(size: 11, weight: .medium))
+            Text(text).font(Schrift.kleinMittel)
             Spacer()
         }
-        .foregroundColor(aktiv ? Farbe.hex(0x2F5FCB) : Farbe.leise)
+        .foregroundColor(aktiv ? Farbe.akzent : Farbe.dezent)
         .padding(.horizontal, 12).frame(height: 34)
-        .background(aktiv ? Farbe.hex(0xDCE6FB) : Color.clear)
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(aktiv ? Farbe.hex(0x5B8DEF) : Farbe.linie, style: StrokeStyle(lineWidth: aktiv ? 2 : 1.5, dash: [5, 4])))
-        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .background(aktiv ? Farbe.toenung(Farbe.akzent) : Color.clear)
+        .overlay(RoundedRectangle(cornerRadius: Radius.mittel).strokeBorder(aktiv ? Farbe.akzent : Farbe.linieStark, style: StrokeStyle(lineWidth: aktiv ? 1.5 : 1, dash: [4, 4])))
+        .clipShape(RoundedRectangle(cornerRadius: Radius.mittel))
         .contentShape(Rectangle())
     }
 }
@@ -1812,7 +1803,7 @@ struct SpaltenTrenner: View {
 // Spaltennamen über der Session-Liste, gleiche Breiten wie in SessionZeile.
 struct SpaltenKopf: View {
     func titel(_ t: String, _ b: CGFloat, _ a: Alignment = .leading) -> some View {
-        Text(t).font(.system(size: 10, weight: .bold)).foregroundColor(Farbe.leise).lineLimit(1)
+        Etikett(t)
             .padding(.horizontal, 8).frame(width: b, alignment: a)
     }
     var body: some View {
@@ -1828,7 +1819,7 @@ struct SpaltenKopf: View {
             titel("Status", SessionSpalten.status)
             Color.clear.frame(width: SessionSpalten.pfeil, height: 1)
         }
-        .padding(.horizontal, 10).frame(height: 18)
+        .padding(.horizontal, 10).frame(height: 20)
     }
 }
 
@@ -1870,35 +1861,33 @@ struct SessionZeile: View {
         let gewaehlt = p.auswahl.contains(s.id)
         HStack(spacing: 0) {
           HStack(spacing: 10) {
-            RoundedRectangle(cornerRadius: 3).fill(Status.farbe(s)).frame(width: 6, height: 22)
-            if gewaehlt { Image(systemName: "checkmark.circle.fill").font(.system(size: 14)).foregroundColor(Farbe.hex(0x5B8DEF)) }
-            if p.ungelesen(s) { Circle().fill(Farbe.hex(0x2F6FED)).frame(width: 9, height: 9).help("Neue Antwort") }
-            if pin { Image(systemName: "pin.fill").font(.system(size: 10)).foregroundColor(Farbe.leise) }
+            RoundedRectangle(cornerRadius: 1.5).fill(Status.farbe(s)).frame(width: 3, height: 18)
+            if gewaehlt { Image(systemName: "checkmark.circle.fill").font(.system(size: 14)).foregroundColor(Farbe.akzent) }
+            if p.ungelesen(s) { Signal(farbe: Farbe.akzent, d: 7).help("Neue Antwort") }
+            if pin { Image(systemName: "pin").font(.system(size: 10)).foregroundColor(Farbe.dezent) }
             if p.umbenennt == s.id {
                 FokusFeld(text: p.umbenennText, platzhalter: "Name der Session", allesMarkieren: true,
                           aendern: { p.umbenennText = $0 }, fertig: { p.umbenennenFertig(s) }, abbrechen: { p.umbenennt = nil })
                     .padding(.horizontal, 6).frame(height: 24)
-                    .background(Farbe.flaeche)
-                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(Farbe.hex(0x5B8DEF), lineWidth: 1.5))
-                    .clipShape(RoundedRectangle(cornerRadius: 6))
+                    .flaeche(Farbe.einlage, rand: Farbe.akzent, radius: Radius.klein)
                     .frame(maxWidth: 420)
             } else {
-                (Text(angezeigt.vorne.map { $0 + " - " } ?? "").foregroundColor(Farbe.leise) + Text(angezeigt.name))
-                    .font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                (Text(angezeigt.vorne.map { $0 + " - " } ?? "").foregroundColor(Farbe.dezent) + Text(angezeigt.name).foregroundColor(Farbe.text))
+                    .font(Schrift.zeile).lineLimit(1)
             }
             Spacer(minLength: 8)
             if p.ausgeblendet.contains(s.id) {
                 Text("ausgeblendet")
-                    .font(.system(size: 11, weight: .bold)).foregroundColor(Farbe.leise)
-                    .padding(.horizontal, 8).padding(.vertical, 3)
-                    .overlay(Capsule().stroke(Farbe.linie))
+                    .font(.system(size: 10.5, weight: .medium)).foregroundColor(Farbe.dezent)
+                    .padding(.horizontal, 7).padding(.vertical, 2)
+                    .overlay(Capsule().strokeBorder(Farbe.linieStark))
                     .fixedSize()
             }
             if p.entwuerfe[s.id] != nil {
                 Text("Entwurf")
-                    .font(.system(size: 11, weight: .bold)).foregroundColor(.white)
-                    .padding(.horizontal, 8).padding(.vertical, 3)
-                    .background(Farbe.hex(0x2F6FED)).clipShape(Capsule())
+                    .font(.system(size: 10.5, weight: .medium)).foregroundColor(Status.wartet)
+                    .padding(.horizontal, 7).padding(.vertical, 2)
+                    .background(Farbe.toenung(Status.wartet, 1.2)).clipShape(Capsule())
                     .fixedSize()
                     .help(p.entwuerfe[s.id] ?? "")
             }
@@ -1907,7 +1896,7 @@ struct SessionZeile: View {
           .frame(maxWidth: .infinity, alignment: .leading)
           // Feste Spalten, rechts verankert: Start | Kontext | Aktiv | Status | Pfeil
           SpaltenTrenner()
-          Text(Zeit.wann(s.startedAt)).font(.system(size: 11, design: .monospaced)).foregroundColor(Farbe.leise)
+          Text(Zeit.wann(s.startedAt)).font(.system(size: 11.5).monospacedDigit()).foregroundColor(Farbe.leise)
               .lineLimit(1).minimumScaleFactor(0.8)
               .padding(.horizontal, 8).frame(width: SessionSpalten.start, alignment: .leading)
           SpaltenTrenner()
@@ -1916,29 +1905,32 @@ struct SessionZeile: View {
           }
           .padding(.horizontal, 8).frame(width: SessionSpalten.kontext, alignment: .leading)
           SpaltenTrenner()
-          Text(Zeit.kurz(sekunden: p.aktivSekunden[s.id] ?? 0)).font(.system(size: 11, weight: .semibold, design: .monospaced)).foregroundColor(Farbe.leise)
+          Text(Zeit.kurz(sekunden: p.aktivSekunden[s.id] ?? 0)).font(Schrift.zahl).foregroundColor(Farbe.leise)
               .lineLimit(1).minimumScaleFactor(0.8)
               .help("Aktivzeit in dieser Session")
               .padding(.horizontal, 8).frame(width: SessionSpalten.aktiv, alignment: .trailing)
           SpaltenTrenner()
-          Text(Status.text(s))
-              .font(.system(size: 11, weight: .bold))
-              .foregroundColor(s.wartet || s.arbeitet ? .white : Farbe.text)
-              .padding(.horizontal, 9).frame(height: 20)
-              .background(s.wartet ? Status.wartet : s.arbeitet ? Status.arbeitet : Status.ruhig.opacity(0.2))
-              .clipShape(Capsule())
+          // Zustand als Punkt und Text, keine gefüllte Pille.
+          HStack(spacing: 6) {
+              Signal(farbe: Status.farbe(s), d: 6)
+              Text(Status.text(s))
+                  .font(.system(size: 12, weight: s.wartet ? .medium : .regular))
+                  .foregroundColor(s.wartet ? Status.wartet : s.arbeitet ? Farbe.text : Farbe.leise)
+                  .lineLimit(1)
+          }
               .padding(.horizontal, 8).frame(width: SessionSpalten.status, alignment: .leading)
-          Image(systemName: "chevron.right").font(.system(size: 10, weight: .bold)).foregroundColor(Farbe.leise)
+          Image(systemName: "chevron.right").font(.system(size: 10, weight: .medium)).foregroundColor(Farbe.dezent)
               .frame(width: SessionSpalten.pfeil, alignment: .trailing)
         }
-        .padding(.horizontal, 10).frame(height: 36)
-        .background(gewaehlt ? Farbe.hex(0xDCE6FB) : mark ? Farbe.hex(0xE8EFFD) : Farbe.karte)
+        .padding(.horizontal, 12).frame(height: 40)
+        .background(gewaehlt ? Farbe.toenung(Farbe.akzent) : (oben ? Farbe.hover : Farbe.karte))
         .overlay(
-            RoundedRectangle(cornerRadius: 10)
-                .stroke(mark || gewaehlt ? Farbe.hex(0x5B8DEF) : s.wartet ? Status.wartet : (oben ? Farbe.text.opacity(0.45) : Farbe.linie),
-                        lineWidth: mark || gewaehlt || s.wartet || oben ? 2 : 1)
+            // Auswahl: feine Akzentkontur statt Füllung. Wartet: Kontur im Messington.
+            RoundedRectangle(cornerRadius: Radius.mittel)
+                .strokeBorder(mark || gewaehlt ? Farbe.akzent : s.wartet ? Status.wartet.opacity(0.6) : (oben ? Farbe.linieStark : Farbe.linie),
+                              lineWidth: mark ? 1.5 : 1)
         )
-        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .clipShape(RoundedRectangle(cornerRadius: Radius.mittel))
         .contentShape(Rectangle())
         .onTapGesture {
             guard p.umbenennt != s.id else { return }
@@ -2023,35 +2015,34 @@ struct EntwurfZeile: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            RoundedRectangle(cornerRadius: 3).fill(Status.ruhig).frame(width: 6, height: 22)
+            RoundedRectangle(cornerRadius: 1.5).fill(Status.ruhig).frame(width: 3, height: 18)
             FokusFeld(text: p.entwurfText, platzhalter: "Name der Session",
                       aendern: { p.entwurfText = $0 }, fertig: { p.entwurfFertig() }, abbrechen: { p.entwurfAbbrechen() },
                       verloren: { p.entwurfFokusVerloren() })
-                .padding(.horizontal, 6).frame(height: 24)
-                .background(Farbe.flaeche)
-                .overlay(RoundedRectangle(cornerRadius: 6).stroke(p.entwurfFehler ? Farbe.warn : Farbe.hex(0x5B8DEF), lineWidth: 1.5))
-                .clipShape(RoundedRectangle(cornerRadius: 6))
+                .padding(.horizontal, 6).frame(height: 26)
+                .flaeche(Farbe.einlage, rand: p.entwurfFehler ? Farbe.warn : Farbe.akzent, radius: Radius.klein)
                 .frame(maxWidth: 420)
             Spacer(minLength: 8)
-            HStack(spacing: 5) {
-                Image(systemName: "play.fill").font(.system(size: 10, weight: .bold))
-                Text("Starten").font(.system(size: 12, weight: .bold))
+            // Primärknopf: die eine volle Akzentfläche.
+            HStack(spacing: 6) {
+                Image(systemName: "play.fill").font(.system(size: 9, weight: .medium))
+                Text("Starten").font(Schrift.kleinMittel)
             }
-            .foregroundColor(Farbe.hex(0x0F4A1C))
-            .padding(.horizontal, 10).frame(height: 24)
-            .background(Farbe.hex(0x62C466))
-            .clipShape(RoundedRectangle(cornerRadius: 6))
+            .foregroundColor(Farbe.akzentText)
+            .padding(.horizontal, 12).frame(height: 26)
+            .background(Farbe.akzent)
+            .clipShape(RoundedRectangle(cornerRadius: Radius.klein))
             .contentShape(Rectangle())
             .onHover { p.entwurfAufKnopf = $0 }
             .onTapGesture { p.entwurfFertig() }
-            Image(systemName: "xmark").font(.system(size: 11, weight: .bold)).foregroundColor(Farbe.leise)
+            Image(systemName: "xmark").font(.system(size: 11, weight: .medium)).foregroundColor(Farbe.dezent)
                 .frame(width: 24, height: 24).contentShape(Rectangle())
                 .onTapGesture { p.entwurfAbbrechen() }
         }
-        .padding(.horizontal, 10).padding(.vertical, 6)
+        .padding(.horizontal, 12).padding(.vertical, 7)
         .background(Farbe.karte)
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(p.entwurfFehler ? Farbe.warn : Farbe.hex(0x5B8DEF), style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])))
-        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: Radius.mittel).strokeBorder(p.entwurfFehler ? Farbe.warn : Farbe.akzent.opacity(0.7), style: StrokeStyle(lineWidth: 1, dash: [4, 4])))
+        .clipShape(RoundedRectangle(cornerRadius: Radius.mittel))
         .onDisappear { p.entwurfAufKnopf = false }
     }
 }
