@@ -116,6 +116,7 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
     var chatStart: [String: Double] = [:]   // Startzeit je Chat für die Übersicht
     var chatViews: [String: NSView] = [:]
     let chatHalter = NSView()
+    var terminalWechsel = TerminalWechsel()   // Reiter Terminal in einer Chat-Session, wartet auf das Ende der Antwort
     var titel: [String: String] = [:]
     var ordner: [String: String] = [:]
     var aktuell: String? = nil
@@ -261,7 +262,7 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
         inhalt.annehmen = { [weak self] in self.map { $0.inSession && ($0.chat != nil || (!$0.eingabeView.isHidden && $0.reiter.aktiv != .terminal)) } ?? false }
         inhalt.ablegen = { [weak self] pb in self?.aktiveEingabe.ablegen(pb) ?? false }
         sessionViews = [kopf, terminalHalter, rechts, reiterLeiste, reiterInhalt]
-        chatEinhaengen(kopf: kopf, rechts: rechts)
+        chatEinhaengen(rechts: rechts)
         uebersicht.translatesAutoresizingMaskIntoConstraints = false
         // Deckt die Zeile unter der Eingabe ab (Vim-Modus, Berechtigungsmodus): das steht schon in der Kopfleiste.
         fussDecke.wantsLayer = true
@@ -540,6 +541,7 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
     }
 
     func reiterGewechselt() {
+        chatReiterGewechselt()
         anordnen()
         tastaturZurueck()
         DispatchQueue.main.async { [weak self] in self?.fussPruefen() }
@@ -900,7 +902,7 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
     // Tastatur dorthin, wo geschrieben werden soll: ins eigene Eingabefeld, bei Claudes Dialogen ins Terminal.
     func tastaturZurueck() {
         guard inSession else { return }
-        if let c = chat { c.eingabe.fokus(); return }
+        if chat != nil { return chatTastatur() }
         if !eingabeView.isHidden, reiter.aktiv != .terminal { eingabe.fokus() } else if let t = terminal { fenster.makeFirstResponder(t) }
     }
 
