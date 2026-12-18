@@ -194,14 +194,19 @@ print("Selbsttest \(geprueft)/\(geprueft) grün")
 doppelSelbsttest()   // doppelte Sessions: Erkennung, Fortsetzen, Liste, Waisen (DoppelSelbsttest.swift)
 nameSelbsttest()     // Sessionname: eigener Titel vor Agent-Name, Fortsetzen mit --name, kein Umbenennen (NameSelbsttest.swift)
 befehlSelbsttest()   // alte Befehle: Zeitstempel, Verwerfen vor dem Fortsetzen, Chat-Fortsetzen mit --name (BefehlSelbsttest.swift)
+MainActor.assumeIsolated { kontingentSelbsttest() }   // Prognose „reicht bis …“ in 5h, 7 Tage, Fable (KontingentSelbsttest.swift)
 
 let s = Sitzung(fenster: "bild", ordner: "/tmp", sessionID: "3f9c2a71-5b8e-4d2c-9a1f-7e6b0c4d2e18")
 s.modus = "bypassPermissions"
 s.modell = "Fable 5.2"
 s.effort = "medium"
+// Demo-Limits mit festem „jetzt“: 5h reicht bis zur Uhrzeit, 7 Tage reicht bis zum Reset, Fable reicht bis zum Wochentag.
+let demoJetzt: Double = 1796735584
 s.balken = [
-    Balken(name: "Kontext", prozent: 21, text: "21 %"), Balken(name: "5h", prozent: 74, text: "74 % · 260 min"),
-    Balken(name: "7 Tage", prozent: 43, text: "43 % · Fr. 11:00"), Balken(name: "Fable", prozent: 30, text: "30 % · Fr. 11:00"),
+    Balken(name: "Kontext", prozent: 21, text: "21 %"),
+    .limit(name: "5h", prozent: 74, reset: demoJetzt + 260 * 60, fenster: Kontingent.fuenfStunden, wochentag: false, jetzt: demoJetzt),
+    .limit(name: "7 Tage", prozent: 43, reset: demoJetzt + 3.2 * 86400, fenster: Kontingent.woche, wochentag: true, jetzt: demoJetzt),
+    .limit(name: "Fable", prozent: 30, reset: demoJetzt + 5 * 86400, fenster: Kontingent.woche, wochentag: true, jetzt: demoJetzt),
 ]
 s.bloecke = b
 s.aufgeklappt = ["4", "1", "2"]

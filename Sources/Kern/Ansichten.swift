@@ -69,7 +69,8 @@ public struct KopfLeiste: View {
             }
 
             VStack(spacing: 2) {
-                ForEach(Array(s.balken.enumerated()), id: \.offset) { _, b in BalkenZeile(b: b) }
+                // In der Kopfleiste bleibt nur der Kontext. 5h, 7 Tage und Fable stehen unten rechts (KontingentLeiste).
+                ForEach(Array(s.balken.prefix(1).enumerated()), id: \.offset) { _, b in BalkenZeile(b: b) }
             }
             .frame(minWidth: 140, maxWidth: .infinity)
             .layoutPriority(0)
@@ -134,18 +135,21 @@ public struct KopfLeiste: View {
 
 struct BalkenZeile: View {
     let b: Balken
+    var hoehe: CGFloat = 10
+    var schrift: CGFloat = 8
     var body: some View {
         GeometryReader { g in
             ZStack(alignment: .leading) {
                 Rectangle().fill(Farbe.karte)
                 Rectangle().fill(farbe).frame(width: g.size.width * CGFloat(max(0, min(100, b.prozent)) / 100))
                 Text(b.prozent < 0 ? b.name : "\(b.name) \(b.text)")
-                    .font(.system(size: 8, weight: .medium))
+                    .font(.system(size: schrift, weight: .medium))
                     .foregroundColor(Farbe.text)
+                    .lineLimit(1).minimumScaleFactor(0.8)
                     .frame(maxWidth: .infinity)
             }
         }
-        .frame(height: 10)
+        .frame(height: hoehe)
         .overlay(Rectangle().stroke(Farbe.linie, lineWidth: 0.5))
     }
     // Erst ab Schwellwert einfärben: unter 70 % ruhig blau.
@@ -451,6 +455,24 @@ public extension Notification.Name {
     static let leitstandNeuerOrdner = Notification.Name("leitstand.neuer.ordner")
 }
 
+// MARK: - Kontingent unten rechts
+
+// 5h, 7 Tage und Fable über der Fußleiste, je Balken eine Zeile über die volle Panelbreite: Prozent, Reset und Prognose „reicht bis …“.
+public struct KontingentLeiste: View {
+    @ObservedObject var s: Sitzung
+    public init(_ s: Sitzung) { self.s = s }
+
+    public var body: some View {
+        VStack(spacing: 4) {
+            ForEach(Array(s.balken.dropFirst().enumerated()), id: \.offset) { _, b in BalkenZeile(b: b, hoehe: 16, schrift: 10) }
+        }
+        .padding(.horizontal, 10).padding(.vertical, 8)
+        .frame(maxWidth: .infinity)
+        .background(Farbe.flaeche)
+        .overlay(Rectangle().fill(Farbe.linie).frame(height: 1), alignment: .top)
+    }
+}
+
 // MARK: - Zeitblöcke unten rechts
 
 // Aktiv und Claude als dd:hh:mm:ss, mit „Sekunden anzeigen“ aus als dd:hh:mm.
@@ -514,6 +536,7 @@ public struct RechteSpalte: View {
                 .overlay(Rectangle().fill(Farbe.linie).frame(height: 1), alignment: .bottom)
             }
             PanelAnsicht(s)
+            KontingentLeiste(s)
             FussLeiste(s)
         }
         .overlay(Rectangle().fill(Farbe.linie).frame(width: 1), alignment: .leading)

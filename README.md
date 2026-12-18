@@ -118,7 +118,7 @@ Danach fehlt nur die Anweisung für die Notizdatei: [bruecke/notizdatei-anleitun
 
 **Session-Fenster**
 - Titelleiste: der volle Pfad des Session-Ordners.
-- Kopfleiste: Session-Name (zu lang: hinten mit „…“ gekürzt, Hover zeigt die Session-ID, Klick kopiert sie, ohne Namen steht die ID da), Berechtigungsmodus, Balken für Kontext, 5 Stunden, 7 Tage und Modell-Limit mit Reset-Zeit, Modell, Effort.
+- Kopfleiste: Session-Name (zu lang: hinten mit „…“ gekürzt, Hover zeigt die Session-ID, Klick kopiert sie, ohne Namen steht die ID da), Berechtigungsmodus, Balken für den Kontext, Modell, Effort. Die Limits 5 Stunden, 7 Tage und Fable stehen als Balken unten rechts im Panel, direkt über den Zeitblöcken: je Zeile Prozent, Reset (5 Stunden als Restminuten, Wochenlimits als Wochentag + Uhrzeit) und dahinter in Klammern die Prognose. Sie rechnet ab dem letzten Reset hoch, wenn es so weitergeht wie bisher: „(reicht bis 13:10)“ beim 5-Stunden-Limit, „(reicht bis Mi. 14:00)“ bei den Wochenlimits, „(reicht bis Reset)“ wenn das Kontingent bis zum Reset reicht, „(leer)“ ab 100 %. Bei 0 % und in den ersten 10 Minuten eines Fensters steht keine Prognose. Der Text läuft im Sekundentakt der Sitzung mit.
 - Modus, Modell und Effort sind Dropdowns, jeder Wert mit eigener Farbe.
 - Reiter: Chat, Befehle, Agents, Log. Ganz rechts am Rand steht Terminal. Chat ist der Standard.
   - Chat: deine Nachrichten und Claudes Antwort je Runde, mit Kopierknopf.

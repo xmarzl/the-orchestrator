@@ -243,8 +243,8 @@ public enum Zeit {
     }
 
     // Rest bis zum Reset in Minuten, für das 5-Stunden-Limit.
-    public static func restMinuten(_ epoche: Double) -> String {
-        "\(max(0, Int((epoche - Date().timeIntervalSince1970) / 60))) min"
+    public static func restMinuten(_ epoche: Double, jetzt: Double = Date().timeIntervalSince1970) -> String {
+        "\(max(0, Int((epoche - jetzt) / 60))) min"
     }
 
     // Reset-Zeitpunkt als Wochentag + Uhrzeit, für die Wochenlimits.
@@ -252,6 +252,14 @@ public enum Zeit {
         let f = DateFormatter()
         f.locale = Locale(identifier: "de_DE")
         f.dateFormat = "EEE HH:mm"
+        return f.string(from: Date(timeIntervalSince1970: epoche))
+    }
+
+    // Uhrzeit HH:mm in Ortszeit, für die Prognose des 5-Stunden-Limits.
+    public static func uhrzeit(_ epoche: Double) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "de_DE")
+        f.dateFormat = "HH:mm"
         return f.string(from: Date(timeIntervalSince1970: epoche))
     }
 
