@@ -40,7 +40,7 @@ public struct AppEinstellungenListe: View {
     @ObservedObject var a: AppEinstellungen
     public init(_ a: AppEinstellungen = .shared) { self.a = a }
 
-    static let chatText = "Zeigt in der Kopfleiste zu jeder Session einen Umschalter Terminal | Chat. Im Chat läuft Claude als eigener Prozess ohne Terminal, du schreibst im Chat. Neue Sessions starten dann direkt im Chat. Aus: kein Umschalter, neue Sessions starten im Terminal."
+    static let chatText = "Neue Sessions starten direkt im Chat. Im Chat läuft Claude als eigener Prozess ohne Terminal, du schreibst im Chat. Aus: Neue Sessions starten im Terminal."
     static let leereText = "Ordner ohne Session rutschen ans Ende der Liste, alphabetisch. Angepinnte Ordner bleiben oben."
     static let wartendeText = "Ordner und Sessions, in denen etwas auf deine Eingabe wartet, rutschen nach oben, sofern sie nicht angepinnt sind. Aus: Die Reihenfolge bleibt, wie du sie gelegt hast."
     static let meldungText = "macOS meldet sich, wenn eine Session auf dich wartet oder fertig ist."
@@ -87,34 +87,6 @@ public struct AppEinstellungenListe: View {
             .background(gesetzt ? Farbe.text : Farbe.karte)
             .overlay(RoundedRectangle(cornerRadius: 7).stroke(gesetzt ? Farbe.text : Farbe.linie))
             .clipShape(RoundedRectangle(cornerRadius: 7))
-            .contentShape(Rectangle())
-            .onTapGesture(perform: aktion)
-    }
-}
-
-// Umschalter „Terminal | Chat“ in der Kopfleiste. Sichtbar bei Einstellung an oder solange die Session im Chat läuft (E4).
-public struct AnsichtUmschalter: View {
-    @ObservedObject var s: Sitzung
-    @ObservedObject var a: AppEinstellungen
-    public init(_ s: Sitzung, _ a: AppEinstellungen = .shared) { self.s = s; self.a = a }
-
-    public var body: some View {
-        if a.chatAnsicht || s.ansicht == "chat" {
-            HStack(spacing: 4) {
-                chip("Terminal", s.ansicht != "chat") { s.aktion?("ansicht:terminal") }
-                chip("Chat", s.ansicht == "chat") { s.aktion?("ansicht:chat") }
-            }
-        }
-    }
-
-    // Optik wie KopfLeiste.chip, ohne Pfeil. Aktive Ansicht dunkel.
-    func chip(_ t: String, _ aktiv: Bool, _ aktion: @escaping () -> Void) -> some View {
-        Text(t).font(.system(size: 13, weight: .semibold))
-            .foregroundColor(aktiv ? .white : Farbe.text)
-            .padding(.horizontal, 12).frame(height: 32)
-            .background(aktiv ? Farbe.text : Farbe.karte)
-            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Farbe.linie.opacity(aktiv ? 0 : 1)))
-            .clipShape(RoundedRectangle(cornerRadius: 8))
             .contentShape(Rectangle())
             .onTapGesture(perform: aktion)
     }
