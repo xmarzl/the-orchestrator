@@ -363,7 +363,7 @@ public struct SucheAnsicht: View {
         let teile = z.abschnitte()
         GeometryReader { g in
             ZStack(alignment: .top) {
-                Farbe.schatten.opacity(Design.t.dunkel ? 0.35 : 0.12)
+                Farbe.schleier
                     .contentShape(Rectangle())
                     .onTapGesture { z.schliessen() }
                 // Die Liste endet mit Abstand über dem Fensterrand.
@@ -580,14 +580,14 @@ struct SucheFeld: NSViewRepresentable {
         t.drawsBackground = false
         t.focusRingType = .none
         t.font = .systemFont(ofSize: 17)
-        t.textColor = Design.ns(Design.t.text)
+        t.textColor = NSColor(Farbe.text)
         t.lineBreakMode = .byTruncatingTail
         t.cell?.usesSingleLineMode = true
         t.cell?.isScrollable = true
         t.cell?.wraps = false
         t.placeholderAttributedString = NSAttributedString(string: "Suchen", attributes: [
             .font: NSFont.systemFont(ofSize: 17),
-            .foregroundColor: Design.ns(Design.t.dezent),
+            .foregroundColor: NSColor(Farbe.dezent),
         ])
         t.stringValue = z.text
         t.delegate = context.coordinator

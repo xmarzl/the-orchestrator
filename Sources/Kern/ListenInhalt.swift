@@ -6,17 +6,18 @@ import SwiftUI
 // Jeder Eintrag endet mit einem Zeilenumbruch. Abstände nach einem Eintrag: Absatzabstand oder Außenabstand des Kastens.
 
 enum LF {
-    static let text = NSColor(Farbe.text)
-    static let leise = NSColor(Farbe.leise)
-    static let linie = NSColor(Farbe.linie)
+    // Dynamische Farben (Design.swift): Text und Kästen folgen beim Zeichnen dem hellen oder dunklen Modus.
+    static let text = Design.farbe("text") { $0.text }
+    static let leise = Design.farbe("leise") { $0.leise }
+    static let linie = Design.farbe("linie") { $0.linie }
     // Eingelassene Flächen (Code, Kästen) auf der Inhaltsfläche: am Tag eine Stufe dunkler, am Abend eine Stufe heller.
-    static let flaeche = Design.ns(Design.t.dunkel ? Design.t.karte : Design.t.grund)
-    static let warn = NSColor(Farbe.warn)
-    static let karte = Design.ns(Design.t.karte)
-    static let blase = Design.ns(Design.t.akzent, Design.t.dunkel ? 0.16 : 0.08)
-    static let code = Design.ns(Design.t.dunkel ? Design.t.karteHoch : Design.t.grundTief)
-    static let arbeitet = NSColor(Status.arbeitet)
-    static let ruhig = NSColor(Status.ruhig)
+    static let flaeche = Design.farbe("listeFlaeche") { $0.dunkel ? $0.karte : $0.grund }
+    static let warn = Design.farbe("warn") { $0.warn }
+    static let karte = Design.farbe("karte") { $0.karte }
+    static let blase = Design.farbe("blase", { $0.akzent }, alpha: { $0.dunkel ? 0.16 : 0.08 })
+    static let code = Design.farbe("code") { $0.dunkel ? $0.karteHoch : $0.grundTief }
+    static let arbeitet = Design.farbe("arbeitet") { $0.arbeitet }
+    static let ruhig = Design.farbe("ruhig") { $0.ruhig }
     static func block(_ f: String) -> NSColor { Farbe.block[f].map { NSColor($0) } ?? linie }
 
     static func sys(_ g: CGFloat, _ w: NSFont.Weight = .regular) -> NSFont { NSFont.systemFont(ofSize: g, weight: w) }

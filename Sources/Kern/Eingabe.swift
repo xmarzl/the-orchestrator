@@ -526,8 +526,8 @@ struct EingabeFeld: NSViewRepresentable {
         t.isRichText = false
         t.allowsUndo = true
         t.font = .systemFont(ofSize: 14)
-        t.textColor = Design.ns(Design.t.text)
-        t.insertionPointColor = Design.ns(Design.t.akzent)
+        t.textColor = NSColor(Farbe.text)
+        t.insertionPointColor = NSColor(Farbe.akzent)
         t.drawsBackground = false
         t.textContainerInset = NSSize(width: 4, height: 8)
         t.textContainer?.widthTracksTextView = true

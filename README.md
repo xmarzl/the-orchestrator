@@ -32,10 +32,20 @@ Danach fehlt nur die Anweisung für die Notizdatei: [bruecke/notizdatei-anleitun
 
 ## Funktionen
 
+**Aussehen**
+- Die App folgt dem hellen oder dunklen Modus von macOS und wechselt sofort mit, auch bei „Automatisch“ am Abend.
+  - Hell: warmes Weiß, weiße Karten, Akzent Petrol.
+  - Dunkel: Schiefer-Navy, Karten eine Stufe heller, Akzent Türkis.
+  - Terminal, Panel, Menüs und Eingabefeld wechseln mit.
+- Claude Code im Terminal: Theme „auto“ wählen (`/theme`). Es erkennt den hellen oder dunklen Grund des Terminals.
+
+![Session-Fenster im dunklen Modus](docs/bilder/fenster-dunkel.png)
+![Projekt-Übersicht im dunklen Modus](docs/bilder/karten-dunkel.png)
+
 **Projekte und Sessions**
 - Start in der Projekt-Übersicht: ein Projekt je Ordner, als Karte.
 - Die Kopfleiste ist überall gleich: links Logo oder Pfeil zurück, dann Plus und die Reiter, rechts die Suchleiste und die Glühbirne.
-- Oben heißen die Reiter „Projekte“ und „Aktiv“. Gleich daneben steht die Suche. Rechts oben stehen Zahnrad (Einstellungen), Glühbirne und der Bereich offener Sessions. Unten mittig im Fenster stehen Version, GitHub-Link und „Open Source by Marcell Dirbach“. Gibt es eine neuere `VERSION` auf GitHub, erscheint dort ein orangefarbener Knopf „Neue Version“, der die Projektseite öffnet. Die App fragt dafür beim Start und alle 6 Stunden `raw.githubusercontent.com` ab und sendet sonst nichts.
+- Oben heißen die Reiter „Projekte“ und „Aktiv“. Gleich daneben steht die Suche. Rechts oben stehen Zahnrad (Einstellungen), Glühbirne und der Bereich offener Sessions. Unten mittig im Fenster stehen Version, GitHub-Link und „Open Source by Marcell Dirbach“. Gibt es eine neuere `VERSION` auf GitHub, erscheint dort ein Knopf „Neue Version“ im Messington, der die Projektseite öffnet. Die App fragt dafür beim Start und alle 6 Stunden `raw.githubusercontent.com` ab und sendet sonst nichts.
 - Plus oben fügt einen Ordner hinzu. Plus im Projekt startet eine neue Session oder legt eine Gruppe an.
 - Der Pfad erscheint unter dem Mauszeiger.
 - Karten per Drag and Drop anordnen.
@@ -115,13 +125,13 @@ Danach fehlt nur die Anweisung für die Notizdatei: [bruecke/notizdatei-anleitun
 **Glühbirne**
 - Aus: alles ruhig.
 - Leuchtet: mindestens eine Session arbeitet.
-- Blinkt orange: eine Session wartet auf Antwort.
+- Blinkt im Messington: eine Session wartet auf Antwort.
 - Klick: Liste der Projekte mit aktiven Sessions, Klick auf eine Session öffnet sie.
 
 **Session-Fenster**
 - Titelleiste: der volle Pfad des Session-Ordners.
-- Kopfleiste: Session-Name (zu lang: hinten mit „…“ gekürzt, Hover zeigt die Session-ID, Klick kopiert sie, ohne Namen steht die ID da), Berechtigungsmodus, Balken für den Kontext, Modell, Effort. Die Limits 5 Stunden, 7 Tage und Fable stehen als Balken unten rechts im Panel, direkt über den Zeitblöcken: je Zeile Prozent, Reset (5 Stunden als Restminuten, Wochenlimits als Wochentag + Uhrzeit) und dahinter in Klammern die Prognose. Sie rechnet ab dem letzten Reset hoch, wenn es so weitergeht wie bisher: „(reicht bis 13:10)“ beim 5-Stunden-Limit, „(reicht bis Mi. 14:00)“ bei den Wochenlimits, „(reicht bis Reset)“ wenn das Kontingent bis zum Reset reicht, „(leer)“ ab 100 %. Bei 0 % und in den ersten 10 Minuten eines Fensters steht keine Prognose. Der Text läuft im Sekundentakt der Sitzung mit.
-- Modus, Modell und Effort sind Dropdowns, jeder Wert mit eigener Farbe.
+- Kopfleiste: Session-Name (zu lang: hinten mit „…“ gekürzt, Hover zeigt die Session-ID, Klick kopiert sie, ohne Namen steht die ID da), Berechtigungsmodus, Modell, Effort. Kontext und die Limits 5 Stunden, 7 Tage und Fable stehen als Balken unten rechts im Panel, direkt über den Zeitblöcken: je Zeile Prozent, bei den Limits dazu Reset (5 Stunden als Restminuten, Wochenlimits als Wochentag + Uhrzeit) und dahinter in Klammern die Prognose. Sie rechnet ab dem letzten Reset hoch, wenn es so weitergeht wie bisher: „(reicht bis 13:10)“ beim 5-Stunden-Limit, „(reicht bis Mi. 14:00)“ bei den Wochenlimits, „(reicht bis Reset)“ wenn das Kontingent bis zum Reset reicht, „(leer)“ ab 100 %. Bei 0 % und in den ersten 10 Minuten eines Fensters steht keine Prognose. Der Text läuft im Sekundentakt der Sitzung mit.
+- Modus, Modell und Effort sind Dropdowns, jeder Wert mit eigenem Farbpunkt.
   - Der Haken zeigt den Wert der offenen Session. Klick auf eine Zeile ändert nur diese Session.
     - Claude Code speichert `/model` und `/effort` sonst zusätzlich als Standard in `~/.claude/settings.json`. Die App setzt genau diesen Schlüssel danach zurück (`model`, `modelSettings.<modell>.effortLevel`).
   - Der Stern rechts in der Zeile ist der Standard für neue Sessions. Klick setzt ihn. Klick auf den gefüllten Stern nimmt ihn weg.
@@ -270,6 +280,7 @@ LEITSTAND_PROBE=/tmp/probe.png LEITSTAND_START=session .build/debug/Leitstand "<
 ```
 
 `bilder` zeichnet alle Ansichten mit erfundenen Daten und prüft den Parser.
+`LEITSTAND_DESIGN=tag` oder `abend` legt das Aussehen fest, für `bilder` und die App. Ohne die Variable folgt die App dem macOS-Modus und `bilder` zeichnet hell.
 `LEITSTAND_PROBE` startet die App ohne sichtbares Fenster und speichert ein Bild. `LEITSTAND_START` = `projekt` oder `session`.
 `LEITSTAND_START=attach:<kurz-id>` hängt eine Hintergrund-Session an.
 `LEITSTAND_SENDETEST="<text>"` schickt Texte über das Eingabefeld, mehrere mit `|||` getrennt, `vorher [BILD:<pfad>] nachher` setzt ein Bild mitten in den Text, `PANEL:<antwort>|<text>` beantwortet vorher eine Frage im Panel, `ABLAGE:<pfad>|<text>` legt eine Datei wie beim Ziehen ab, `TIPPEN:<text>` schreibt nur ins Feld.

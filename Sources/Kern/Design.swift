@@ -3,7 +3,9 @@ import AppKit
 
 // Gestaltung an einer Stelle: Flächen, Linien, Text, Akzent, Signale, Erkennungsfarben, Terminal, Radien, Abstände, Schrift.
 // Zwei Varianten: „tag“ (warmes Weiß, Tinte Navy, Akzent Pool-Petrol) und „abend“ (Schiefer-Navy, Akzent Pool-Türkis).
-// Wahl per Umgebungsvariable LEITSTAND_DESIGN=tag|abend, gilt für App und bilder. Ohne Angabe: tag.
+// Die App folgt dem macOS-Modus: hell = tag, dunkel = abend, Wechsel live ohne Neustart. Dafür sind alle Farben dynamisch:
+// Sie lösen sich erst beim Zeichnen nach der Erscheinung der Ansicht auf (NSColor mit dynamicProvider).
+// Vorrang: Umgebungsvariable LEITSTAND_DESIGN=tag|abend legt die Variante fest (bilder, Tests).
 // Regel: neutrale Basis, eine Akzentfarbe. Signalfarben nur als Punkt, feine Linie, Texttönung oder zarte Tönung.
 
 public enum DesignVariante: String {
@@ -51,10 +53,21 @@ public struct Tokens {
 }
 
 public enum Design {
-    public static let variante: DesignVariante =
-        DesignVariante(rawValue: (ProcessInfo.processInfo.environment["LEITSTAND_DESIGN"] ?? "").lowercased()) ?? .tag
+    // Fest gewählte Variante (LEITSTAND_DESIGN), nil = dem macOS-Modus folgen.
+    public static let fest: DesignVariante? =
+        DesignVariante(rawValue: (ProcessInfo.processInfo.environment["LEITSTAND_DESIGN"] ?? "").lowercased())
 
-    public static let t: Tokens = variante == .abend ? abend : tag
+    // Variante zu einer Erscheinung: dunkel = abend, sonst tag. Ohne Erscheinung gilt die der App.
+    public static func variante(_ erscheinung: NSAppearance? = nil) -> DesignVariante {
+        if let fest { return fest }
+        let a = erscheinung ?? NSApp?.effectiveAppearance ?? NSAppearance.currentDrawing()
+        return a.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? .abend : .tag
+    }
+
+    public static func tokens(_ v: DesignVariante) -> Tokens { v == .abend ? abend : tag }
+
+    // Tokens der Variante, die gerade gilt. Nur für Stellen, die feste Werte brauchen (Terminal, Layer). Ansichten nehmen Farbe.
+    public static var t: Tokens { tokens(variante()) }
 
     // Helles Tageslicht: Stein, weiße Karten mit Haarlinie und weichem Schatten, Tinte Navy.
     static let tag = Tokens(
@@ -90,11 +103,28 @@ public enum Design {
                0x76839A, 0xF29A8E, 0x98D4A8, 0xECCE84, 0x9BB8F0, 0xDAB4EE, 0x84D8DF, 0xF2F5F8],
         schatten: 0x000000, schattenKarte: 0.22, schattenSchwebe: 0.45)
 
-    // Erscheinungsbild für Fenster, Panels und Bilder: Systemteile (Rollbalken, Felder) passend zur Variante.
-    public static var erscheinung: NSAppearance? { NSAppearance(named: t.dunkel ? .darkAqua : .aqua) }
+    // Erscheinung für Fenster, Panels und Bilder. nil = dem System folgen. Bei fester Variante passend dazu,
+    // damit Systemteile (Rollbalken, Felder) zur Variante passen.
+    public static var erscheinung: NSAppearance? { fest.map { NSAppearance(named: $0 == .abend ? .darkAqua : .aqua) } ?? nil }
 
     public static func ns(_ h: UInt32, _ a: CGFloat = 1) -> NSColor {
         NSColor(srgbRed: CGFloat((h >> 16) & 0xff) / 255, green: CGFloat((h >> 8) & 0xff) / 255, blue: CGFloat(h & 0xff) / 255, alpha: a)
+    }
+
+    // Dynamische Farbe aus den Tokens: wird erst beim Zeichnen für die Erscheinung der Ansicht aufgelöst.
+    // Der Name hält Farben auseinander, die als Schlüssel dienen (Symbolbilder in ListenInhalt).
+    public static func farbe(_ name: String, _ wahl: @escaping (Tokens) -> UInt32, alpha: @escaping (Tokens) -> CGFloat = { _ in 1 }) -> NSColor {
+        NSColor(name: "leitstand." + name) { a in
+            let t = tokens(variante(a))
+            return ns(wahl(t), alpha(t))
+        }
+    }
+
+    // Feste CGColor einer dynamischen Farbe für eine Erscheinung (Layer zeichnen keine dynamischen Farben).
+    public static func cg(_ f: NSColor, _ erscheinung: NSAppearance) -> CGColor {
+        var c = f.cgColor
+        erscheinung.performAsCurrentDrawingAppearance { c = f.cgColor }
+        return c
     }
 }
 
@@ -172,7 +202,7 @@ extension View {
             .overlay(RoundedRectangle(cornerRadius: Radius.gross).strokeBorder(Farbe.balkenGelb.opacity(0.7), lineWidth: 1))
             .overlay(alignment: .top) { Rectangle().fill(Farbe.balkenGelb).frame(height: 2) }
             .clipShape(RoundedRectangle(cornerRadius: Radius.gross))
-            .shadow(color: Farbe.schatten.opacity(Design.t.schattenKarte * 1.6), radius: 12, y: 4)
+            .shadow(color: Farbe.schattenHoch, radius: 12, y: 4)
     }
 
     // Ruhige Fläche mit Haarlinie: Karten, Knöpfe, Felder.
@@ -184,7 +214,7 @@ extension View {
 
     // Weicher Schatten für Karten (liegt) oder schwebende Flächen (Menüs, Dialoge).
     func kartenSchatten(_ schwebt: Bool = false) -> some View {
-        shadow(color: Farbe.schatten.opacity(schwebt ? Design.t.schattenSchwebe : Design.t.schattenKarte),
+        shadow(color: schwebt ? Farbe.schattenSchwebe : Farbe.schattenKarte,
                radius: schwebt ? 18 : 10, y: schwebt ? 8 : 3)
     }
 }

@@ -270,7 +270,7 @@ public struct EinstellungenAnsicht: View {
     public var body: some View {
         GeometryReader { g in
             ZStack {
-                Farbe.schatten.opacity(Design.t.dunkel ? 0.35 : 0.12)
+                Farbe.schleier
                     .contentShape(Rectangle())
                     .onTapGesture { z.schliessen() }
                 karte
@@ -559,7 +559,7 @@ struct EinstellFeld: NSViewRepresentable {
     func makeNSView(context: Context) -> NSTextField {
         let t = NSTextField(frame: .zero)
         t.font = .monospacedSystemFont(ofSize: 12.5, weight: .regular)
-        t.textColor = Design.ns(Design.t.text)
+        t.textColor = NSColor(Farbe.text)
         t.isBezeled = true
         t.bezelStyle = .roundedBezel
         t.focusRingType = .none
@@ -618,12 +618,12 @@ struct JSONFeld: NSViewRepresentable {
         s.hasVerticalScroller = true
         s.autohidesScrollers = true
         s.drawsBackground = true
-        s.backgroundColor = Design.ns(Design.t.karte)
+        s.backgroundColor = NSColor(Farbe.karte)
         if let t = s.documentView as? NSTextView {
             t.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
-            t.backgroundColor = Design.ns(Design.t.karte)
-            t.textColor = Design.ns(Design.t.text)
-            t.insertionPointColor = Design.ns(Design.t.akzent)
+            t.backgroundColor = NSColor(Farbe.karte)
+            t.textColor = NSColor(Farbe.text)
+            t.insertionPointColor = NSColor(Farbe.akzent)
             t.isRichText = false
             t.isAutomaticQuoteSubstitutionEnabled = false
             t.isAutomaticDashSubstitutionEnabled = false
@@ -642,7 +642,7 @@ struct JSONFeld: NSViewRepresentable {
         t.isEditable = context.environment.isEnabled
         t.setValue(NSAttributedString(string: platzhalter, attributes: [
             .font: NSFont.monospacedSystemFont(ofSize: 12, weight: .regular),
-            .foregroundColor: Design.ns(Design.t.dezent),
+            .foregroundColor: NSColor(Farbe.dezent),
         ]), forKey: "placeholderAttributedString")
         if t.window?.firstResponder !== t, t.string != text { t.string = text }
     }

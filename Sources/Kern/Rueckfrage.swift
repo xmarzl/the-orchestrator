@@ -479,9 +479,9 @@ struct RueckfrageFeld: NSViewRepresentable {
         t.isRichText = false
         t.allowsUndo = true
         t.font = .systemFont(ofSize: 13)
-        t.textColor = Design.ns(Design.t.text)
-        t.backgroundColor = Design.ns(Design.t.karte)
-        t.insertionPointColor = Design.ns(Design.t.akzent)
+        t.textColor = NSColor(Farbe.text)
+        t.backgroundColor = NSColor(Farbe.karte)
+        t.insertionPointColor = NSColor(Farbe.akzent)
         t.textContainerInset = NSSize(width: 5, height: 7)
         t.textContainer?.widthTracksTextView = true
         t.textContainer?.lineFragmentPadding = 2
@@ -492,7 +492,7 @@ struct RueckfrageFeld: NSViewRepresentable {
         t.wantsLayer = true
         t.layer?.cornerRadius = Radius.klein
         t.layer?.borderWidth = 1
-        t.layer?.borderColor = Design.ns(Design.t.akzent, 0.8).cgColor
+        t.rand = Design.farbe("antwortRand", { $0.akzent }, alpha: { _ in 0.8 })
         t.delegate = context.coordinator
         DispatchQueue.main.async {
             t.window?.makeFirstResponder(t)

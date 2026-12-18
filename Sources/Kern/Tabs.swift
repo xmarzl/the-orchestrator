@@ -692,7 +692,7 @@ enum Markdown {
         var a = (try? AttributedString(markdown: s, options: opt)) ?? AttributedString(s)
         for lauf in a.runs where lauf.inlinePresentationIntent?.contains(.code) == true {
             a[lauf.range].font = .system(size: groesse - 1, design: .monospaced)
-            a[lauf.range].backgroundColor = Farbe.hex(Design.t.dunkel ? Design.t.karteHoch : Design.t.grundTief)
+            a[lauf.range].backgroundColor = Farbe.code
         }
         return a
     }

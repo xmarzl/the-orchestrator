@@ -141,7 +141,7 @@ func sekundenSelbsttest() {
         func bild<V: View>(_ v: V, _ breite: CGFloat, _ hoehe: CGFloat, _ name: String) {
             let h = NSHostingView(rootView: v.frame(width: breite, height: hoehe))
             h.frame = NSRect(x: 0, y: 0, width: breite, height: hoehe)
-            h.appearance = Design.erscheinung
+            h.appearance = Design.erscheinung ?? NSAppearance(named: .aqua)
             h.layoutSubtreeIfNeeded()
             guard let rep = h.bitmapImageRepForCachingDisplay(in: h.bounds) else { return }
             h.cacheDisplay(in: h.bounds, to: rep)

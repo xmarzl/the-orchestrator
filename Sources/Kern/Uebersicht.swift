@@ -993,9 +993,9 @@ public final class Projekte: ObservableObject {
 }
 
 enum Status {
-    static let wartet = Farbe.hex(Design.t.wartet)     // die eine Signalfarbe: wartet auf Antwort (warmer Messington)
-    static let arbeitet = Farbe.hex(Design.t.arbeitet)  // grün = hier wird gearbeitet
-    static let ruhig = Farbe.hex(Design.t.ruhig)
+    static let wartet = Farbe.balkenGelb                     // die eine Signalfarbe: wartet auf Antwort (warmer Messington)
+    static let arbeitet = Farbe.dyn("arbeitet") { $0.arbeitet }  // grün = hier wird gearbeitet
+    static let ruhig = Farbe.dyn("ruhig") { $0.ruhig }
 
     static func farbe(_ s: AgentSession) -> Color { s.wartet ? wartet : s.arbeitet ? arbeitet : ruhig }
     static func text(_ s: AgentSession) -> String {
@@ -1659,7 +1659,7 @@ struct ProjektKarte: View {
                 .strokeBorder(mark ? Farbe.akzent : (warten > 0 ? Status.wartet.opacity(0.6) : (oben ? Farbe.linieStark : Farbe.linie)), lineWidth: mark ? 1.5 : 1)
         )
         .clipShape(RoundedRectangle(cornerRadius: Radius.gross))
-        .shadow(color: Farbe.schatten.opacity(Design.t.schattenKarte * (oben ? 2.2 : 1)), radius: oben ? 16 : 10, y: oben ? 6 : 3)
+        .shadow(color: oben ? Farbe.schattenHover : Farbe.schattenKarte, radius: oben ? 16 : 10, y: oben ? 6 : 3)
         .contentShape(Rectangle())
         .onTapGesture { p.markiertProjekt = pfad; p.offen = pfad }
         .onHover { drin in p.hover = drin ? pfad : (p.hover == pfad ? nil : p.hover) }

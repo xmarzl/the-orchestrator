@@ -8,33 +8,55 @@ public enum Farbe {
     public static func hex(_ h: UInt32) -> Color {
         Color(red: Double((h >> 16) & 0xff) / 255, green: Double((h >> 8) & 0xff) / 255, blue: Double(h & 0xff) / 255)
     }
-    // Alle Werte kommen aus den Tokens der gewählten Variante (Design.swift).
+    // Dynamische Farbe aus den Tokens (Design.swift): folgt beim Zeichnen dem hellen oder dunklen Modus.
+    static func dyn(_ name: String, _ wahl: @escaping (Tokens) -> UInt32, alpha: @escaping (Tokens) -> CGFloat = { _ in 1 }) -> Color {
+        Color(nsColor: Design.farbe(name, wahl, alpha: alpha))
+    }
     // Blockfarben der 6 Blöcke: Erkennungsfarbe als Punkt, Kante oder zarte Tönung, nie als Vollfläche.
-    public static let block: [String: Color] = Design.t.block.mapValues(hex)
-    public static let flaeche = hex(Design.t.grund)
-    public static let flaecheTief = hex(Design.t.grundTief)
+    public static let block: [String: Color] = Dictionary(uniqueKeysWithValues: ["1", "2", "3", "4", "5", "6"].map { k in
+        (k, dyn("block" + k) { $0.block[k] ?? $0.dezent })
+    })
+    public static let flaeche = dyn("grund") { $0.grund }
+    public static let flaecheTief = dyn("grundTief") { $0.grundTief }
     // Eingelassene Fläche in Karten (Code, Felder): am Tag Stein, am Abend eine Stufe tiefer.
-    public static let einlage = hex(Design.t.dunkel ? Design.t.grundTief : Design.t.grund)
-    public static let kopf = hex(Design.t.kopf)
-    public static let karte = hex(Design.t.karte)
-    public static let karteHoch = hex(Design.t.karteHoch)
-    public static let hover = hex(Design.t.hover)
-    public static let linie = hex(Design.t.linie)
-    public static let linieStark = hex(Design.t.linieStark)
-    public static let text = hex(Design.t.text)
-    public static let leise = hex(Design.t.leise)
-    public static let dezent = hex(Design.t.dezent)
-    public static let akzent = hex(Design.t.akzent)
-    public static let akzentText = hex(Design.t.akzentText)
-    public static let warn = hex(Design.t.warn)
-    public static let schatten = hex(Design.t.schatten)
+    public static let einlage = dyn("einlage") { $0.dunkel ? $0.grundTief : $0.grund }
+    public static let kopf = dyn("kopf") { $0.kopf }
+    public static let karte = dyn("karte") { $0.karte }
+    public static let karteHoch = dyn("karteHoch") { $0.karteHoch }
+    public static let hover = dyn("hover") { $0.hover }
+    public static let linie = dyn("linie") { $0.linie }
+    public static let linieStark = dyn("linieStark") { $0.linieStark }
+    public static let text = dyn("text") { $0.text }
+    public static let leise = dyn("leise") { $0.leise }
+    public static let dezent = dyn("dezent") { $0.dezent }
+    public static let akzent = dyn("akzent") { $0.akzent }
+    public static let akzentText = dyn("akzentText") { $0.akzentText }
+    public static let warn = dyn("warn") { $0.warn }
+    public static let schatten = dyn("schatten") { $0.schatten }
+    // Schatten: liegende Karte, Karte unter dem Mauszeiger, wartende Karte, schwebende Fläche. Am Abend kräftiger.
+    public static let schattenKarte = dyn("schattenKarte", { $0.schatten }, alpha: { CGFloat($0.schattenKarte) })
+    public static let schattenHover = dyn("schattenHover", { $0.schatten }, alpha: { CGFloat($0.schattenKarte * 2.2) })
+    public static let schattenHoch = dyn("schattenHoch", { $0.schatten }, alpha: { CGFloat($0.schattenKarte * 1.6) })
+    public static let schattenSchwebe = dyn("schattenSchwebe", { $0.schatten }, alpha: { CGFloat($0.schattenSchwebe) })
+    // Schleier hinter Suche und Einstellungen.
+    public static let schleier = dyn("schleier", { $0.schatten }, alpha: { $0.dunkel ? 0.35 : 0.12 })
     // Inhaltsfläche links: Terminal, Chat, Log und das Feld darunter.
-    public static let inhalt = hex(Design.t.terminalGrund)
+    public static let inhalt = dyn("inhalt") { $0.terminalGrund }
+    // Code im Fließtext (Markdown), eine Stufe gegen die Inhaltsfläche abgesetzt.
+    public static let code = dyn("code") { $0.dunkel ? $0.karteHoch : $0.grundTief }
     // Balken: ruhig im Akzent, ab 70 % Messing, ab 90 % Warnfarbe.
     static let balkenBlau = akzent
-    static let balkenGelb = hex(Design.t.wartet)
-    // Zarte Tönung einer Signalfarbe als Hintergrund.
-    static func toenung(_ c: Color, _ staerke: Double = 1) -> Color { c.opacity((Design.t.dunkel ? 0.16 : 0.10) * staerke) }
+    static let balkenGelb = dyn("wartet") { $0.wartet }
+    // Zarte Tönung einer Signalfarbe als Hintergrund: am Abend etwas kräftiger, damit sie auf dunklem Grund sichtbar bleibt.
+    static func toenung(_ c: Color, _ staerke: Double = 1) -> Color {
+        let basis = NSColor(c)
+        return Color(nsColor: NSColor(name: nil) { a in
+            var r = basis
+            a.performAsCurrentDrawingAppearance { r = basis.usingColorSpace(.sRGB) ?? basis }
+            let dunkel = Design.variante(a) == .abend
+            return r.withAlphaComponent(r.alphaComponent * CGFloat((dunkel ? 0.16 : 0.10) * staerke))
+        })
+    }
 }
 
 // MARK: - Kopfleiste über dem Terminal
@@ -63,20 +85,22 @@ public struct KopfLeiste: View {
             // Neue Session: das Fenster springt in die Projektansicht des Ordners und öffnet dort die Namensabfrage.
             PlusKnopf(hilfe: "Neue Session") { s.aktion?("neuesession") }
 
+            // Name der Session als ruhiges Feld über die freie Breite: links bündig, die Knöpfe rechts daneben, keine Lücke.
             Button(action: kopieren) {
                 // Name der Session, wenn Platz ist. Sonst hinten mit „…“ gekürzt. Ohne Namen die ID. Die ID steht im Tooltip.
                 Text(s.kopiert ? "kopiert" : (s.sessionID.isEmpty ? "Agents" : (s.name.isEmpty ? s.sessionID : s.name)))
                     .font(s.name.isEmpty ? .system(size: 12, design: .monospaced) : .system(size: 13, weight: .semibold))
                     .foregroundColor(s.name.isEmpty ? Farbe.leise : Farbe.text)
                     .lineLimit(1).truncationMode(s.name.isEmpty ? .middle : .tail)
-                    .frame(minWidth: 78, maxWidth: 300)
-                    .padding(.horizontal, 11).frame(height: 32)
+                    .frame(minWidth: 78, maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 12).frame(height: 32)
                     .flaeche()
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .focusable(false)
             .help(s.sessionID)
-            .layoutPriority(1)
+            .padding(.trailing, Abstand.s1)
 
             // Dropdown: Berechtigungsmodus wählen. Der Knopf zeigt die Farbe des Modus als Punkt.
             // Haken: Wert der offenen Session, Klick auf die Zeile ändert nur sie. Stern: Standard für neue Sessions (StandardSterne).
@@ -85,9 +109,7 @@ public struct KopfLeiste: View {
                     s.aktion?("modus:\($0)")
                 }
             }
-
             // Alle Balken (Kontext, 5h, 7 Tage, Fable) stehen unten rechts über den Zeitblöcken (KontingentLeiste).
-            Spacer(minLength: Abstand.s3)
 
             // Dropdowns: Modell und Effort wählen. Der Mod der Session führt /model und /effort aus.
             if !s.modell.isEmpty {
@@ -142,6 +164,7 @@ public struct KopfLeiste: View {
         }
         .padding(.horizontal, 11).frame(height: 32)
         .flaeche(warnung ? Farbe.toenung(Farbe.warn) : Farbe.karte, rand: warnung ? Farbe.warn.opacity(0.4) : Farbe.linie)
+        .fixedSize()
     }
 
     func kopieren() {
@@ -182,11 +205,12 @@ struct BalkenZeile: View {
     var body: some View {
         GridRow {
             Text(b.name).font(Schrift.kleinMittel).foregroundColor(Farbe.leise).lineLimit(1)
-            MessBalken(prozent: b.prozent).frame(minWidth: 36)
+            // Feste Balkenbreite: der Rest (Reset, Prognose) bekommt den freien Platz und bleibt lesbar.
+            MessBalken(prozent: b.prozent).frame(width: 80)
             Text(teile.prozent).font(Schrift.zahl).foregroundColor(Farbe.text).lineLimit(1)
                 .gridColumnAlignment(.trailing)
             Text(teile.rest).font(Schrift.klein.monospacedDigit()).foregroundColor(Farbe.leise).lineLimit(1)
-                .truncationMode(.middle).layoutPriority(1)
+                .truncationMode(.tail)
         }
         .frame(height: 18)
     }
@@ -385,6 +409,13 @@ struct SchnellKnopf: View {
 // Antwortfeld als echtes mehrzeiliges Textfeld (NSTextView): der ganze Text ist sichtbar, das Feld wächst mit.
 // Cmd+Rechts springt ans Zeilenende, Cmd+Runter ans Textende. Enter schließt ab, Shift+Enter macht eine neue Zeile.
 final class AntwortText: NSTextView {
+    // Rand als Layerfarbe. Layer zeichnen keine dynamischen Farben, darum bei jedem Wechsel hell/dunkel neu setzen.
+    var rand: NSColor? { didSet { randSetzen() } }
+    func randSetzen() { if let rand { layer?.borderColor = Design.cg(rand, effectiveAppearance) } }
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        randSetzen()
+    }
     override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: hoehe(fuer: bounds.width)) }
 
     // Höhe für eine Breite, unabhängig vom Zustand des Textcontainers gemessen (SwiftUI fragt mit vielen Breiten).
@@ -412,9 +443,9 @@ struct AntwortFeld: NSViewRepresentable {
         t.isRichText = false
         t.allowsUndo = true
         t.font = .systemFont(ofSize: 13)
-        t.textColor = Design.ns(Design.t.text)
-        t.backgroundColor = Design.ns(Design.t.karte)
-        t.insertionPointColor = Design.ns(Design.t.akzent)
+        t.textColor = NSColor(Farbe.text)
+        t.backgroundColor = NSColor(Farbe.karte)
+        t.insertionPointColor = NSColor(Farbe.akzent)
         t.textContainerInset = NSSize(width: 6, height: 7)
         t.textContainer?.widthTracksTextView = true
         t.textContainer?.lineFragmentPadding = 2
@@ -425,7 +456,7 @@ struct AntwortFeld: NSViewRepresentable {
         t.wantsLayer = true
         t.layer?.cornerRadius = Radius.klein
         t.layer?.borderWidth = 1
-        t.layer?.borderColor = Design.ns(Design.t.akzent, 0.8).cgColor
+        t.rand = Design.farbe("antwortRand", { $0.akzent }, alpha: { _ in 0.8 })
         t.delegate = context.coordinator
         context.coordinator.getippt = text
         context.coordinator.fokusVorher = fokus
@@ -641,24 +672,23 @@ public final class Auswahl: NSObject {
         public let farbe: Color
         public let weiss: Bool   // früher: weiße Schrift auf kräftiger Farbe. Heute steht die Farbe nur als Punkt.
     }
-    static func e(_ w: String, _ t: String, _ f: UInt32?, _ weiss: Bool = true) -> Eintrag {
-        Eintrag(wert: w, titel: t, farbe: Farbe.hex(f ?? Design.t.dezent), weiss: weiss)
+    // Farbe je Eintrag dynamisch aus den Tokens (Liste: modelle, efforts oder modi).
+    static func e(_ w: String, _ t: String, _ liste: @escaping (Tokens) -> [String: UInt32], _ weiss: Bool = true) -> Eintrag {
+        Eintrag(wert: w, titel: t, farbe: Farbe.dyn("wahl." + w) { liste($0)[w] ?? $0.dezent }, weiss: weiss)
     }
     // Erkennungsfarben aus den Tokens: Fable magenta, Opus orange, Sonnet blau, Haiku grün.
     public static let modelle: [Eintrag] = [
-        e("fable", "Fable 5.2", Design.t.modelle["fable"]), e("opus", "Opus 5.5", Design.t.modelle["opus"]),
-        e("sonnet", "Sonnet 5.5", Design.t.modelle["sonnet"]), e("haiku", "Haiku 5.5", Design.t.modelle["haiku"]),
+        e("fable", "Fable 5.2", \.modelle), e("opus", "Opus 5.5", \.modelle), e("sonnet", "Sonnet 5.5", \.modelle), e("haiku", "Haiku 5.5", \.modelle),
     ]
     // Effort: grün, cyan, orange, rot, dunkelrot. Je höher, desto wärmer und dunkler.
     public static let efforts: [Eintrag] = [
-        e("low", "Low", Design.t.efforts["low"], false), e("medium", "Medium", Design.t.efforts["medium"], false),
-        e("high", "High", Design.t.efforts["high"], false), e("xhigh", "XHigh", Design.t.efforts["xhigh"]), e("max", "Max", Design.t.efforts["max"]),
+        e("low", "Low", \.efforts, false), e("medium", "Medium", \.efforts, false), e("high", "High", \.efforts, false),
+        e("xhigh", "XHigh", \.efforts), e("max", "Max", \.efforts),
     ]
     // Modus: Nachfragen grau, Edits frei violett, Plan petrol, Auto gelb, Bypass rot.
     public static let modi: [Eintrag] = [
-        e("default", "Nachfragen", Design.t.modi["default"], false), e("acceptEdits", "Edits frei", Design.t.modi["acceptEdits"]),
-        e("plan", "Plan", Design.t.modi["plan"]), e("auto", "Auto", Design.t.modi["auto"], false),
-        e("bypassPermissions", "Bypass", Design.t.modi["bypassPermissions"]),
+        e("default", "Nachfragen", \.modi, false), e("acceptEdits", "Edits frei", \.modi), e("plan", "Plan", \.modi),
+        e("auto", "Auto", \.modi, false), e("bypassPermissions", "Bypass", \.modi),
     ]
 
     // Eintrag zum aktuellen Wert: seine Farbe trägt auch der Knopf in der Kopfleiste.

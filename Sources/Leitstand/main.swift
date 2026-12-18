@@ -23,7 +23,8 @@ final class AblageFlaeche: NSView {
 
 // Terminal, das bei aktivem Eingabefeld keinen Text annimmt: Tippen, Diktat (insertText) und Einfügen gehen ins Eingabefeld.
 // Unsere eigenen Sendungen laufen über send(txt:) und sind davon nicht betroffen.
-// Terminalfarben der gewählten Variante: Grund, Schrift, Cursor, Auswahl und die 16 ANSI-Farben.
+// Terminalfarben der geltenden Variante: Grund, Schrift, Cursor, Auswahl und die 16 ANSI-Farben.
+// Danach hell/dunkel melden: Programme mit `CSI ? 2031 h` (z. B. Claude Code mit Theme „auto“) fragen dann die Farben neu ab.
 func terminalFarben(_ t: TerminalView) {
     let d = Design.t
     t.nativeBackgroundColor = Design.ns(d.terminalGrund)
@@ -33,6 +34,7 @@ func terminalFarben(_ t: TerminalView) {
     t.installColors(d.ansi.map { h in
         SwiftTerm.Color(red8: UInt16((h >> 16) & 0xff), green8: UInt16((h >> 8) & 0xff), blue8: UInt16(h & 0xff))
     })
+    t.updateColorScheme(d.dunkel ? .dark : .light)
 }
 
 final class OrchesterTerminal: LocalProcessTerminalView {
@@ -108,6 +110,7 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
 
     // Ein Terminal je geöffneter Session. Beim Wechsel zur Übersicht laufen sie weiter.
     var terminals: [String: LocalProcessTerminalView] = [:]
+    var designBeobachter: NSKeyValueObservation?   // Wechsel hell/dunkel im System
     // Chat-Ansicht (optional je Session, Logik in ChatWechsel.swift): Modell und View je Session-ID, Fläche der Views.
     var chats: [String: ChatModell] = [:]
     var chatStart: [String: Double] = [:]   // Startzeit je Chat für die Übersicht
@@ -262,7 +265,6 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
         uebersicht.translatesAutoresizingMaskIntoConstraints = false
         // Deckt die Zeile unter der Eingabe ab (Vim-Modus, Berechtigungsmodus): das steht schon in der Kopfleiste.
         fussDecke.wantsLayer = true
-        fussDecke.layer?.backgroundColor = Design.ns(Design.t.terminalGrund).cgColor
         fussDecke.isHidden = true
         fussHoehe = fussDecke.heightAnchor.constraint(equalToConstant: 24)
         terminalUnten = terminalHalter.bottomAnchor.constraint(equalTo: inhalt.bottomAnchor)
@@ -303,9 +305,14 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
         inhaltUnten[0].isActive = true
         uebersichtEinhaengen(true)
         inhalt.wantsLayer = true
-        inhalt.layer?.backgroundColor = Design.ns(Design.t.terminalGrund).cgColor
         fenster.contentView = inhalt
         fenster.delegate = self
+        // Hell/Dunkel: SwiftUI-Flächen und Textfelder folgen von selbst (dynamische Farben). Layer und Terminal haben feste
+        // Farben und werden bei jedem Wechsel des macOS-Modus neu gesetzt, auch bei „Automatisch“ am Abend.
+        designAnwenden()
+        designBeobachter = NSApp.observe(\.effectiveAppearance, options: [.new]) { [weak self] _, _ in
+            DispatchQueue.main.async { self?.designAnwenden() }
+        }
 
         sitzung.aktion = { [weak self] was in self?.aktion(was) }
         suche.anzeigen = { [weak self] an in self?.sucheEinhaengen(an) }
@@ -803,6 +810,13 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
     }
 
     func q(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
+
+    // Feste Farben der gerade geltenden Variante: Grund unter Terminal und Chat, Terminalfarben aller Sessions.
+    func designAnwenden() {
+        let grund = Design.ns(Design.t.terminalGrund).cgColor
+        for v in [inhalt, fussDecke, chatHalter] { v.layer?.backgroundColor = grund }
+        for t in terminals.values { terminalFarben(t) }
+    }
 
     func starten(key: String, ordner: String, befehl: String) {
         let t = OrchesterTerminal(frame: terminalHalter.bounds)

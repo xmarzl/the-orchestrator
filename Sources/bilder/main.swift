@@ -230,7 +230,7 @@ s.aktivSek = 4380
 func png<V: View>(_ v: V, _ breite: CGFloat, _ hoehe: CGFloat, _ name: String) {
     let h = NSHostingView(rootView: v.frame(width: breite, height: hoehe))
     h.frame = NSRect(x: 0, y: 0, width: breite, height: hoehe)
-    h.appearance = Design.erscheinung
+    h.appearance = Design.erscheinung ?? NSAppearance(named: .aqua)   // ohne LEITSTAND_DESIGN: hell (tag)
     h.layoutSubtreeIfNeeded()
     guard let rep = h.bitmapImageRepForCachingDisplay(in: h.bounds) else { return }
     h.cacheDisplay(in: h.bounds, to: rep)
@@ -273,17 +273,17 @@ if let g = pr.gruppen[web]?.first {
 // Terminalfläche als Bild: so sieht Claude Code darin aus (das echte Terminal lässt sich offscreen nicht zeichnen).
 struct BeispielTerminal: View {
     // Farben wie im echten Terminal der Variante: Schrift, ANSI-Grau (8) und ANSI-Grün (2).
-    static let schrift = Farbe.hex(Design.t.terminalText)
+    static let schrift = Color(nsColor: Design.farbe("terminalText") { $0.terminalText })
     let zeilen: [(String, Color)] = [
         ("❯ Die Fehlermeldungen im Login sollen direkt unter dem Feld stehen.", Self.schrift),
         ("", Self.schrift),
         ("⏺ Ich passe das Formular an und nutze die vorhandene Validierung.", Self.schrift),
         ("", Self.schrift),
         ("⏺ Update(src/login/Formular.tsx)", Self.schrift),
-        ("  ⎿  12 Zeilen geändert", Farbe.hex(Design.t.ansi[8])),
+        ("  ⎿  12 Zeilen geändert", Color(nsColor: Design.farbe("ansi8") { $0.ansi[8] })),
         ("", Self.schrift),
         ("⏺ Bash(npm test -- login)", Self.schrift),
-        ("  ⎿  Tests: 18 bestanden, 18 gesamt", Farbe.hex(Design.t.ansi[2])),
+        ("  ⎿  Tests: 18 bestanden, 18 gesamt", Color(nsColor: Design.farbe("ansi2") { $0.ansi[2] })),
         ("", Self.schrift),
         ("⏺ Fertig: Die Fehlermeldung steht jetzt unter jedem Feld.", Self.schrift),
         ("  Offen ist die Frage zu „Angemeldet bleiben“ rechts im Panel.", Self.schrift),
@@ -1472,3 +1472,4 @@ MainActor.assumeIsolated { chatSelbsttest(ziel) }
 MainActor.assumeIsolated { markierSelbsttest(ziel) }
 MainActor.assumeIsolated { sekundenSelbsttest() }   // Zeitblöcke mit Sekunden (SekundenSelbsttest.swift)
 MainActor.assumeIsolated { updateSelbsttest() }     // Nach Updates suchen: Texte, Ablauf ohne Netz, Zeilenzahl (UpdateSelbsttest.swift)
+MainActor.assumeIsolated { designSelbsttest() }     // Hell/Dunkel: Variante je Erscheinung, Live-Wechsel (DesignSelbsttest.swift)

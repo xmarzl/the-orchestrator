@@ -234,7 +234,7 @@ struct FokusFeld: NSViewRepresentable {
         t.allesMarkieren = allesMarkieren
         t.verloren = verloren
         t.font = .systemFont(ofSize: 13, weight: .medium)
-        t.textColor = Design.ns(Design.t.text)
+        t.textColor = NSColor(Farbe.text)
         t.isBordered = false
         t.isBezeled = false
         t.drawsBackground = false
