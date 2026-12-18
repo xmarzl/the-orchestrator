@@ -7,7 +7,7 @@ import SwiftUI
 public final class AppEinstellungen: ObservableObject {
     public static let shared = AppEinstellungen()
     public static let gruppe = "The Orchestrator"
-    public static let anzahl = 6   // Zeilen der Gruppe, für die Zahl in der Seitenleiste
+    public static let anzahl = 7   // Zeilen der Gruppe, für die Zahl in der Seitenleiste
     static let schluessel = "chatAnsicht"
     static let schluesselLeereOrdnerUnten = "leereOrdnerUnten"
     static let schluesselWartendeNachOben = "wartendeNachOben"
@@ -71,6 +71,8 @@ public struct AppEinstellungenListe: View {
             zeile("Sekunden anzeigen", AppEinstellungenListe.sekundenText, a.sekundenAnzeigen) { a.sekundenAnzeigen = $0 }
             Rectangle().fill(Farbe.linie.opacity(0.6)).frame(height: 1)
             zeile("Benachrichtigungen", AppEinstellungenListe.meldungText, a.benachrichtigungen) { a.benachrichtigungen = $0 }
+            Rectangle().fill(Farbe.linie.opacity(0.6)).frame(height: 1)
+            UpdateSucheZeile()   // Nach Updates suchen (Update.swift)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
