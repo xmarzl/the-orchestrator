@@ -7,6 +7,7 @@ import Kern
 // Aufruf: bilder <zielordner>
 //         bilder --mitschrift <verlauf.jsonl> [<subagents-ordner>]   Parser an einem echten Verlauf prüfen, nur Zählung, keine Bilder
 //         bilder --titel <verlauf.jsonl>                                 eigenen Titel aus einem echten Verlauf lesen, mit Lesezeiten
+//         bilder --update-einrichten <heim> <installierte version>       Update aus der App echt durchspielen, in ein anderes Benutzerverzeichnis
 //         claude --doppel-schlaefer <INT,TERM|keine> …                 Testprozess des Doppelstart-Selbsttests (exec -a claude)
 //         claude --doppel-arbeiter <sekunden> <datei> …                Testwaise, endet von selbst und schreibt dann die Datei
 //         claude --doppel-chat <datei> …                               Test-Chat: liest stdin bis EOF, schreibt danach weiter, dann die Datei
@@ -14,6 +15,7 @@ import Kern
 if CommandLine.arguments.count > 2, CommandLine.arguments[1] == "--doppel-schlaefer" { doppelSchlaefer(CommandLine.arguments[2]) }
 if CommandLine.arguments.count > 3, CommandLine.arguments[1] == "--doppel-arbeiter" { doppelArbeiter(CommandLine.arguments[2], CommandLine.arguments[3]) }
 if CommandLine.arguments.count > 2, CommandLine.arguments[1] == "--doppel-chat" { doppelChat(CommandLine.arguments[2]) }
+if CommandLine.arguments.count > 3, CommandLine.arguments[1] == "--update-einrichten" { updateEinrichten(heim: CommandLine.arguments[2], installiert: CommandLine.arguments[3]) }
 if CommandLine.arguments.count > 2, CommandLine.arguments[1] == "--mitschrift" {
     let a = CommandLine.arguments
     let t0 = Date()
@@ -323,13 +325,14 @@ png(HStack(alignment: .top, spacing: 12) {
 MainActor.assumeIsolated {
     precondition(UpdateInfo.neuer("0.19.0", als: "0.18.7") && UpdateInfo.neuer("0.18.10", als: "0.18.9") && UpdateInfo.neuer("1.0", als: "0.99.9"), "Update: neuere Version erkannt")
     precondition(!UpdateInfo.neuer("0.18.7", als: "0.18.7") && !UpdateInfo.neuer("0.18.2", als: "0.18.7") && !UpdateInfo.neuer("abc", als: "0.18.7"), "Update: gleiche, ältere und ungültige Version nicht")
-    UpdatePruefung.geteilt.vorfuehren(installiert: "0.18.7", neu: "0.19.0")
+    UpdatePruefung.geteilt.vorfuehren(installiert: "0.18.7", neu: nil)   // Hinweis auf eine neue Version: UpdateSelbsttest.swift
 }
 MainActor.assumeIsolated {
     // Aktivzeit je Session für die Spalte „Aktiv“ und die Summe am Ordner.
     pr.aktivSekunden = ["a1": 2 * 3600 + 300, "a2": 1500, "a3": 40, "a4": 600, "a5": 5400, "b1": 90, "b2": 3600]
 }
 png(UebersichtAnsicht(pr), 1100, 420, "karten")
+MainActor.assumeIsolated { png(updateBild([.ruht, .fragt, .laeuft("Update wird installiert …"), .fertig]), 872, 490, "update") }
 png(RechteSpalte(s, pr), 450, 900, "rechts")
 // Alle 6 Blöcke offen: Knöpfe je Block, gewählte Option, Passt, Einspruch mit Feld, Ja mit eigenem Text.
 s.aufgeklappt = Set(b.map(\.c))

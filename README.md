@@ -46,7 +46,7 @@ Danach fehlt nur die Anweisung für die Notizdatei: [bruecke/notizdatei-anleitun
 **Projekte und Sessions**
 - Start in der Projekt-Übersicht: ein Projekt je Ordner, als Karte.
 - Die Kopfleiste ist überall gleich: links Logo oder Pfeil zurück, dann Plus und die Reiter, rechts die Suchleiste und die Glühbirne.
-- Oben heißen die Reiter „Projekte“ und „Aktiv“. Gleich daneben steht die Suche. Rechts oben stehen Zahnrad (Einstellungen), Glühbirne und der Bereich offener Sessions. Unten mittig im Fenster stehen Version, GitHub-Link und „Open Source by Marcell Dirbach“. Gibt es eine neuere `VERSION` auf GitHub, erscheint dort ein Knopf „Neue Version“ im Messington, der die Projektseite öffnet. Die App fragt dafür beim Start und alle 6 Stunden `raw.githubusercontent.com` ab und sendet sonst nichts.
+- Oben heißen die Reiter „Projekte“ und „Aktiv“. Gleich daneben steht die Suche. Rechts oben stehen Zahnrad (Einstellungen), Glühbirne und der Bereich offener Sessions. Unten mittig im Fenster stehen Version, GitHub-Link und „Open Source by Marcell Dirbach“. Gibt es eine neuere `VERSION` auf GitHub, erscheint dort ein rosa Knopf „Neue Version“. Ein Klick fragt, ob sie installiert werden soll. Die App fragt dafür beim Start und alle 6 Stunden `raw.githubusercontent.com` ab und sendet sonst nichts.
 - Plus oben fügt einen Ordner hinzu. Plus im Projekt startet eine neue Session oder legt eine Gruppe an.
 - Der Pfad erscheint unter dem Mauszeiger.
 - Karten per Drag and Drop anordnen.
@@ -127,7 +127,17 @@ Danach fehlt nur die Anweisung für die Notizdatei: [bruecke/notizdatei-anleitun
 - Aus: alles ruhig.
 - Leuchtet: mindestens eine Session arbeitet.
 - Blinkt im Messington: eine Session wartet auf Antwort.
+- Rosa: eine neue Version ist da. Wartet dabei eine Session, blinkt sie im Wechsel Messington und rosa.
 - Klick: Liste der Projekte mit aktiven Sessions, Klick auf eine Session öffnet sie.
+
+**Update aus der App**
+- Unter der Liste der Glühbirne hängt ein rosa Streifen „Neues Update verfügbar“. Er verdeckt nichts, und nichts öffnet sich von selbst.
+- Klick: „Neues Update installieren?“ mit Ja und Nein. Nein gilt für diese Version, die nächste meldet sich wieder.
+- Ja: Die App lädt den Quelltext von `main`, baut sich neu und richtet App, Mod und Statusline ein (`werkzeuge/einrichten.sh`). Das läuft im Hintergrund, du arbeitest weiter. Braucht die Command Line Tools.
+- Danach „Neu starten“: Die App sichert Entwürfe, beendet sich wie mit Cmd+Q und öffnet sich neu. Hintergrund-Sessions laufen weiter.
+- Scheitert das Update, bleibt die alte Version. „Protokoll“ öffnet `~/Library/Logs/The Orchestrator/update.log`.
+
+![Update aus der App: verfügbar, Frage, läuft, installiert](docs/bilder/update.png)
 
 **Session-Fenster**
 - Titelleiste: der volle Pfad des Session-Ordners.

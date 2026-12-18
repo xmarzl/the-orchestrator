@@ -3,7 +3,7 @@ import SwiftUI
 import AppKit
 
 // Update-Prüfung wie im Token-Proxy: liest die Datei VERSION im öffentlichen GitHub-Repo und vergleicht sie mit der eigenen Version.
-// Sendet nur die Anfrage selbst (IP-Adresse, User-Agent "The-Orchestrator/<Version>"). Installiert nichts: ein Klick öffnet die Projektseite.
+// Sendet nur die Anfrage selbst (IP-Adresse, User-Agent "The-Orchestrator/<Version>"). Installiert erst nach einem Ja (UpdateEinbau.swift).
 public enum UpdateInfo {
     public static let versionURL = "https://raw.githubusercontent.com/xmarzl/the-orchestrator/main/VERSION"
     public static let projektURL = "https://github.com/xmarzl/the-orchestrator"
@@ -45,13 +45,63 @@ public final class UpdatePruefung: ObservableObject {
     public var abfrage: @Sendable (String) async -> String? = { await UpdatePruefung.onlineVersion($0) }
     private var gestartet = false
 
-    public init(installiert: String = UpdateInfo.installiert, neu: String? = nil) {
+    // Einbau aus der App (UpdateEinbau.swift). „Nein“ gilt für diese Version, die nächste meldet sich wieder.
+    @Published public private(set) var einbau: UpdateEinbau = .ruht
+    @Published public private(set) var abgelehnt: String?
+    private let defaults: UserDefaults
+    static let schluesselAbgelehnt = "updateAbgelehnt"
+    // Austauschbar für den Selbsttest: installiert und liefert nil oder den Grund.
+    public var einrichten: @Sendable (String, @escaping @Sendable (String) -> Void) async -> String? = {
+        await UpdateEinrichter.ausfuehren(installiert: $0, melden: $1)
+    }
+
+    public init(installiert: String = UpdateInfo.installiert, neu: String? = nil, defaults: UserDefaults = .standard) {
         self.installiert = installiert
         self.neu = neu
+        self.defaults = defaults
+        abgelehnt = defaults.string(forKey: UpdatePruefung.schluesselAbgelehnt)
+    }
+
+    // Glühbirne rosa und Streifen unter ihrer Liste: neue Version, die nicht abgelehnt ist, oder ein Einbau, der noch etwas zeigt.
+    public var hinweis: Bool {
+        switch einbau {
+        case .ruht: return neu != nil && neu != abgelehnt
+        case .fragt: return neu != nil
+        default: return true
+        }
+    }
+
+    // Klick auf „Neues Update verfügbar“ oder auf die Versionsnummer. Läuft schon etwas, bleibt dessen Stand stehen.
+    public func fragen() { if einbau == .ruht, neu != nil { einbau = .fragt } }
+
+    public func ablehnen() {
+        guard einbau == .fragt else { return }
+        abgelehnt = neu
+        defaults.set(neu, forKey: UpdatePruefung.schluesselAbgelehnt)
+        einbau = .ruht
+    }
+
+    // Ja oder Nochmal. Läuft im Hintergrund, ein zweiter Klick startet nichts.
+    public func installieren() {
+        switch einbau {
+        case .laeuft, .fertig: return
+        default: break
+        }
+        einbau = .laeuft("Update wird geladen …")
+        let f = einrichten, alt = installiert
+        Task {
+            let grund = await f(alt) { schritt in
+                Task { @MainActor [weak self] in
+                    if case .laeuft = self?.einbau { self?.einbau = .laeuft(schritt) }
+                }
+            }
+            einbau = grund.map(UpdateEinbau.fehler) ?? .fertig
+        }
     }
 
     // Nur für Bilder und Tests: feste Werte, keine Anfrage ins Netz.
-    public func vorfuehren(installiert: String, neu: String?, stand: UpdateStand = .offen, zuletzt: Date? = nil) {
+    public func vorfuehren(installiert: String, neu: String?, stand: UpdateStand = .offen, zuletzt: Date? = nil, einbau: UpdateEinbau = .ruht) {
+        self.einbau = einbau
         gestartet = true
         self.installiert = installiert
         self.neu = neu
@@ -142,13 +192,12 @@ struct VersionZeile: View {
             if let neu = u.neu {
                 Text("Neue Version \(neu)")
                     .font(.system(size: 11, weight: .medium))
-                    .foregroundColor(Status.wartet)
+                    .foregroundColor(Status.update)
                     .padding(.horizontal, 9).frame(height: 22)
-                    .background(Farbe.toenung(Status.wartet, 1.2))
+                    .background(Farbe.toenung(Status.update, 1.2))
                     .clipShape(Capsule())
                     .contentShape(Capsule())
-                    .onTapGesture { NSWorkspace.shared.open(URL(string: UpdateInfo.projektURL)!) }
-                    .help("Projektseite öffnen")
+                    .onTapGesture { UpdateStreifen.zeigen(u) }
             }
         }
         .foregroundColor(Farbe.dezent)
@@ -167,11 +216,11 @@ struct VersionZeile: View {
 
 // Zeile „Nach Updates suchen“ am Ende der Gruppe „The Orchestrator“ im Einstellungsmenü.
 // Links installierte Version, Ergebnis und Zeit der letzten Suche, rechts „Jetzt suchen“. Kein System-Dialog.
-// Eine neue Version öffnet per Klick die Projektseite wie der Knopf unten in der Übersicht.
+// Klick auf eine neue Version fragt wie der Knopf unten in der Übersicht, ob sie installiert werden soll.
 struct UpdateSucheZeile: View {
     @ObservedObject var u = UpdatePruefung.geteilt
 
-    static let text = "Fragt auf GitHub die Datei VERSION ab und vergleicht sie mit der installierten Version. Sonst sendet die App nichts. Das passiert auch beim Start und alle 6 Stunden von selbst. Ist eine neue Version da, öffnet ein Klick auf sie die Projektseite. Dort die App laden und mit werkzeuge/einrichten.sh einrichten, wie beim ersten Mal."
+    static let text = "Fragt auf GitHub die Datei VERSION ab und vergleicht sie mit der installierten Version. Sonst sendet die App nichts. Das passiert auch beim Start und alle 6 Stunden von selbst. Ist eine neue Version da, leuchtet die Glühbirne rosa. Nach einem Ja lädt die App den Quelltext von GitHub, baut sich neu und richtet sich ein. Das läuft einige Minuten im Hintergrund. Danach startet sie auf Klick neu."
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -200,13 +249,12 @@ struct UpdateSucheZeile: View {
             case .verfuegbar:
                 Text(t)
                     .font(.system(size: 12, weight: .medium))
-                    .foregroundColor(Status.wartet)
+                    .foregroundColor(Status.update)
                     .padding(.horizontal, 9).frame(height: 22)
-                    .background(Farbe.toenung(Status.wartet, 1.2))
+                    .background(Farbe.toenung(Status.update, 1.2))
                     .clipShape(Capsule())
                     .contentShape(Capsule())
-                    .onTapGesture { NSWorkspace.shared.open(URL(string: UpdateInfo.projektURL)!) }
-                    .help("Projektseite öffnen")
+                    .onTapGesture { UpdateStreifen.zeigen(u) }
             case .keineVerbindung:
                 Text(t).fontWeight(.medium).foregroundColor(Farbe.warn)
             default:

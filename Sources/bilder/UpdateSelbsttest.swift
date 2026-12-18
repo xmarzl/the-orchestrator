@@ -80,15 +80,85 @@ func updateSelbsttest() {
     warten(n)
     pruef(n.stand == .aktuell && n.neu == nil, "neue Suche nach Fehler geht wieder")
 
+    // MARK: Einbau aus der App: Frage, Nein, Ja, Fehler, Nochmal. Erfundener Einbau, installiert nichts.
+    let suite = "update-selbsttest-\(UUID().uuidString)"
+    let ud = UserDefaults(suiteName: suite)!
+    defer { ud.removePersistentDomain(forName: suite) }
+    let e = UpdatePruefung(installiert: "0.22.0", defaults: ud)
+    e.fragen()
+    pruef(!e.hinweis && e.einbau == .ruht, "ohne neue Version kein Hinweis und keine Frage")
+    suche(e, antwort: "0.23.0")
+    warten(e)
+    pruef(e.hinweis && e.einbau.titel == "Neues Update verfügbar", "neue Version: Hinweis")
+    e.fragen()
+    pruef(e.einbau == .fragt && e.einbau.titel == "Neues Update installieren?" && e.hinweis, "Klick fragt")
+    e.ablehnen()
+    pruef(e.einbau == .ruht && !e.hinweis && e.neu == "0.23.0", "Nein: Hinweis weg, die Versionsnummer bleibt")
+    let spaeter = UpdatePruefung(installiert: "0.22.0", defaults: ud)
+    suche(spaeter, antwort: "0.23.0")
+    warten(spaeter)
+    pruef(!spaeter.hinweis, "Nein gilt auch nach einem Neustart")
+    spaeter.fragen()
+    pruef(spaeter.einbau == .fragt && spaeter.hinweis, "Klick auf die Versionsnummer fragt trotzdem wieder")
+    spaeter.ablehnen()
+    suche(spaeter, antwort: "0.23.1")
+    warten(spaeter)
+    pruef(spaeter.hinweis, "die nächste Version meldet sich wieder")
+
+    let laeufe = Zaehler()
+    func einbau(_ grund: String?) {
+        e.einrichten = { alt, melden in
+            laeufe.n += 1
+            try? await Task.sleep(nanoseconds: 50_000_000)
+            melden("Update wird installiert … (\(alt))")
+            try? await Task.sleep(nanoseconds: 150_000_000)
+            return grund
+        }
+    }
+    func bis(_ ok: () -> Bool) { let ende = Date().addingTimeInterval(3); while !ok() && Date() < ende { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) } }
+    einbau("Download fehlgeschlagen")
+    e.fragen()
+    e.installieren()
+    pruef(e.einbau == .laeuft("Update wird geladen …") && e.hinweis, "Ja: läuft sofort")
+    e.installieren()
+    bis { e.einbau == .laeuft("Update wird installiert … (0.22.0)") }
+    pruef(e.einbau == .laeuft("Update wird installiert … (0.22.0)"), "Schritt wird gemeldet")
+    bis { e.einbau == .fehler("Download fehlgeschlagen") }
+    pruef(e.einbau == .fehler("Download fehlgeschlagen") && e.hinweis && laeufe.n == 1, "Fehler mit Grund, Doppelklick startet nur einmal (\(laeufe.n))")
+    einbau(nil)
+    e.installieren()
+    bis { e.einbau == .fertig }
+    pruef(e.einbau == .fertig && e.einbau.titel == "Update installiert" && laeufe.n == 2, "Nochmal gelingt")
+    e.installieren()
+    e.fragen()
+    pruef(e.einbau == .fertig && laeufe.n == 2, "fertig bleibt bis zum Neustart")
+
+    // Umgebung der Skripte und Neustart-Helfer.
+    let umg = UpdateEinrichter.umgebung(["PATH": "/usr/bin:/bin", "LEITSTAND_FENSTER": "x", "CLAUDECODE": "1", "LANG": "de"], heim: "/h", claude: "/h/.local/bin/claude")
+    pruef(umg == ["PATH": "/h/.local/bin:/usr/bin:/bin:/usr/sbin:/sbin", "LANG": "de", "HOME": "/h", "GIT_TERMINAL_PROMPT": "0"], "claude im PATH, keine Reste einer Session: \(umg)")
+    let marke = NSTemporaryDirectory() + "orchestrator neustart \(getpid())"
+    let alter = Process()
+    alter.executableURL = URL(fileURLWithPath: "/bin/sleep")
+    alter.arguments = ["0.6"]
+    try? alter.run()
+    let helfer = Neustart.helfer(pid: alter.processIdentifier, app: marke, oeffnen: "/usr/bin/touch")
+    try? helfer.run()
+    usleep(250_000)
+    pruef(!FileManager.default.fileExists(atPath: marke), "Neustart wartet auf das Ende der alten App")
+    alter.waitUntilExit()
+    helfer.waitUntilExit()
+    pruef(FileManager.default.fileExists(atPath: marke), "danach wird geöffnet, auch mit Leerzeichen im Pfad")
+    try? FileManager.default.removeItem(atPath: marke)
+
     // MARK: Zeilenzahl der Gruppe „The Orchestrator“
     pruef(AppEinstellungen.anzahl == 8, "8 Zeilen in der Gruppe (\(AppEinstellungen.anzahl))")
 
     if let ordner = ProcessInfo.processInfo.environment["UPDATE_BILD"] {
         try? FileManager.default.createDirectory(atPath: ordner, withIntermediateDirectories: true)
-        func bild<V: View>(_ v: V, _ breite: CGFloat, _ hoehe: CGFloat, _ name: String) {
+        func bild<V: View>(_ v: V, _ breite: CGFloat, _ hoehe: CGFloat, _ name: String, _ erscheinung: NSAppearance.Name = .aqua) {
             let h = NSHostingView(rootView: v.frame(width: breite, height: hoehe))
             h.frame = NSRect(x: 0, y: 0, width: breite, height: hoehe)
-            h.appearance = NSAppearance(named: .aqua)
+            h.appearance = NSAppearance(named: erscheinung)
             h.layoutSubtreeIfNeeded()
             guard let rep = h.bitmapImageRepForCachingDisplay(in: h.bounds) else { return }
             h.cacheDisplay(in: h.bounds, to: rep)
@@ -118,7 +188,44 @@ func updateSelbsttest() {
             bild(EinstellungenAnsicht(ein).background(Color.white), 1200, 820, name)
         }
         u.vorfuehren(installiert: vorher.0, neu: vorher.1, stand: vorher.2, zuletzt: vorher.3)
+        let staende: [UpdateEinbau] = [.ruht, .fragt, .laeuft("Update wird installiert …"), .fertig, .fehler("Update fehlgeschlagen")]
+        bild(updateBild(staende), 872, 720, "update-hell")
+        bild(updateBild(staende), 872, 720, "update-dunkel", .darkAqua)
         try? FileManager.default.removeItem(atPath: tmp)
     }
     print("Selbsttest Update \(geprueft)/\(geprueft) grün")
+}
+
+// bilder --update-einrichten: lädt main von GitHub, baut und richtet in `heim` ein, wie nach einem Ja in der App.
+// Alles landet unter `heim` (App, Mod, settings.json), das echte Benutzerverzeichnis bleibt unberührt.
+func updateEinrichten(heim: String, installiert: String) -> Never {
+    let t0 = Date()
+    Task.detached {
+        let grund = await UpdateEinrichter.ausfuehren(installiert: installiert, heim: heim) { print("\(Int(Date().timeIntervalSince(t0))) s: \($0)") }
+        print("\(Int(Date().timeIntervalSince(t0))) s: \(grund ?? "installiert")")
+        exit(grund == nil ? 0 : 1)
+    }
+    dispatchMain()
+}
+
+// Glühbirne und Liste mit dem rosa Streifen, je Stand eine Spalte. Erfundene Sessions.
+@MainActor
+func updateBild(_ staende: [UpdateEinbau]) -> some View {
+    let pr = Projekte(reihenfolge: ["/Users/demo/Projekte/website-relaunch"])
+    pr.setzen([
+        AgentSession(id: "a1", kurz: "a1", name: "Login-Seite überarbeiten", cwd: pr.reihenfolge[0], kind: "background", state: "working", startedAt: 1796727412),
+        AgentSession(id: "a2", kurz: "a2", name: "API-Tests reparieren", cwd: pr.reihenfolge[0], kind: "background", state: "working", startedAt: 1796735584),
+    ])
+    func spalte(_ stand: UpdateEinbau) -> some View {
+        let s = UpdatePruefung(installiert: "0.22.1")
+        s.vorfuehren(installiert: "0.22.1", neu: "0.23.0", einbau: stand)
+        return VStack(alignment: .trailing, spacing: 10) {
+            Gluehbirne(pr, update: s)
+            Meldungen.vorschau(pr, offen: false, update: s).frame(width: Meldungen.breite, height: Meldungen.hoehe(pr, offen: false) + Meldungen.streifenHoehe)
+        }
+    }
+    return LazyVGrid(columns: [GridItem(.fixed(400), spacing: 24), GridItem(.fixed(400))], spacing: 24) {
+        ForEach(Array(staende.enumerated()), id: \.offset) { spalte($0.element) }
+    }
+    .padding(24).frame(maxHeight: .infinity, alignment: .top).background(Farbe.flaeche)
 }

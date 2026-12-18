@@ -38,6 +38,7 @@ public struct Tokens {
     public let arbeitet: UInt32
     public let ruhig: UInt32
     public let warn: UInt32
+    public let update: UInt32       // Rosa: neue Version verfügbar
     // Erkennungsfarben
     public let block: [String: UInt32]
     public let modelle: [String: UInt32]
@@ -78,7 +79,7 @@ public enum Design {
         linie: 0xE4E1DA, linieStark: 0xCDC9C0,
         text: 0x1B2433, leise: 0x5B6474, dezent: 0x8F96A2,
         akzent: 0x24727C, akzentText: 0xFFFFFF,
-        wartet: 0xA8772E, arbeitet: 0x4C8C6B, ruhig: 0xB2B7BF, warn: 0xB4483B,
+        wartet: 0xA8772E, arbeitet: 0x4C8C6B, ruhig: 0xB2B7BF, warn: 0xB4483B, update: 0xD43D87,
         block: ["4": 0xC2675B, "1": 0x4A6C9C, "6": 0xBE9437, "2": 0x5A946D, "5": 0x7A68B0, "3": 0x5F9CC4],
         modelle: ["fable": 0xA6599A, "opus": 0xC47738, "sonnet": 0x4A72BC, "haiku": 0x4C8C6B],
         efforts: ["low": 0x5A946D, "medium": 0x2F8995, "high": 0xC4873A, "xhigh": 0xBA584A, "max": 0x873831],
@@ -95,7 +96,7 @@ public enum Design {
         linie: 0x3E4958, linieStark: 0x506072,
         text: 0xE6EAF0, leise: 0xA2ACB9, dezent: 0x737F8F,
         akzent: 0x5BC5CE, akzentText: 0x10212A,
-        wartet: 0xD8AC62, arbeitet: 0x74BF90, ruhig: 0x6E7A8A, warn: 0xE97C6F,
+        wartet: 0xD8AC62, arbeitet: 0x74BF90, ruhig: 0x6E7A8A, warn: 0xE97C6F, update: 0xF29BC1,
         block: ["4": 0xE38574, "1": 0x7FA2DF, "6": 0xDEBB60, "2": 0x7BC18D, "5": 0xA796EA, "3": 0x86C1E5],
         modelle: ["fable": 0xD48ACF, "opus": 0xE69A5B, "sonnet": 0x7FA2E7, "haiku": 0x7BC18D],
         efforts: ["low": 0x7BC18D, "medium": 0x5BC5CE, "high": 0xE5A559, "xhigh": 0xE97C6F, "max": 0xC4594D],
