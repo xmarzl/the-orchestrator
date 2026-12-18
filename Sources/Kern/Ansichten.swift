@@ -453,16 +453,28 @@ public extension Notification.Name {
 
 // MARK: - Zeitblöcke unten rechts
 
+// Aktiv und Claude als dd:hh:mm:ss, mit „Sekunden anzeigen“ aus als dd:hh:mm.
 public struct FussLeiste: View {
     @ObservedObject var s: Sitzung
-    public init(_ s: Sitzung) { self.s = s }
+    @ObservedObject var uhr: SitzungsUhr
+    @ObservedObject var einst: AppEinstellungen
+    public init(_ s: Sitzung, einstellungen: AppEinstellungen = .shared) {
+        self.s = s
+        uhr = s.uhr
+        einst = einstellungen
+    }
 
     public var body: some View {
+        let sek = einst.sekundenAnzeigen
+        let c = uhr.claude
         HStack(spacing: 0) {
             zelle("Start", s.start.map(Zeit.wann) ?? "–")
             zelle("Ende", s.laeuft ? "läuft" : (s.ende.map(Zeit.wann) ?? "–"))
-            zelle("Aktiv", Zeit.dauer(sekunden: s.aktivSek))
-            zelle("Claude", Zeit.dauer(sekunden: s.claudeSek), letzte: true)
+            zelle("Aktiv", Zeit.dauer(sekunden: uhr.aktivSek, mitSekunden: sek))
+            // Nur diese Zelle hängt am Takt: Sie zählt weiter, solange Claude arbeitet.
+            TimelineView(ClaudeTakt(anker: c.anker, schritt: sek ? 1 : 60)) { t in
+                zelle("Claude", Zeit.dauer(sekunden: c.anzeige(jetzt: t.date.timeIntervalSince1970), mitSekunden: sek), letzte: true)
+            }
         }
         .frame(height: 48)
         .background(Farbe.karte)
@@ -472,8 +484,9 @@ public struct FussLeiste: View {
     func zelle(_ name: String, _ wert: String, letzte: Bool = false) -> some View {
         VStack(spacing: 2) {
             Text(name).font(.system(size: 10, weight: .semibold)).foregroundColor(Farbe.leise)
+            // Abstand zur Trennlinie: Lange Werte (dd:hh:mm:ss) schrumpfen lieber etwas, als an den Nachbarn zu stoßen.
             Text(wert).font(.system(size: 13, weight: .semibold, design: .monospaced)).foregroundColor(Farbe.text)
-                .lineLimit(1).minimumScaleFactor(0.8)
+                .lineLimit(1).minimumScaleFactor(0.8).padding(.horizontal, 3)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .overlay(Rectangle().fill(letzte ? Color.clear : Farbe.linie).frame(width: 1), alignment: .trailing)
