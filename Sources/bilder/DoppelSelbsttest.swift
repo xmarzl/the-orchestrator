@@ -3,9 +3,9 @@ import Darwin
 import Kern
 
 // Selbsttest gegen doppelte Sessions. Nur erfundene IDs und Prozesse: Erkennung aus einer erfundenen Prozessliste,
-// --resume oder --bg --resume aus erfundenen Verlaufszeilen, Entdoppeln der Liste. Dann live mit harmlosen Prozessen
-// (dieses Programm unter dem Namen „claude“ mit einem sleep-Kind), nie mit echten claude-Prozessen: Waise beenden (SIGINT, SIGTERM, SIGKILL samt Kind),
-// eigener und fremder Prozess bleiben, Chat-Kindprozesse beim App-Ende.
+// Fortsetzen immer mit --bg --resume, Kopie erkennen, Entdoppeln der Liste, Waisen als „arbeitet“, Einstellung „Cmd+Q beendet Chats“.
+// Dann live mit harmlosen Prozessen (dieses Programm unter dem Namen „claude“), nie mit echten claude-Prozessen:
+// Waise wird nie beendet, Fortsetzen erst nach ihrem Ende, eigener und fremder Prozess bleiben, App-Ende mit AN und mit AUS.
 func doppelSelbsttest() {
     var geprueft = 0
     func pruef(_ ok: Bool, _ was: String) { precondition(ok, "Doppelstart: " + was); geprueft += 1 }
@@ -34,35 +34,19 @@ func doppelSelbsttest() {
     func art(_ pid: Int32) -> SessionProzesse.Art { SessionProzesse.art(liste.first { $0.pid == pid }!, eigenePID: 500, eltern: eltern) }
     pruef(art(101) == .waise && art(102) == .eigen && art(103) == .fremd && art(109) == .fremd && art(108) == .waise,
           "Waise nur mit PPID 1 und Marke, eigen über die Elternkette")
-    let pa = SessionProzesse.pruefen(a, in: liste, eigenePID: 500, eltern: eltern)
-    pruef(pa.waisen.map(\.pid) == [101] && pa.hindernis?.pid == 102 && pa.hindernis?.art == .eigen, "Waise beenden, eigener Prozess hindert")
-    let pb = SessionProzesse.pruefen(b, in: liste, eigenePID: 500, eltern: eltern)
-    pruef(pb.waisen.isEmpty && pb.hindernis?.art == .fremd, "fremder Prozess hindert, wird nicht beendet")
-    let pd = SessionProzesse.pruefen(d, in: liste, eigenePID: 500, eltern: eltern)
-    pruef(pd.waisen.map(\.pid) == [108] && pd.hindernis == nil, "nur Waise: beenden, dann frei")
-    let pf = SessionProzesse.pruefen("00000000-0000-4000-8000-0000000000ff", in: liste, eigenePID: 500, eltern: eltern)
-    pruef(pf.waisen.isEmpty && pf.hindernis == nil, "unbekannte ID ist frei")
+    func lage(_ id: String) -> SessionProzesse.Lage { SessionProzesse.pruefen(id, in: liste, eigenePID: 500, eltern: eltern) }
+    pruef(lage(a) == .belegt(pid: 102, art: .eigen), "Waise und eigener Prozess: der eigene hindert")
+    pruef(lage(b) == .belegt(pid: 103, art: .fremd), "fremder Prozess hindert, wird nicht beendet")
+    pruef(lage(d) == .belegt(pid: 108, art: .waise), "nur Waise: belegt, wird abgewartet, nicht beendet")
+    pruef(lage("00000000-0000-4000-8000-0000000000ff") == .frei, "unbekannte ID ist frei")
 
-    // MARK: --resume oder --bg --resume aus erfundenen Verlaufszeilen
-    func z(_ o: [String: Any]) -> String { String(decoding: (try? JSONSerialization.data(withJSONObject: o, options: [.sortedKeys])) ?? Data(), as: UTF8.self) }
-    let chatVerlauf = [z(["type": "custom-title", "customTitle": "Beispiel"]),
-                       z(["type": "user", "entrypoint": "sdk-cli", "sessionId": a, "message": ["role": "user", "content": "Hallo"]]),
-                       z(["type": "assistant", "entrypoint": "cli", "sessionId": a, "message": ["content": [["type": "text", "text": "sessionKind bg"]]]])]
-        .joined(separator: "\n") + "\n"
-    let bgVerlauf = [z(["type": "custom-title", "customTitle": "Beispiel"]),
-                     z(["type": "user", "entrypoint": "cli", "sessionKind": "bg", "sessionId": b, "message": ["role": "user", "content": "Hallo"]])]
-        .joined(separator: "\n") + "\n"
-    pruef(Fortsetzen.art(verlauf: Data(chatVerlauf.utf8)) == .vordergrund, "Chat-Verlauf ohne sessionKind: --resume")
-    pruef(Fortsetzen.art(verlauf: Data(bgVerlauf.utf8)) == .hintergrund, "Verlauf mit sessionKind bg: --bg --resume")
-    pruef(Fortsetzen.argumente(.vordergrund, id: a) == ["--resume", a] && Fortsetzen.argumente(.hintergrund, id: b) == ["--bg", "--resume", b], "Argumente")
-    let tmp = NSTemporaryDirectory() + "orchestrator-doppel-\(getpid())"
-    try? FileManager.default.createDirectory(atPath: tmp, withIntermediateDirectories: true)
-    try? (chatVerlauf + chatVerlauf).write(toFile: tmp + "/chat.jsonl", atomically: true, encoding: .utf8)
-    try? (chatVerlauf + bgVerlauf).write(toFile: tmp + "/bg.jsonl", atomically: true, encoding: .utf8)
-    // Kleine Stücke: die Marke liegt über einer Stückgrenze.
-    pruef(Fortsetzen.art(pfad: tmp + "/bg.jsonl", stueck: 7) == .hintergrund && Fortsetzen.art(pfad: tmp + "/bg.jsonl") == .hintergrund, "Datei in Stücken: Marke über der Grenze")
-    pruef(Fortsetzen.art(pfad: tmp + "/chat.jsonl", stueck: 7) == .vordergrund && Fortsetzen.art(pfad: tmp + "/fehlt.jsonl") == .vordergrund, "Datei ohne Marke oder fehlend: --resume")
-    try? FileManager.default.removeItem(atPath: tmp)
+    // MARK: Fortsetzen immer mit --bg --resume, Kopie erkennen
+    pruef(Fortsetzen.argumente(a) == ["--bg", "--resume", a] && Fortsetzen.argumente(b) == ["--bg", "--resume", b], "Fortsetzen immer --bg --resume")
+    pruef(Fortsetzen.argumente(c, zusatz: ["--model", "haiku"]) == ["--bg", "--model", "haiku", "--resume", c]
+          && Fortsetzen.argumente(nil, zusatz: ["--name", "Beispiel"]) == ["--bg", "--name", "Beispiel"], "Zusatz vor --resume, neue Session ohne --resume")
+    let kurzA = String(a.prefix(8))
+    pruef(Fortsetzen.kurz("Started in the background.\n  claude attach \(kurzA)\n") == kurzA && Fortsetzen.kurz("Workspace not trusted\n") == nil, "kurze ID aus der Ausgabe")
+    pruef(!Fortsetzen.kopie(a, kurz: kurzA) && Fortsetzen.kopie(a, kurz: "5e1b57e5"), "Kopie an fremder kurzer ID erkannt")
 
     // MARK: Entdoppeln der Liste
     func s(_ id: String, _ kind: String, _ state: String, _ start: Double) -> AgentSession {
@@ -77,6 +61,16 @@ func doppelSelbsttest() {
     let nurBeendet = SessionListe.entdoppeln(agents: [], beendet: [s(c, "beendet", "beendet", 1), s(c, "beendet", "beendet", 2)], chats: [])
     pruef(nurBeendet.count == 1 && nurBeendet[0].startedAt == 2, "zwei Verläufe einer ID: die jüngste")
     pruef(SessionListe.entdoppeln(agents: agents, beendet: [], chats: []).count == 2, "zwei agents-Einträge einer ID: einer")
+    let w = SessionListe.arbeitend([s(a, "interactive", "", 1), s(b, "interactive", "blocked", 2), s(c, "beendet", "beendet", 3), s(d, "interactive", "", 4)], ids: [a, b, c])
+    pruef(w.map(\.state) == ["working", "blocked", "beendet", ""], "Waise arbeitet, wartende bleibt wartend, andere unverändert: \(w.map(\.state))")
+
+    // MARK: Einstellung „Cmd+Q beendet Chats“
+    let suite = "doppel-selbsttest-\(UUID().uuidString)"
+    let ud = UserDefaults(suiteName: suite)!
+    pruef(AppEinstellungen(defaults: ud, umgebung: [:]).cmdQBeendetChats == false, "Einstellung Cmd+Q beendet Chats Standard AUS")
+    AppEinstellungen(defaults: ud, umgebung: [:]).cmdQBeendetChats = true
+    pruef(AppEinstellungen(defaults: ud, umgebung: [:]).cmdQBeendetChats == true, "Einstellung wird gespeichert")
+    ud.removePersistentDomain(forName: suite)
 
     // MARK: Live mit harmlosen Prozessen
     let t0 = Date()
@@ -87,88 +81,151 @@ func doppelSelbsttest() {
 
     let marke = "00000000-0000-4000-8000-5e1b57e57"   // erfundene IDs, Endung je Fall
     let (w1, w2, w3, w4) = (marke + "001", marke + "002", marke + "003", marke + "004")
+    let tmp = NSTemporaryDirectory() + "orchestrator-doppel-\(getpid())"
+    try? FileManager.default.createDirectory(atPath: tmp, withIntermediateDirectories: true)
     // Testprozess: dieses Programm unter dem Namen „claude“. Kein Systemprogramm wie bash: nur bei solchen gibt macOS die Umgebung heraus.
     let selbst = Bundle.main.executablePath ?? CommandLine.arguments[0]
-    func schlaefer(_ fallen: String, _ rest: String) -> String {
-        "exec -a claude '\(selbst.replacingOccurrences(of: "'", with: "'\\''"))' --doppel-schlaefer \(fallen) \(rest)"
-    }
+    func alsClaude(_ rest: String) -> String { "exec -a claude '\(selbst.replacingOccurrences(of: "'", with: "'\\''"))' \(rest)" }
     // Startet über eine Unter-Shell, die sofort endet: der Prozess bekommt PPID 1 (Waise). mitMarke: LEITSTAND_FENSTER gesetzt.
-    func waise(_ id: String, falle: String, mitMarke: Bool) {
+    func waise(_ befehl: String, mitMarke: Bool) {
         let umgebung = mitMarke ? "export LEITSTAND_FENSTER=selbsttest" : "unset LEITSTAND_FENSTER"
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/bash")
-        p.arguments = ["-c", "( \(umgebung); \(schlaefer(falle, "--resume \(id)")) & )"]
+        p.arguments = ["-c", "( \(umgebung); \(alsClaude(befehl)) & )"]
         p.standardOutput = FileHandle.nullDevice
         p.standardError = FileHandle.nullDevice
         try? p.run()
         p.waitUntilExit()
     }
-    func warteAuf(_ id: String) -> ClaudeProzess? {
+    // kind: erst zählen, wenn auch das sleep-Kind läuft (Schläfer).
+    func warteAuf(_ id: String, kind: Bool = true) -> ClaudeProzess? {
         for _ in 0..<100 {
             if let p = SessionProzesse.auf(id, in: SessionProzesse.liste().prozesse).first,
-               !Prozessliste.nachkommen(p.pid, in: Prozessliste.alle()).isEmpty { return p }
+               !kind || !Prozessliste.nachkommen(p.pid, in: Prozessliste.alle()).isEmpty { return p }
             usleep(20_000)
         }
         return nil
     }
+    func lebt(_ p: ClaudeProzess?) -> Bool { p.flatMap { Prozessliste.eintrag($0.pid) }.map { !$0.zombie } ?? false }
     func uebrig() -> [Int32] {
         var puffer: [UInt8] = []
         return Prozessliste.alle().filter { e in
             e.uid == getuid() && !e.zombie && (Prozessliste.argumente(e.pid, puffer: &puffer)?.argv.contains { $0 == "3017" || $0 == "3018" || $0.hasPrefix(marke) } ?? false)
         }.map(\.pid)
     }
-    let kurz: Prozessliste.Stufen = [(SIGINT, 0.4), (SIGTERM, 0.4), (SIGKILL, 0.4)]
+    // Leser (/bin/cat), die dieser Test über loslassen gestartet hat.
+    func leser() -> [Int32] {
+        var puffer: [UInt8] = []
+        return Prozessliste.alle().filter { e in
+            e.ppid == getpid() && !e.zombie && Prozessliste.argumente(e.pid, puffer: &puffer)?.argv == ["/bin/cat"]
+        }.map(\.pid)
+    }
+    func msSeit(_ seit: Date) -> Int { Int(Date().timeIntervalSince(seit) * 1000) }
 
-    // Waise, die SIGINT ignoriert: SIGTERM beendet sie, danach ihr sleep-Kind (sonst PPID 1).
-    waise(w1, falle: "INT", mitMarke: true)
+    // Waise (PPID 1, Marke), ignoriert SIGINT: belegt die ID und wird nie beendet.
+    waise("--doppel-schlaefer INT --resume \(w1)", mitMarke: true)
     let p1 = warteAuf(w1)
-    pruef(p1?.ppid == 1 && p1?.ausApp == true, "Testwaise 1 läuft mit PPID 1 und Marke")
-    var t = Date()
-    pruef(SessionProzesse.freimachen(w1, stufen: kurz, warten: 0) == .frei, "Waise 1 beendet, ID frei")
-    print("waise 1 (ignoriert SIGINT): \(Int(Date().timeIntervalSince(t) * 1000)) ms")
-    // Waise, die SIGINT und SIGTERM ignoriert (ihr Kind auch): erst SIGKILL, dann das Kind mit SIGKILL.
-    waise(w2, falle: "INT,TERM", mitMarke: true)
-    pruef(warteAuf(w2) != nil, "Testwaise 2 läuft")
-    t = Date()
-    pruef(SessionProzesse.freimachen(w2, stufen: kurz, warten: 0) == .frei, "Waise 2 mit SIGKILL beendet, ID frei")
-    print("waise 2 (ignoriert SIGINT und SIGTERM): \(Int(Date().timeIntervalSince(t) * 1000)) ms")
-    usleep(100_000)
-    pruef(uebrig().isEmpty, "kein Testprozess und kein Kind übrig: \(uebrig())")
+    pruef(p1?.ppid == 1 && p1?.ausApp == true, "Testwaise läuft mit PPID 1 und Marke")
+    pruef(p1.map { SessionProzesse.lage(w1, warten: 0) == .belegt(pid: $0.pid, art: .waise) } ?? false, "Waise: belegt")
+    usleep(200_000)
+    pruef(lebt(p1), "Waise wird beim Prüfen nicht beendet")
 
     // Fremder Prozess (PPID 1 ohne Marke): bleibt, Start abgelehnt.
-    waise(w3, falle: "INT", mitMarke: false)
+    waise("--doppel-schlaefer INT --resume \(w3)", mitMarke: false)
     let p3 = warteAuf(w3)
-    pruef(p3.map { SessionProzesse.freimachen(w3, stufen: kurz, warten: 0) == .belegt(pid: $0.pid, art: .fremd) } ?? false, "fremder Prozess: belegt, nicht beendet")
-    pruef(p3.map { Prozessliste.eintrag($0.pid) != nil } ?? false, "fremder Prozess lebt noch")
+    pruef(p3.map { SessionProzesse.lage(w3, warten: 0) == .belegt(pid: $0.pid, art: .fremd) } ?? false, "fremder Prozess: belegt, nicht beendet")
+    pruef(lebt(p3), "fremder Prozess lebt noch")
 
     // Eigener Prozess (Kind dieses Tests): belegt, nicht beendet.
     let eigen = Process()
     eigen.executableURL = URL(fileURLWithPath: "/bin/bash")
-    eigen.arguments = ["-c", "export LEITSTAND_FENSTER=selbsttest; " + schlaefer("keine", "--resume \(w4)")]
+    eigen.arguments = ["-c", "export LEITSTAND_FENSTER=selbsttest; " + alsClaude("--doppel-schlaefer keine --resume \(w4)")]
     try? eigen.run()
     let p4 = warteAuf(w4)
-    pruef(p4.map { SessionProzesse.freimachen(w4, stufen: kurz, warten: 0.2) == .belegt(pid: $0.pid, art: .eigen) } ?? false, "eigener Prozess: belegt, nicht beendet")
-    // Aufräumen der beiden absichtlich belassenen Testprozesse (mit Kindern).
-    Prozessliste.baumBeenden([p3?.pid, p4?.pid].compactMap { $0 }, stufen: [(SIGTERM, 0.5), (SIGKILL, 0.5)])
+    pruef(p4.map { SessionProzesse.lage(w4, warten: 0.2) == .belegt(pid: $0.pid, art: .eigen) } ?? false, "eigener Prozess: belegt, nicht beendet")
+
+    // Liste: nur die Waise zählt als „arbeitet“ (agents-Zeilen mit PID wie bei claude -p).
+    if let p1, let p3, let p4 {
+        let json = "[{\"sessionId\":\"\(w1)\",\"pid\":\(p1.pid),\"kind\":\"interactive\",\"status\":\"busy\"},"
+            + "{\"sessionId\":\"\(w3)\",\"pid\":\(p3.pid)},{\"sessionId\":\"\(w4)\",\"pid\":\(p4.pid)},{\"sessionId\":\"\(w2)\",\"pid\":\(p1.pid)}]"
+        pruef(SessionProzesse.waisen(agents: Data(json.utf8)) == [w1], "nur die Waise arbeitet (nicht fremd, nicht eigen, nicht fremde ID auf ihrer PID)")
+    }
+    // Aufräumen der drei absichtlich belassenen Testprozesse (mit Kindern).
+    Prozessliste.baumBeenden([p1?.pid, p3?.pid, p4?.pid].compactMap { $0 }, stufen: [(SIGTERM, 0.5), (SIGKILL, 0.5)])
     eigen.waitUntilExit()
 
-    // App-Ende: Chat-Kindprozess (ignoriert SIGINT, Kind ignoriert nichts) synchron beendet, nichts bleibt mit PPID 1.
+    // Öffnen, während die Waise noch arbeitet: nie beenden, warten, erst nach ihrem Ende fortsetzen.
+    let fertigDatei = tmp + "/waise-fertig"
+    waise("--doppel-arbeiter 1.5 '\(fertigDatei)' -p --session-id \(w2)", mitMarke: true)
+    let p2 = warteAuf(w2, kind: false)
+    pruef(p2?.ppid == 1 && p2?.ausApp == true, "Testwaise 2 arbeitet mit PPID 1 und Marke")
+    let sperre = NSLock()
+    var gemeldet = false, ergebnis: SessionProzesse.Lage?, frei = Date.distantPast
+    let ende = DispatchSemaphore(value: 0)
+    var t = Date()
+    SessionProzesse.abwarten(w2, takt: 0.2, warten: 0, waise: { sperre.lock(); gemeldet = true; sperre.unlock() },
+                             fertig: { l in sperre.lock(); ergebnis = l; frei = Date(); sperre.unlock(); ende.signal() })
+    usleep(700_000)
+    sperre.lock(); let zwischen = (gemeldet, ergebnis); sperre.unlock()
+    pruef(zwischen.0 && zwischen.1 == nil && lebt(p2), "Öffnen: Waise nicht beendet, Fortsetzen wartet")
+    pruef(ende.wait(timeout: .now() + 5) == .success, "Warten endet mit der Waise")
+    let geschrieben = (try? FileManager.default.attributesOfItem(atPath: fertigDatei)[.modificationDate]) as? Date
+    pruef(ergebnis == .frei && (try? String(contentsOfFile: fertigDatei, encoding: .utf8)) == "fertig" && geschrieben.map { frei >= $0 } == true,
+          "Fortsetzen erst nach ihrem Ende, sie hat ihre Arbeit zu Ende gebracht")
+    print("waise abwarten: frei nach \(Int(frei.timeIntervalSince(t) * 1000)) ms")
+    usleep(100_000)
+    pruef(uebrig().isEmpty, "kein Testprozess und kein Kind übrig: \(uebrig())")
+
+    // App-Ende mit AN: Chat-Kindprozess (ignoriert SIGINT, Kind ignoriert nichts) synchron beendet, nichts bleibt mit PPID 1.
     let chat = Process()
     chat.executableURL = URL(fileURLWithPath: "/bin/bash")
-    chat.arguments = ["-c", schlaefer("INT", "-p --session-id \(marke)005")]
+    chat.arguments = ["-c", alsClaude("--doppel-schlaefer INT -p --session-id \(marke)005")]
     chat.standardInput = Pipe()
     try? chat.run()
     pruef(warteAuf(marke + "005") != nil, "Test-Chat läuft")
     Kindprozesse.eintragen(chat)
     t = Date()
-    pruef(Kindprozesse.alleBeenden(), "App-Ende beendet den Chat-Prozess")
+    Kindprozesse.appEnde(beenden: true)
     let dauer = Date().timeIntervalSince(t)
-    print("app-ende: \(Int(dauer * 1000)) ms")
+    print("app-ende an: \(Int(dauer * 1000)) ms")
+    pruef(!chat.isRunning || { usleep(100_000); return !chat.isRunning }(), "App-Ende mit AN beendet den Chat-Prozess")
     pruef(dauer < 3, "App-Ende blockiert kurz (\(dauer) s)")
     chat.waitUntilExit()
     Kindprozesse.austragen(chat)
     usleep(100_000)
-    pruef(uebrig().isEmpty, "nach allem kein Testprozess übrig: \(uebrig())")
+    pruef(uebrig().isEmpty, "nach App-Ende AN kein Testprozess übrig: \(uebrig())")
+
+    // App-Ende mit AUS (Standard): kein Signal, nur stdin zu. Der Chat sieht EOF, schreibt danach noch weiter (SIGPIPE nicht
+    // abgefangen: ohne Leser stürbe er) und endet von selbst. Zuletzt, weil danach nichts mehr Chat-Prozesse beendet.
+    let eofDatei = tmp + "/chat-eof"
+    let chat2 = Process()
+    chat2.executableURL = URL(fileURLWithPath: "/bin/bash")
+    chat2.arguments = ["-c", alsClaude("--doppel-chat '\(eofDatei)' -p --session-id \(marke)006")]
+    let aus2 = Pipe(), fehler2 = Pipe()
+    chat2.standardInput = Pipe()
+    chat2.standardOutput = aus2
+    chat2.standardError = fehler2
+    try? chat2.run()
+    pruef(warteAuf(marke + "006", kind: false) != nil, "Test-Chat 2 läuft")
+    Kindprozesse.eintragen(chat2)
+    t = Date()
+    Kindprozesse.appEnde(beenden: false)
+    let dauerAus = msSeit(t)
+    // App-Ende nachstellen: die App hält ihre Leseenden nicht mehr.
+    try? aus2.fileHandleForReading.close()
+    try? fehler2.fileHandleForReading.close()
+    pruef(chat2.isRunning && Kindprozesse.losgelassen && dauerAus < 500, "App-Ende mit AUS: kein Signal, Chat lebt weiter (\(dauerAus) ms)")
+    pruef(leser().count == 2, "zwei Leser übernehmen stdout und stderr: \(leser())")
+    let frist = Date().addingTimeInterval(5)
+    while chat2.isRunning && Date() < frist { usleep(20_000) }
+    if !chat2.isRunning { chat2.waitUntilExit() }
+    pruef(!chat2.isRunning && chat2.terminationReason == .exit && chat2.terminationStatus == 0,
+          "AUS: Chat endet von selbst, ohne Signal (Grund \(chat2.terminationReason.rawValue), Code \(chat2.terminationStatus))")
+    pruef((try? String(contentsOfFile: eofDatei, encoding: .utf8)) == "eof", "AUS: stdin zu, Zug nach EOF zu Ende geschrieben")
+    Kindprozesse.austragen(chat2)
+    usleep(200_000)
+    pruef(leser().isEmpty && uebrig().isEmpty, "Leser enden mit dem Chat, nichts übrig: \(leser()) \(uebrig())")
+    try? FileManager.default.removeItem(atPath: tmp)
 
     print("Selbsttest Doppelstart \(geprueft)/\(geprueft) grün")
 }
@@ -185,4 +242,26 @@ func doppelSchlaefer(_ fallen: String) -> Never {
     var env: [UnsafeMutablePointer<CChar>?] = [nil]
     _ = posix_spawn(&pid, "/bin/sleep", nil, nil, &argv, &env)
     while true { pause() }
+}
+
+// Testwaise (dieses Programm als „claude“): rechnet `sekunden` lang, schreibt dann „fertig“ in die Datei und endet von selbst.
+func doppelArbeiter(_ sekunden: String, _ datei: String) -> Never {
+    usleep(useconds_t((Double(sekunden) ?? 1) * 1_000_000))
+    try? "fertig".write(toFile: datei, atomically: true, encoding: .utf8)
+    exit(0)
+}
+
+// Test-Chat (dieses Programm als „claude“): liest stdin bis EOF wie claude -p, schreibt danach noch 0,8 s lang Zeilen
+// nach stdout und eine nach stderr (SIGPIPE mit Standardwirkung: ohne Leser stirbt er), dann „eof“ in die Datei, Ende 0.
+func doppelChat(_ datei: String) -> Never {
+    signal(SIGPIPE, SIG_DFL)
+    _ = FileHandle.standardInput.readDataToEndOfFile()
+    for i in 0..<16 {
+        let zeile = "{\"type\":\"assistant\",\"n\":\(i)}\n"
+        if write(1, zeile, zeile.utf8.count) < 0 { exit(3) }
+        if i == 8, write(2, "warnung\n", 8) < 0 { exit(4) }
+        usleep(50_000)
+    }
+    try? "eof".write(toFile: datei, atomically: true, encoding: .utf8)
+    exit(0)
 }

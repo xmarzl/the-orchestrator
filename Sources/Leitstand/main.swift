@@ -696,7 +696,7 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
     }
 
     // Session aus der Projektansicht öffnen. Läuft sie in einem Fenster dieser App: nur zeigen. Hintergrund-Sessions per attach.
-    // Alle anderen unter derselben ID fortsetzen, erst nach der Prüfung auf einen zweiten Prozess (Doppelstart.swift).
+    // Alle anderen mit --bg --resume unter derselben ID fortsetzen, erst nach der Prüfung auf einen zweiten Prozess (Doppelstart.swift).
     func oeffnen(_ s: AgentSession) {
         if offenZeigen(s.id) { return }
         let name = s.name.isEmpty ? Projekte.name(s.projekt) : s.name
@@ -718,8 +718,9 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
         hintergrund(ordner: ordner, fortsetzen: nil, titel: name ?? Projekte.name(ordner), gruppe: gruppe, name: name)
     }
 
+    // abbruch: Fortsetzen gescheitert (auch: Kopie statt derselben ID, sofort wieder entfernt). Dazu immer ein Ton.
     func hintergrund(ordner: String, fortsetzen id: String?, titel name: String, gruppe: String? = nil, name sessionName: String? = nil,
-                     zeigen: Bool = true, danach: ((String) -> Void)? = nil) {
+                     zeigen: Bool = true, abbruch: (() -> Void)? = nil, danach: ((String) -> Void)? = nil) {
         // Ansicht und Fokus zum Zeitpunkt des Klicks. Der Start dauert Sekunden: hat man inzwischen die Ansicht gewechselt
         // oder tippt in einem Feld, entsteht die Session nur im Hintergrund und reißt nichts an sich.
         let startAnsicht = ansichtStand()
@@ -728,6 +729,7 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
         if let id { guard Fenster.imStart.insert(id).inserted else { return } }
         DispatchQueue.global(qos: .userInitiated).async {
             let neu = ClaudeAufruf.hintergrund(ordner: ordner, fortsetzen: id, name: sessionName)
+            let kopie = ClaudeAufruf.kopieGeblieben
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     if let id { Fenster.imStart.remove(id) }
@@ -735,7 +737,11 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
                     guard let neu else {
                         // Neuer Ordner ohne Vertrauen: einmal sichtbar starten, Claudes Vertrauens-Dialog steht dann im Terminal.
                         if ClaudeAufruf.nichtVertraut, id == nil { return self.sichtbarStarten(ordner: ordner, titel: name, name: sessionName, zeigen: springen) }
-                        return NSSound.beep()
+                        // Kopie, die `claude rm` behalten hat: nicht zeigen.
+                        if let k = kopie { self.projekte.ausblenden(k) }
+                        NSSound.beep()
+                        abbruch?()
+                        return App.sofortAbfragen()
                     }
                     // Der Name steht schon beim Start (--name): kein nachträgliches Umbenennen beim Einsortieren.
                     if let g = gruppe { self.projekte.legen(neu.voll, inGruppe: g, pfad: ordner, umbenennen: false) }
@@ -765,13 +771,10 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
         App.sofortAbfragen()
     }
 
+    // Start mit --resume <id> (Aufruf von außen): wie jedes Fortsetzen im Hintergrund unter derselben ID.
     func fortsetzen(_ id: String, ordner: String) {
         if offenZeigen(id) { return }
-        ohneDoppel(id, cwd: ordner) { [weak self] _, _ in
-            guard let self else { return }
-            self.starten(key: id, ordner: ordner, befehl: "--resume \(self.q(id))")
-            self.zeigeSession(id)
-        }
+        weiterfuehren(id, cwd: ordner, titel: Projekte.name(ordner))
     }
 
     func q(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
@@ -1247,12 +1250,14 @@ final class App: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminateAfterLastWindowClosed(_ s: NSApplication) -> Bool { true }
 
-    // Cmd+Q: Entwürfe (Text und Bildpfade) aller Fenster sichern, bevor die App endet.
-    // Danach alle Chat-Prozesse synchron beenden (auch aus schon geschlossenen Fenstern): keiner bleibt als Waise mit PPID 1.
+    // Cmd+Q (auch SIGTERM/SIGHUP/SIGINT, letztes Fenster zu): Entwürfe (Text und Bildpfade) aller Fenster sichern, bevor die App endet.
+    // Danach die Chat-Prozesse (auch aus schon geschlossenen Fenstern) nach der Einstellung „Cmd+Q beendet Chats“:
+    // an: synchron beenden. aus (Standard): kein Signal, nur stdin zu. Ein Chat im Zug rechnet ihn als Waise zu Ende.
+    // Hintergrund-Sessions laufen ohnehin weiter, ihr attach im Terminal endet mit der App.
     func applicationWillTerminate(_ n: Notification) {
         for f in App.fenster { f.entwurfSichern() }
         projekte.entwuerfeSichern()
-        Kindprozesse.alleBeenden()
+        Kindprozesse.appEnde(beenden: AppEinstellungen.shared.cmdQBeendetChats)
     }
 
     // Sessions aller Projekte holen, ohne die Oberfläche zu blockieren.
@@ -1265,12 +1270,14 @@ final class App: NSObject, NSApplicationDelegate {
         if abfrageLaeuft { return }
         abfrageLaeuft = true
         let ordner = projekte.reihenfolge
+        let warten = Fenster.wartenAuf
         DispatchQueue.global(qos: .utility).async {
             Rueckfrage.lebenszeichen()
             let daten = ClaudeAufruf.ausfuehren(["agents", "--json", "--all"])
             // Gültig ist die Antwort nur als JSON-Liste (auch leer). Fehler oder leere Ausgabe wegen Fehler lassen die Liste stehen.
             let gueltig = daten.firstIndex(of: UInt8(ascii: "[")).map { (try? JSONSerialization.jsonObject(with: daten[$0...])) is [Any] } ?? false
-            let liste = Rueckfrage.wartend(AgentSession.lesen(daten))
+            // Waisen (Chats aus einem früheren App-Lauf, rechnen ihren Zug zu Ende) und Sessions, auf deren Waise die App wartet: „arbeitet“.
+            let liste = SessionListe.arbeitend(Rueckfrage.wartend(AgentSession.lesen(daten)), ids: warten.union(SessionProzesse.waisen(agents: daten)))
             let ende = gueltig ? Verlauf.beendet(projekte: ordner, laufend: Set(liste.map(\.id))) : []
             let zusatz = SessionZusatz.lesen(liste + ende)
             DispatchQueue.main.async {

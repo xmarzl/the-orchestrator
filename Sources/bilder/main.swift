@@ -7,8 +7,12 @@ import Kern
 // Aufruf: bilder <zielordner>
 //         bilder --mitschrift <verlauf.jsonl> [<subagents-ordner>]   Parser an einem echten Verlauf prüfen, nur Zählung, keine Bilder
 //         claude --doppel-schlaefer <INT,TERM|keine> …                 Testprozess des Doppelstart-Selbsttests (exec -a claude)
+//         claude --doppel-arbeiter <sekunden> <datei> …                Testwaise, endet von selbst und schreibt dann die Datei
+//         claude --doppel-chat <datei> …                               Test-Chat: liest stdin bis EOF, schreibt danach weiter, dann die Datei
 
 if CommandLine.arguments.count > 2, CommandLine.arguments[1] == "--doppel-schlaefer" { doppelSchlaefer(CommandLine.arguments[2]) }
+if CommandLine.arguments.count > 3, CommandLine.arguments[1] == "--doppel-arbeiter" { doppelArbeiter(CommandLine.arguments[2], CommandLine.arguments[3]) }
+if CommandLine.arguments.count > 2, CommandLine.arguments[1] == "--doppel-chat" { doppelChat(CommandLine.arguments[2]) }
 if CommandLine.arguments.count > 2, CommandLine.arguments[1] == "--mitschrift" {
     let a = CommandLine.arguments
     let t0 = Date()

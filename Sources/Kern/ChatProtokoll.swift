@@ -118,7 +118,13 @@ public final class ChatProtokoll {
         }
         protokolliere("in", ["_argv": [prozess.executableURL?.path ?? ""] + (prozess.arguments ?? []), "_cwd": ordner])
         try prozess.run()
-        Kindprozesse.eintragen(prozess)   // App-Ende beendet ihn sicher (applicationWillTerminate)
+        // App-Ende (applicationWillTerminate): beendet ihn, oder schließt nur stdin, je nach Einstellung „Cmd+Q beendet Chats“.
+        // stdin zu in der Reihenfolge der Schreibvorgänge, höchstens 0,5 s warten (sonst schließt das Prozessende der App die Pipe).
+        Kindprozesse.eintragen(prozess) { [ein = self.ein, schreiben = self.schreiben] in
+            let fertig = DispatchSemaphore(value: 0)
+            schreiben.async { try? ein.fileHandleForWriting.close(); fertig.signal() }
+            _ = fertig.wait(timeout: .now() + 0.5)
+        }
         // Die Lese-Threads halten nur Handles und Prozess, nicht self.
         let p = prozess, aus = aus.fileHandleForReading, err = fehler.fileHandleForReading
         Thread { [weak self] in
@@ -181,17 +187,23 @@ public final class ChatProtokoll {
         schreiben.async { try? self.ein.fileHandleForWriting.close() }
     }
 
-    public func abbrechen() { if prozess.isRunning { prozess.terminate() } }
+    public func abbrechen() { ChatProtokoll.hartBeenden(prozess) }
 
     // Beim Schließen der Ansicht: Callback lösen, stdin zu, nach Frist hart beenden.
     public func schliessen(frist: TimeInterval = 3) {
         ereignis = nil
         beenden()
         let p = prozess
-        DispatchQueue.global().asyncAfter(deadline: .now() + frist) { if p.isRunning { p.terminate() } }
+        DispatchQueue.global().asyncAfter(deadline: .now() + frist) { ChatProtokoll.hartBeenden(p) }
     }
 
-    deinit { if prozess.isRunning { prozess.terminate() } }
+    deinit { ChatProtokoll.hartBeenden(prozess) }
+
+    // SIGTERM, außer die App hat ihre Chats beim Ende losgelassen (Cmd+Q beendet Chats: aus). Dann tötet auch
+    // ein verzögertes Abbrechen (schliessen, Fenster zu) oder deinit nichts mehr nachträglich.
+    static func hartBeenden(_ p: Process) {
+        if p.isRunning && !Kindprozesse.losgelassen { p.terminate() }
+    }
 
     private func schreibe(_ obj: [String: Any]) {
         guard let d = try? JSONSerialization.data(withJSONObject: obj) else { return }
