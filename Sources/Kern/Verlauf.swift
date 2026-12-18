@@ -38,25 +38,20 @@ public enum ClaudeAufruf {
     // Claude startet in einem noch nicht vertrauten Ordner keine Hintergrund-Session. Dann ist das hier wahr.
     nonisolated(unsafe) public static var nichtVertraut = false
 
-    public static var testArgumente: String {
-        let env = ProcessInfo.processInfo.environment
-        return (env["LEITSTAND_TESTMODELL"] != nil ? "--model haiku --effort low " : "")
-            + (env["LEITSTAND_TESTMODUS"].map { "--permission-mode \($0) " } ?? "")
-    }
-
     // Fortsetzen hat statt derselben ID eine Kopie gestartet, und `claude rm` hat sie behalten: ihre volle ID (zum Ausblenden).
     nonisolated(unsafe) public static var kopieGeblieben: String?
 
-    public static func hintergrund(ordner: String, fortsetzen id: String? = nil, name: String? = nil) -> (kurz: String, voll: String)? {
-        // Für Tests: LEITSTAND_TESTMODELL=1 startet mit Haiku und niedrigem Effort.
-        let modell = ProcessInfo.processInfo.environment["LEITSTAND_TESTMODELL"] != nil ? ["--model", "haiku", "--effort", "low"] : []
-        let modus = ProcessInfo.processInfo.environment["LEITSTAND_TESTMODUS"].map { ["--permission-mode", $0] } ?? []
+    // sterne: Standard aus der Kopfleiste, nur für eine neue Session (id nil). Fortsetzen bekommt keine Sterne.
+    // Für Tests: LEITSTAND_TESTMODELL=1 startet mit Haiku und niedrigem Effort, LEITSTAND_TESTMODUS mit diesem Modus (Vorrang vor den Sternen).
+    public static func hintergrund(ordner: String, fortsetzen id: String? = nil, name: String? = nil,
+                                   sterne: StandardStart.Stand = StandardStart.Stand()) -> (kurz: String, voll: String)? {
+        let zusatz = StandardStart.neu(id == nil ? sterne : StandardStart.Stand(), ordner: ordner)
         // Fortsetzen behält den eigenen Titel: ohne --name gibt Claude Code der Hintergrund-Session einen neuen Agent-Namen
         // aus dem ersten Prompt, `claude agents` meldet dann den. Ohne eigenen Titel bleibt es ohne --name.
         let titel = name ?? id.flatMap { EigenerTitel.lesen(id: $0, cwd: ordner) }
         // Liegengebliebener Befehl aus der App (z. B. /rename): beim Fortsetzen nie ausführen.
         if let id { Sitzung.befehlVerwerfen(sessionID: id) }
-        let aus = String(decoding: ausfuehren(Fortsetzen.argumente(id, zusatz: modell + modus, name: titel), ordner: ordner), as: UTF8.self)
+        let aus = String(decoding: ausfuehren(Fortsetzen.argumente(id, zusatz: zusatz, name: titel), ordner: ordner), as: UTF8.self)
         nichtVertraut = aus.contains("Workspace not trusted")
         kopieGeblieben = nil
         guard let k = Fortsetzen.kurz(aus) else { return nil }

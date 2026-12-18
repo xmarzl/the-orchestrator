@@ -225,6 +225,28 @@ public indirect enum JWert: Equatable {
         }
     }
 
+    // MARK: Datei ersetzen
+
+    // Als Datei schreiben, nur wenn sie noch genau `erwartet` enthält (nil: Datei fehlt). false: Datei hat sich geändert, nichts geschrieben.
+    // Atomar: Temp-Datei im selben Ordner, dann ersetzen. Dateirechte bleiben.
+    public func ersetzen(in u: URL, erwartet: Data?) throws -> Bool {
+        let fm = FileManager.default
+        let ordner = u.deletingLastPathComponent()
+        try fm.createDirectory(at: ordner, withIntermediateDirectories: true)
+        guard (try? Data(contentsOf: u)) == erwartet else { return false }
+        let alt = try? fm.attributesOfItem(atPath: u.path)
+        let tmp = ordner.appendingPathComponent(".\(u.lastPathComponent).\(UUID().uuidString).tmp")
+        do {
+            try Data((schreiben() + "\n").utf8).write(to: tmp)
+            if let rechte = alt?[.posixPermissions] { try? fm.setAttributes([.posixPermissions: rechte], ofItemAtPath: tmp.path) }
+            if alt != nil { _ = try fm.replaceItemAt(u, withItemAt: tmp) } else { try fm.moveItem(at: tmp, to: u) }
+        } catch {
+            try? fm.removeItem(at: tmp)
+            throw error
+        }
+        return true
+    }
+
     // Kurzform für die Anzeige: Text ohne Anführungszeichen, an und aus für Wahrheitswerte.
     public var anzeige: String {
         switch self {

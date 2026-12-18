@@ -28,7 +28,11 @@ public enum Farbe {
 
 public struct KopfLeiste: View {
     @ObservedObject var s: Sitzung
-    public init(_ s: Sitzung) { self.s = s }
+    let sterne: StandardSterne
+    public init(_ s: Sitzung, sterne: StandardSterne = .shared) {
+        self.s = s
+        self.sterne = sterne
+    }
 
     public var body: some View {
         HStack(spacing: 8) {
@@ -64,8 +68,11 @@ public struct KopfLeiste: View {
             .layoutPriority(1)
 
             // Dropdown: Berechtigungsmodus wählen. Der Knopf trägt die Farbe des Modus.
+            // Haken: Wert der offenen Session, Klick auf die Zeile ändert nur sie. Stern: Standard für neue Sessions (StandardSterne).
             wahlKnopf(modusText, Auswahl.eintrag(Auswahl.modi, s.modus)) {
-                Auswahl.zeigen(Auswahl.modi, aktuell: s.modus) { s.aktion?("modus:\($0)") }
+                Auswahl.zeigen(Auswahl.modi, aktuell: s.modus, stern: sterne.modus, sternAendern: { sterne.modusUmschalten($0) }) {
+                    s.aktion?("modus:\($0)")
+                }
             }
 
             VStack(spacing: 2) {
@@ -77,11 +84,18 @@ public struct KopfLeiste: View {
             // Dropdowns: Modell und Effort wählen. Der Mod der Session führt /model und /effort aus.
             if !s.modell.isEmpty {
                 let m = Auswahl.eintrag(Auswahl.modelle, s.modell)
-                wahlKnopf(s.modell, m) { Auswahl.zeigen(Auswahl.modelle, aktuell: m?.wert ?? "") { s.aktion?("modell:\($0)") } }
+                wahlKnopf(s.modell, m) {
+                    Auswahl.zeigen(Auswahl.modelle, aktuell: m?.wert ?? "", stern: sterne.modell, sternAendern: { sterne.modellUmschalten($0) }) {
+                        s.aktion?("modell:\($0)")
+                    }
+                }
             }
+            // Effort-Stern je Modell: das Dropdown zeigt den Stern für das Modell, das in der offenen Session läuft.
             if !s.effort.isEmpty {
+                let mw = Auswahl.eintrag(Auswahl.modelle, s.modell)?.wert
                 wahlKnopf(s.effort.capitalized, Auswahl.eintrag(Auswahl.efforts, s.effort)) {
-                    Auswahl.zeigen(Auswahl.efforts, aktuell: s.effort) { s.aktion?("effort:\($0)") }
+                    Auswahl.zeigen(Auswahl.efforts, aktuell: s.effort, stern: mw.flatMap { sterne.effort[$0] },
+                                   sternAendern: mw.map { m in { sterne.effortUmschalten($0, modell: m) } }) { s.aktion?("effort:\($0)") }
                 }
             }
         }
@@ -521,8 +535,12 @@ public struct RechteSpalte: View {
 }
 
 // Eigenes Dropdown (kein macOS-Menü): randloses Fenster unter dem Mauszeiger. Jeder Eintrag hat seine eigene Farbe.
+// Rechts in der Zeile: Haken = Wert der offenen Session, Stern = Standard für neue Sessions (nur mit sternAendern).
 final class AuswahlZustand: ObservableObject {
     @Published var hover: String? = nil
+    @Published var stern: String? = nil
+    // Klick auf einen Stern: setzt oder nimmt den Standard, liefert den Stern danach. nil: Liste ohne Sterne.
+    var sternAendern: ((String) -> String?)? = nil
 }
 
 struct AuswahlListe: View {
@@ -538,9 +556,19 @@ struct AuswahlListe: View {
                     Text(e.titel).font(.system(size: 13, weight: e.wert == aktuell ? .heavy : .semibold))
                     Spacer(minLength: 12)
                     Image(systemName: "checkmark").font(.system(size: 11, weight: .heavy)).opacity(e.wert == aktuell ? 1 : 0)
+                    if let aendern = z.sternAendern {
+                        // Eigene Klickfläche: der Stern ändert nur den Standard, nie die offene Session.
+                        Image(systemName: z.stern == e.wert ? "star.fill" : "star")
+                            .font(.system(size: 12, weight: .bold))
+                            .opacity(z.stern == e.wert ? 1 : 0.55)
+                            .frame(width: 24, height: 24)
+                            .contentShape(Rectangle())
+                            .onTapGesture { z.stern = aendern(e.wert) }
+                            .help("Standard für neue Sessions")
+                    }
                 }
                 .foregroundColor(e.weiss ? .white : Farbe.text)
-                .padding(.horizontal, 12).frame(height: 32)
+                .padding(.leading, 12).padding(.trailing, z.sternAendern == nil ? 12 : 6).frame(height: 32)
                 .background(e.farbe)
                 .overlay(RoundedRectangle(cornerRadius: 7).stroke(Farbe.text.opacity(z.hover == e.wert ? 0.9 : (e.farbe == Farbe.karte ? 0.12 : 0)), lineWidth: z.hover == e.wert ? 2 : 1))
                 .clipShape(RoundedRectangle(cornerRadius: 7))
@@ -592,12 +620,21 @@ public final class Auswahl: NSObject {
     static var waechter: Any?
     static var beobachter: NSObjectProtocol?
 
-    public static func zeigen(_ eintraege: [Eintrag], aktuell: String, _ wahl: @escaping (String) -> Void) {
+    // stern: Standard für neue Sessions, sternAendern: Klick auf einen Stern (nil: ohne Sterne). Das Fenster bleibt dabei offen.
+    public static func zeigen(_ eintraege: [Eintrag], aktuell: String, stern: String? = nil, sternAendern: ((String) -> String?)? = nil,
+                              _ wahl: @escaping (String) -> Void) {
         let liste = AuswahlListe(eintraege: eintraege, aktuell: aktuell, wahl: { w in
             schliessen()
             wahl(w)
-        }, z: AuswahlZustand())
-        panelZeigen(AnyView(liste), breite: 190, hoehe: CGFloat(eintraege.count) * 35 + 9)
+        }, z: zustand(stern: stern, sternAendern: sternAendern))
+        panelZeigen(AnyView(liste), breite: sternAendern == nil ? 190 : 206, hoehe: CGFloat(eintraege.count) * 35 + 9)
+    }
+
+    static func zustand(stern: String?, sternAendern: ((String) -> String?)?) -> AuswahlZustand {
+        let z = AuswahlZustand()
+        z.stern = stern
+        z.sternAendern = sternAendern
+        return z
     }
 
     // Beliebige Ansicht als randloses Fenster unter dem Mauszeiger. Klick daneben oder Esc schließt es.
@@ -668,9 +705,10 @@ public final class Auswahl: NSObject {
         return n
     }
 
-    // Nur für die Bildprüfung: die Liste ohne Fenster.
-    public static func vorschau(_ eintraege: [Eintrag], aktuell: String) -> AnyView {
-        AnyView(AuswahlListe(eintraege: eintraege, aktuell: aktuell, wahl: { _ in }, z: AuswahlZustand()))
+    // Nur für die Bildprüfung: die Liste ohne Fenster. sterne: mit Sternspalte, stern: der gefüllte.
+    public static func vorschau(_ eintraege: [Eintrag], aktuell: String, sterne: Bool = false, stern: String? = nil) -> AnyView {
+        AnyView(AuswahlListe(eintraege: eintraege, aktuell: aktuell, wahl: { _ in },
+                             z: zustand(stern: stern, sternAendern: sterne ? { _ in stern } : nil)))
     }
 
     public static func schliessen() {
