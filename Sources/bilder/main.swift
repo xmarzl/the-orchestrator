@@ -1465,6 +1465,7 @@ do {
     print("Selbsttest Einstellungen \(geprueft)/\(geprueft) grün")
 }
 MainActor.assumeIsolated { chatSelbsttest(ziel) }
+MainActor.assumeIsolated { reiterChatSelbsttest() }   // Reiter in der Chat-Session: Fläche, Wechsel ins Terminal (ReiterChatSelbsttest.swift)
 MainActor.assumeIsolated { markierSelbsttest(ziel) }
 MainActor.assumeIsolated { sekundenSelbsttest() }   // Zeitblöcke mit Sekunden (SekundenSelbsttest.swift)
 MainActor.assumeIsolated { updateSelbsttest() }     // Nach Updates suchen: Texte, Ablauf ohne Netz, Zeilenzahl (UpdateSelbsttest.swift)

@@ -6,21 +6,23 @@ import Kern
 // Chat-Ansicht je Session (zweite, optionale Ansicht): Umschalten Terminal <-> Chat, Einbau ins Fenster.
 // Die Logik liegt hier, in main.swift hängen nur kurze Aufrufe. Bei ausgeschalteter Einstellung entsteht nie ein Chat:
 // alle Stellen in main.swift hängen an `chat != nil`.
+// Chat-Sessions haben dieselbe Reiterleiste wie Terminal-Sessions (Regeln in Kern/ChatReiter.swift): Chat zeigt den Chat,
+// Befehle, Agents und Log die Listen aus dem Verlauf (reiterInhalt, Mitschrift über tick()), Terminal holt die Session ins Terminal.
 extension Fenster {
     // Der Chat der gezeigten Session, sonst nil (= Terminal-Weg).
     var chat: ChatModell? { aktuell.flatMap { chats[$0] } }
     // Eingabe der gezeigten Session: im Chat die eigene, sonst die des Terminals.
     var aktiveEingabe: EingabeZustand { chat?.eingabe ?? eingabe }
 
-    // Aus Fenster.init: Fläche für die Chat-Ansichten, zwischen Kopfleiste und Fensterrand, links vom Panel.
-    func chatEinhaengen(kopf: NSView, rechts: NSView) {
+    // Aus Fenster.init: Fläche für die Chat-Ansichten, zwischen Reiterleiste und Fensterrand, links vom Panel.
+    func chatEinhaengen(rechts: NSView) {
         chatHalter.translatesAutoresizingMaskIntoConstraints = false
         chatHalter.wantsLayer = true
         chatHalter.layer?.backgroundColor = NSColor.white.cgColor
         chatHalter.isHidden = true
         inhalt.addSubview(chatHalter)
         NSLayoutConstraint.activate([
-            chatHalter.topAnchor.constraint(equalTo: kopf.bottomAnchor),
+            chatHalter.topAnchor.constraint(equalTo: reiterLeiste.bottomAnchor),
             chatHalter.leadingAnchor.constraint(equalTo: inhalt.leadingAnchor),
             chatHalter.trailingAnchor.constraint(equalTo: rechts.leadingAnchor),
             chatHalter.bottomAnchor.constraint(equalTo: inhalt.bottomAnchor),
@@ -28,17 +30,23 @@ extension Fenster {
         sessionViews.append(chatHalter)
     }
 
-    // Aus anordnen(): true = Chat gezeigt, Terminal-Teile aus. false = Terminal-Weg, Chat-Fläche aus.
+    // Aus anordnen(): true = Chat-Session, false = Terminal-Weg (Chat-Fläche aus). In der Chat-Session bleibt die Reiterleiste,
+    // darunter der Chat (Reiter Chat, Terminal bis zum Wechsel) oder die Liste aus dem Verlauf bis zum Fensterrand. Terminal-Teile aus.
     func chatAnordnen() -> Bool {
         guard let k = aktuell, chats[k] != nil else {
             if !chatHalter.isHidden { chatHalter.isHidden = true }
-            if reiterLeiste.isHidden { reiterLeiste.isHidden = false }
             return false
         }
         for (key, v) in chatViews where v.isHidden != (key != k) { v.isHidden = key != k }
-        let terminalTeile: [NSView] = [terminalHalter, reiterLeiste, reiterInhalt, eingabeView, fussDecke]
+        let terminalTeile: [NSView] = [terminalHalter, eingabeView, fussDecke]
         for v in terminalTeile where !v.isHidden { v.isHidden = true }
-        if chatHalter.isHidden { chatHalter.isHidden = false }
+        let liste = !ChatReiter.zeigtChat(reiter.aktiv)
+        if reiterInhalt.isHidden == liste { reiterInhalt.isHidden = !liste }
+        if !inhaltUnten[1].isActive {
+            NSLayoutConstraint.deactivate(inhaltUnten)
+            inhaltUnten[1].isActive = true
+        }
+        if chatHalter.isHidden != liste { chatHalter.isHidden = liste }
         return true
     }
 
@@ -46,6 +54,8 @@ extension Fenster {
     func chatZeigen(_ key: String) {
         sitzung.ansicht = chats[key] != nil ? "chat" : "terminal"
         guard let c = chats[key] else { return }
+        // Reiter Terminal holt eine Chat-Session ins Terminal: eine Chat-Session öffnet deshalb nie in diesem Reiter.
+        if reiter.aktiv == .terminal { reiter.waehlen(.chat) }
         c.eingabe.setzen(projekte.entwuerfe[key] ?? "")
         if let b = projekte.entwurfBilder[key] { c.eingabe.bilderLaden(b.pfade, zaehler: b.zaehler) } else { c.eingabe.bilderLeeren() }
         c.kopf(in: sitzung)
@@ -78,7 +88,7 @@ extension Fenster {
         m.eingabe.zurueck = { [weak self] in self?.zurProjekt() }
         m.eingabe.panel = { [weak self] in self?.sitzung.panelJSON() }
         m.eingabe.panelGesendet = { [weak self] in self?.sitzung.alleGesendet() }
-        let v = Huelle(rootView: ChatSitzungAnsicht(m))
+        let v = Huelle(rootView: ChatSitzungAnsicht(m, mitKopf: false))
         v.sizingOptions = []
         v.translatesAutoresizingMaskIntoConstraints = false
         v.isHidden = true
@@ -199,7 +209,43 @@ extension Fenster {
         }
     }
 
-    // MARK: Chat -> Terminal (F5)
+    // MARK: Chat -> Terminal (F5, Reiter Terminal)
+
+    // Aus reiterGewechselt: Reiter Terminal holt die Chat-Session ins Terminal. Arbeitet Claude, erst nach dem Ende der Antwort
+    // (terminalAbwarten), bis dahin bleibt der Chat mit Stopp-Knopf und Berechtigungskarte stehen. Jeder andere Reiter hebt das auf.
+    func chatReiterGewechselt() {
+        guard inSession, let k = aktuell, let m = chats[k] else { return }
+        switch terminalWechsel.gewaehlt(reiter.aktiv, session: k, arbeitet: m.arbeitet) {
+        case .jetzt: zuTerminal()
+        case .warten: terminalAbwarten()
+        case .nichts: break
+        }
+    }
+
+    // Wartender Wechsel: alle 0,2 s prüfen. Erst wenn Claude frei ist (Antwort und eingereihte Nachrichten fertig), sonst bräche
+    // das Schließen des Chat-Prozesses die Antwort ab. Andere Session, Übersicht oder anderer Reiter: kein Wechsel.
+    func terminalAbwarten() {
+        let gezeigt = inSession ? aktuell : nil
+        switch terminalWechsel.pruefen(gezeigt: gezeigt, reiter: reiter.aktiv, arbeitet: gezeigt.flatMap { chats[$0] }?.arbeitet) {
+        case .jetzt: zuTerminal()
+        case .warten:
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in MainActor.assumeIsolated { self?.terminalAbwarten() } }
+        case .nichts: break
+        }
+    }
+
+    // Aus tastaturZurueck: im Reiter Chat ins Eingabefeld des Chats. Befehle, Agents und Log haben kein Feld:
+    // dann hält niemand die Tastatur, sonst landete Getipptes unsichtbar im ausgeblendeten Chat.
+    func chatTastatur() {
+        guard let c = chat else { return }
+        if ChatReiter.zeigtChat(reiter.aktiv) { c.eingabe.fokus() } else { fenster.makeFirstResponder(nil) }
+    }
+
+    // Start nach dem Schließen des Chats: unter derselben ID im Hintergrund weiter (claude --bg --resume mit dem eigenen Titel), dann attach.
+    // Austauschbar für den Probemodus (LEITSTAND_CHATREITER): dort meldet er nur den Aufruf.
+    static var terminalStart: (Fenster, _ key: String, _ ordner: String, _ name: String) -> Void = { f, key, o, name in
+        f.weiterfuehren(key, cwd: o, titel: name, abbruch: { [weak f] in f?.zurProjekt() })
+    }
 
     func zuTerminal() {
         guard inSession, let key = aktuell, let m = chats[key], !m.arbeitet else { return NSSound.beep() }
@@ -211,8 +257,8 @@ extension Fenster {
             self.chatEntfernen(key)
             self.sitzung.ansicht = "terminal"
             self.anordnen()
-            // Unter derselben ID im Hintergrund weiter: claude --bg --resume, dann attach. Derselbe Entwurf liegt in projekte.entwuerfe.
-            self.weiterfuehren(key, cwd: o, titel: name, abbruch: { [weak self] in self?.zurProjekt() })
+            // Derselbe Entwurf liegt in projekte.entwuerfe.
+            Fenster.terminalStart(self, key, o, name)
         }
         if m.beendet { return weiter() }
         m.ende = { _, _ in DispatchQueue.main.async { MainActor.assumeIsolated { weiter() } } }
@@ -241,6 +287,8 @@ extension Fenster {
             for e in ereignisse { m.einspielen(e) }
         }
         zeigeSession(key)
+        if let v = env["LEITSTAND_CHATVERLAUF"] { verlaufVorschau(v, sitzung: key) }
+        if let s = env["LEITSTAND_CHATREITER"] { reiterTest(s.split(separator: ",").map(String.init), m, bild: env["LEITSTAND_PROBE"]) }
         if let t = env["LEITSTAND_CHATSENDEN"] {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) { MainActor.assumeIsolated { m.befehl(t) } }
         }
@@ -266,5 +314,56 @@ extension Fenster {
                 }
             }
         }
+    }
+
+    // LEITSTAND_CHATVERLAUF=<jsonl>: Befehle, Log und Agents aus dieser Datei statt aus ~/.claude/projects (erfundener Verlauf),
+    // Subagenten aus <datei ohne .jsonl>/subagents/agent-<id>.jsonl (+ .meta.json). Der Takt findet zur Probe-ID keine Datei: die Vorschau bleibt.
+    func verlaufVorschau(_ pfad: String, sitzung key: String) {
+        let d = MitschriftDatei(pfad: pfad)
+        _ = d.nachladen()
+        let ordner = (pfad as NSString).deletingPathExtension + "/subagents"
+        var agents: [AgentInfo] = []
+        for n in ((try? FileManager.default.contentsOfDirectory(atPath: ordner)) ?? []).sorted() where n.hasPrefix("agent-") && n.hasSuffix(".jsonl") {
+            let a = MitschriftDatei(pfad: "\(ordner)/\(n)", nebenlinie: true)
+            _ = a.nachladen()
+            let id = String(n.dropFirst(6).dropLast(6))
+            let meta = FileManager.default.contents(atPath: "\(ordner)/agent-\(id).meta.json")
+                .flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] } ?? [:]
+            agents.append(AgentInfo(id: id, meta: meta, leser: a.leser, geaendert: Date()))
+        }
+        mitschrift.vorschau(d.leser, agents: agents, sitzung: key)
+    }
+
+    // LEITSTAND_CHATREITER=befehle,log,agents,chat,terminal,ende: alle 1,2 s ein Reiter wie per Klick, „ende“ spielt das Ende der Antwort ein.
+    // Je Schritt eine Zeile „chat-reiter …“ und ein Bild <probe>-<nr>-<schritt>.png. Der Wechsel ins Terminal startet nichts.
+    func reiterTest(_ schritte: [String], _ m: ChatModell, bild: String?) {
+        Fenster.terminalStart = { f, key, o, name in
+            print("chat-reiter: terminal-start key=\(key) ordner=\(o) name=\(name) chats=\(f.chats.count) reiter=\(f.reiter.aktiv.rawValue)")
+        }
+        for (i, s) in schritte.enumerated() {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5 + 1.2 * Double(i)) { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    if s == "ende" { m.einspielen(#"{"type":"result","subtype":"success","is_error":false,"result":"fertig"}"#) }
+                    else if let r = Reiter(rawValue: s) { self.reiter.waehlen(r) }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { [weak self] in
+                        MainActor.assumeIsolated { self?.reiterStand(i + 1, s, bild: bild) }
+                    }
+                }
+            }
+        }
+    }
+
+    func reiterStand(_ i: Int, _ s: String, bild: String?) {
+        let mi = mitschrift
+        inhalt.layoutSubtreeIfNeeded()
+        print("chat-reiter \(i) \(s): reiter=\(reiter.aktiv.rawValue) leiste=\(!reiterLeiste.isHidden) chat=\(!chatHalter.isHidden) liste=\(!reiterInhalt.isHidden)"
+              + " terminal=\(!terminalHalter.isHidden) chats=\(chats.count) arbeitet=\(chat.map { "\($0.arbeitet)" } ?? "-")"
+              + " vorgemerkt=\(terminalWechsel.vorgemerkt ?? "-") chatFokus=\(chat?.eingabe.hatFokus ?? false)"
+              + " leisteUnten=\(reiterLeiste.frame.minY) chatOben=\(chatHalter.frame.maxY) listeOben=\(reiterInhalt.frame.maxY) listeUnten=\(reiterInhalt.frame.minY)"
+              + " mitschrift=\(mi.sitzungID) befehle=\(mi.befehle.count) log=\(mi.log.count) agents=\(mi.agents.count)")
+        guard let b = bild, let v = fenster.contentView, let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return }
+        v.cacheDisplay(in: v.bounds, to: rep)
+        try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: (b as NSString).deletingPathExtension + "-\(i)-\(s).png"))
     }
 }

@@ -9,12 +9,17 @@ import SwiftUI
 public struct ChatSitzungAnsicht: View {
     @ObservedObject var modell: ChatModell
     let z = AnsichtZustand()
+    let mitKopf: Bool
 
-    public init(_ modell: ChatModell) { self.modell = modell }
+    // mitKopf: false, wenn die Reiterleiste darüber steht (im Fenster). Name und Modell stehen dort schon in der Kopfleiste.
+    public init(_ modell: ChatModell, mitKopf: Bool = true) {
+        self.modell = modell
+        self.mitKopf = mitKopf
+    }
 
     public var body: some View {
         VStack(spacing: 0) {
-            kopfzeile
+            if mitKopf { kopfzeile }
             ChatSitzungListe(modell: modell, z: z)
             DialogKarte(modell.dialog).fixedSize(horizontal: false, vertical: true)
             HStack(alignment: .bottom, spacing: 0) {
@@ -35,7 +40,7 @@ public struct ChatSitzungAnsicht: View {
         .foregroundColor(Farbe.text)
     }
 
-    // Name der Session (ohne Namen die ID) und Modell aus init.
+    // Name der Session (ohne Namen die ID) und Modell aus init. Nur ohne Reiterleiste (chatspike, Bilder).
     var kopfzeile: some View {
         HStack(spacing: 10) {
             let name = modell.kopf.name.isEmpty ? modell.sessionId : modell.kopf.name
