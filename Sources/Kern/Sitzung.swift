@@ -75,19 +75,28 @@ public final class Sitzung: ObservableObject {
     public var rueckPfad: String { "\(Sitzung.basis)/\(sessionID).rueck.json" }
     var markePfad: String { "\(Sitzung.basis)/\(sessionID).zeigt" }
 
-    // Slash-Befehl an die Session geben (Modell, Effort). Der Mod session-pane holt die Datei ab und führt ihn aus.
-    // Slash-Befehl für eine beliebige laufende Session ablegen, auch ohne offenes Fenster.
-    public static func befehlSchreiben(sessionID: String, _ command: String, _ args: String) {
+    // Slash-Befehl für eine laufende Session ablegen (Modell, Effort, Umbenennen), auch ohne offenes Fenster.
+    // Der Mod session-pane holt die Datei ab, löscht sie und führt den Befehl aus.
+    // zeit (ms seit 1970): Der Mod verwirft Befehle, die älter als 30 s sind. Holt keine laufende Session die Datei ab,
+    // käme der Befehl sonst Tage später beim nächsten Start der Session an (ein altes /rename in der Eingabezeile).
+    public static func befehlSchreiben(sessionID: String, _ command: String, _ args: String,
+                                       basis: String = Sitzung.basis, jetzt: Date = Date()) {
+        guard !sessionID.isEmpty else { return }
         try? FileManager.default.createDirectory(atPath: basis, withIntermediateDirectories: true)
-        let d = try? JSONSerialization.data(withJSONObject: ["befehle": [["command": command, "args": args]]])
-        try? d?.write(to: URL(fileURLWithPath: "\(basis)/\(sessionID).befehl.json"), options: .atomic)
+        let inhalt: [String: Any] = ["zeit": Int64(jetzt.timeIntervalSince1970 * 1000), "befehle": [["command": command, "args": args]]]
+        let d = try? JSONSerialization.data(withJSONObject: inhalt)
+        try? d?.write(to: URL(fileURLWithPath: befehlPfad(sessionID, basis: basis)), options: .atomic)
     }
 
-    public func befehl(_ command: String, _ args: String) {
+    public func befehl(_ command: String, _ args: String) { Sitzung.befehlSchreiben(sessionID: sessionID, command, args) }
+
+    // Vor jedem Fortsetzen (--bg --resume, Chat mit --resume): ein Befehl, den keine laufende Session abgeholt hat, gilt nicht mehr.
+    public static func befehlVerwerfen(sessionID: String, basis: String = Sitzung.basis) {
         guard !sessionID.isEmpty else { return }
-        let d = try? JSONSerialization.data(withJSONObject: ["befehle": [["command": command, "args": args]]])
-        try? d?.write(to: URL(fileURLWithPath: "\(Sitzung.basis)/\(sessionID).befehl.json"), options: .atomic)
+        try? FileManager.default.removeItem(atPath: befehlPfad(sessionID, basis: basis))
     }
+
+    public static func befehlPfad(_ sessionID: String, basis: String = Sitzung.basis) -> String { "\(basis)/\(sessionID).befehl.json" }
 
     public func modusLesen() -> String {
         ((try? String(contentsOfFile: modusPfad, encoding: .utf8)) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)

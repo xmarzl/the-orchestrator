@@ -197,3 +197,14 @@ export const abschnitte = (text: string): Abschnitt[] | null => {
   leeren()
   return gefunden ? out : null
 }
+
+// Befehle aus The Orchestrator (<session-id>.befehl.json) gelten 30 s. Holt keine laufende Session die Datei ab, bleibt sie liegen:
+// ohne Frist stünde ein alter Befehl (/rename) Tage später beim nächsten Start der Session in der Eingabezeile.
+export const BEFEHL_FRIST = 30000
+
+// Gilt der Befehl noch? Alter nach dem Zeitstempel im JSON (zeit, ms seit 1970), alte Dateien ohne ihn nach der Dateizeit.
+// Ein Zeitstempel mehr als 30 s in der Zukunft gilt auch nicht.
+export const befehlGilt = (j: Record<string, unknown>, dateiMs: number, jetzt: number): boolean => {
+  const zeit = typeof j.zeit === 'number' && Number.isFinite(j.zeit) ? j.zeit : dateiMs
+  return Math.abs(jetzt - zeit) <= BEFEHL_FRIST
+}

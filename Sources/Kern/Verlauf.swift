@@ -54,6 +54,8 @@ public enum ClaudeAufruf {
         // Fortsetzen behält den eigenen Titel: ohne --name gibt Claude Code der Hintergrund-Session einen neuen Agent-Namen
         // aus dem ersten Prompt, `claude agents` meldet dann den. Ohne eigenen Titel bleibt es ohne --name.
         let titel = name ?? id.flatMap { EigenerTitel.lesen(id: $0, cwd: ordner) }
+        // Liegengebliebener Befehl aus der App (z. B. /rename): beim Fortsetzen nie ausführen.
+        if let id { Sitzung.befehlVerwerfen(sessionID: id) }
         let aus = String(decoding: ausfuehren(Fortsetzen.argumente(id, zusatz: modell + modus, name: titel), ordner: ordner), as: UTF8.self)
         nichtVertraut = aus.contains("Workspace not trusted")
         kopieGeblieben = nil

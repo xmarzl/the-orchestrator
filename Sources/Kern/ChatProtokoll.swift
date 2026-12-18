@@ -63,6 +63,7 @@ public final class ChatProtokoll {
     private func melden(_ e: ChatEreignis) { ereignis?(e) }
 
     private let prozess = Process()
+    private let resume: String?
     private let ein = Pipe(), aus = Pipe(), fehler = Pipe()
     private let schreiben = DispatchQueue(label: "chatprotokoll.schreiben")
     private var kontextFenster: Int?                // aus result.modelUsage[<modell>].contextWindow
@@ -79,11 +80,9 @@ public final class ChatProtokoll {
     public init(ordner: String, resume: String? = nil, zusatz: [String] = [],
                 fenster: String? = nil, mitschnitt: String? = nil) {
         self.ordner = ordner
-        var args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json",
-                    "--verbose", "--permission-prompt-tool", "stdio", "--include-hook-events"]
-        if let resume { args += ["--resume", resume] }
+        self.resume = resume
         prozess.executableURL = URL(fileURLWithPath: ChatProtokoll.claudePfad())
-        prozess.arguments = args + zusatz
+        prozess.arguments = ChatProtokoll.argumente(ordner: ordner, resume: resume) + zusatz
         prozess.currentDirectoryURL = URL(fileURLWithPath: ordner)
         var umgebung = ProcessInfo.processInfo.environment
         umgebung["CLAUDECODE"] = nil
@@ -98,6 +97,17 @@ public final class ChatProtokoll {
         } else {
             self.mitschnitt = nil
         }
+    }
+
+    // Argumente des Chat-Prozesses. Fortsetzen (resume) gibt den eigenen Titel aus dem Verlauf als --name mit (EigenerTitel),
+    // sonst vergibt Claude Code der Session selbst einen Namen. Ohne eigenen Titel bleibt es ohne --name.
+    public static func argumente(ordner: String, resume: String?, basis: String = Mitschrift.projekteBasis) -> [String] {
+        var args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json",
+                    "--verbose", "--permission-prompt-tool", "stdio", "--include-hook-events"]
+        guard let resume else { return args }
+        args += ["--resume", resume]
+        if let titel = EigenerTitel.lesen(id: resume, cwd: ordner, basis: basis) { args += ["--name", titel] }
+        return args
     }
 
     static func claudePfad() -> String {
@@ -116,6 +126,8 @@ public final class ChatProtokoll {
         if let id = SessionProzesse.sessionID(["claude"] + (prozess.arguments ?? [])), let p = SessionProzesse.laeuft(id) {
             throw NSError(domain: "ChatProtokoll", code: 1, userInfo: [NSLocalizedDescriptionKey: "Session läuft schon (PID \(p.pid))"])
         }
+        // Liegengebliebener Befehl aus der App (z. B. /rename): beim Fortsetzen nie ausführen.
+        if let resume { Sitzung.befehlVerwerfen(sessionID: resume) }
         protokolliere("in", ["_argv": [prozess.executableURL?.path ?? ""] + (prozess.arguments ?? []), "_cwd": ordner])
         try prozess.run()
         // App-Ende (applicationWillTerminate): beendet ihn, oder schließt nur stdin, je nach Einstellung „Cmd+Q beendet Chats“.

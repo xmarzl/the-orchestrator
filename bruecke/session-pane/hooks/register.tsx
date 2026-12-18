@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 import type { Antworten, Haken, Zeit } from '../types'
-import { abschnitte, anhang, bestaetigung, dauer, gesendet, lesen, ohneSteuer, stutzen, wann } from './logik'
+import { abschnitte, anhang, befehlGilt, bestaetigung, dauer, gesendet, lesen, ohneSteuer, stutzen, wann } from './logik'
 import {
   EIGENER_DIALOG,
   antwortPruefen,
@@ -67,11 +67,14 @@ const fensterMelden = async ($: EngineInterface) => {
 }
 // Dropdowns in der Kopfleiste von The Orchestrator: die App legt <session-id>.befehl.json ab,
 // der Mod führt die Slash-Befehle aus (Modell, Effort), ohne die Eingabezeile anzufassen.
+// Älter als 30 s (befehlGilt): löschen, nicht ausführen. Sonst käme ein liegengebliebener Befehl beim nächsten Start an.
 const befehleAusfuehren = async ($: EngineInterface) => {
   const p = await bruecke($, 'befehl.json')
   const j = await json($, p)
   if (!j) return
+  const { mtimeMs } = await $.fs.stat(p)
   await $.fs.remove(p)
+  if (!befehlGilt(j, mtimeMs, await $.clock.now())) return
   const liste = Array.isArray(j.befehle) ? j.befehle : []
   for (const b of liste) {
     const c = (b as { command?: unknown }).command

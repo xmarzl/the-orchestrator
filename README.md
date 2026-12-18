@@ -69,7 +69,8 @@ Danach fehlt nur die Anweisung für die Notizdatei: [bruecke/notizdatei-anleitun
   - Neue Session oben ohne Ordner: Ein Anfang `<Ordnername> - ` wählt diesen Ordner.
   - Session in einen Ordner ziehen, zwischen Ordnern ziehen oder herausziehen: der Name zieht mit (Ordner eingesetzt, ersetzt oder durch `_` ersetzt).
   - Der Ordner steht im Namen: eine fortgesetzte Session liegt sofort wieder in ihrem Ordner.
-  - Alte Namen ohne Schema: Resume und Aktiv zeigen sie umgerechnet. Laufende Sessions bekommen das Schema einmal (Ordner aus dem alten Namensanfang oder der bisherigen Gruppe, sonst `_`).
+  - Alte Namen ohne Schema: Resume und Aktiv zeigen sie umgerechnet. Laufende Sessions ohne eigenen Titel bekommen das Schema einmal (Ordner aus dem alten Namensanfang oder der bisherigen Gruppe, sonst `_`).
+  - Der eigene Titel (`--name`, `/rename`, Umbenennen in der App) geht vor dem Namen aus `claude agents`. Eine Session mit eigenem Titel benennt die App nie automatisch um.
   - Im Projekt zeigt die Liste nur den Namen. Aktiv und Resume zeigen den ganzen Namen.
 - Reiter „Resume“ im Projekt zeigt die Verläufe des Projektordners wie `claude --resume`, die der Projektreiter nicht führt (ausgeblendete und aus Claudes Liste entfernte). Was im Projektreiter oder unter „Aktiv“ steht, fehlt in Resume.
   - Neueste zuerst, auch ausgeblendete und aus der Liste entfernte.
@@ -89,7 +90,7 @@ Danach fehlt nur die Anweisung für die Notizdatei: [bruecke/notizdatei-anleitun
 - Rechtsklick: Skills, umbenennen, Session-ID kopieren, anpinnen, in Gruppe hinzufügen, beenden, aus der Liste entfernen.
 - Rechtsklick „Skills“: alle Skills der Session, auch aus Plugins. Ein Klick startet den Skill in der Session, die Übersicht bleibt offen.
 - Der Stern neben einem Skill macht ihn zum Favoriten. Favoriten stehen oben in der Liste.
-- Umbenennen wirkt in Claude Code selbst: laufende Sessions über `/rename`, beendete über einen Namenseintrag im Verlauf.
+- Umbenennen wirkt in Claude Code selbst: laufende Sessions über `/rename`, beendete über einen Namenseintrag im Verlauf. Holt die Session das `/rename` nicht binnen 30 s ab, verfällt es.
 
 ![Projekt-Übersicht](docs/bilder/karten.png)
 ![Reiter Aktiv mit markierter Session](docs/bilder/aktiv.png)
@@ -190,7 +191,7 @@ Danach fehlt nur die Anweisung für die Notizdatei: [bruecke/notizdatei-anleitun
 - Kontext-Balken aus der `usage` der letzten Antwort, 5h und 7 Tage aus `rate_limit_event`.
 - Nie zwei Prozesse auf einer Session: Läuft sie schon im Fenster, zeigt die App sie nur. Ein Chat aus einem früheren App-Lauf (Waise) rechnet seine Antwort zu Ende und steht so lange als „arbeitet“ in der Liste. Ein Klick darauf wartet, bis er fertig ist, dann geht die Session weiter.
 - Cmd+Q lässt Chats weiterlaufen (Standard): Die App schließt nur ihre Seite der Verbindung. Ein ruhender Chat endet sofort, einer mitten in der Antwort schreibt sie zu Ende. Einstellungsmenü, Gruppe „The Orchestrator“, Zeile „Cmd+Q beendet Chats“: an beendet alle Chats sofort.
-- Fortsetzen behält die ID: jede Session mit `--bg --resume`. Sie läuft danach im Hintergrund und übersteht Cmd+Q.
+- Fortsetzen behält ID und Namen: jede Session mit `--bg --resume` und ihrem eigenen Titel als `--name`. Sie läuft danach im Hintergrund und übersteht Cmd+Q. Der Wechsel Terminal -> Chat (F5) gibt den eigenen Titel ebenso als `--name` mit.
 - Panel, Notizdatei und Hooks laufen wie im Terminal (gleiche Session-ID).
 - Nicht im Chat: Hintergrund-Sessions (`--bg` und `-p` schließen sich aus), Menüs von Claude als Text, `/resume`.
 - Bericht und Testplan: `docs/chat-ansicht/bericht.md`.
@@ -245,10 +246,10 @@ Alles hängt an der Session-ID, in `~/.claude/leitstand/`:
 | `<id>.modus` | Mod | Berechtigungsmodus |
 | `<id>.zeigt` | App | Marke: ein Fenster zeigt diese Session, Statusline und Pane halten sich zurück |
 | `<id>.rueck.json` | App | Haken und Antworten aus dem Panel. Die App hängt sie als JSON an die Nachricht. Im normalen Terminal hängt sie der Mod unsichtbar an |
-| `<id>.befehl.json` | App | Slash-Befehle aus Dropdowns und Umbenennen (`/model`, `/effort`, `/rename`), der Mod führt sie aus, auch ohne offenes Fenster |
+| `<id>.befehl.json` | App | Slash-Befehle aus Dropdowns und Umbenennen (`/model`, `/effort`, `/rename`) mit Zeitstempel `zeit`. Der Mod führt sie aus, auch ohne offenes Fenster. Älter als 30 s: Der Mod löscht sie, ohne sie auszuführen. Vor jedem Fortsetzen löscht die App die Datei |
 | `<id>.befehle.json` | Mod | Alle Slash-Befehle der Session mit Beschreibung, für die Vorschläge im Eingabefeld |
 
-Die Session-Liste kommt aus `claude agents --json --all`. Neue Sessions startet die App mit `claude --bg`, beendete setzt sie mit `claude --bg --resume` fort, beide hängt sie mit `claude attach` an. Beendete Sessions liest sie aus `~/.claude/projects`.
+Die Session-Liste kommt aus `claude agents --json --all`. Neue Sessions startet die App mit `claude --bg`, beendete setzt sie mit `claude --bg --resume` fort, beide hängt sie mit `claude attach` an. Beim Fortsetzen geht der eigene Titel aus dem Verlauf (`custom-title`) als `--name` mit, sonst vergäbe Claude Code einen neuen Agent-Namen. Beendete Sessions liest sie aus `~/.claude/projects`.
 Das Eingabefeld schickt Text per Bracketed Paste und Enter an Claude Code. Slash-Befehle, `@`-Dateien und `!`-Befehle verarbeitet Claude wie getippt. Eingefügte Bilder legt die App als PNG in `/tmp/theorchestrator/bilder` ab, nicht im Claude-Ordner. Beim Start und danach täglich löscht die App dort alle Dateien, die älter als 7 Tage sind (nur in diesem Ordner). Bilder aus dem alten Ordner `~/.claude/leitstand/bilder` zieht sie beim Start um. Beim Senden wird aus „[Bild 1]“ der Dateipfad, Claude liest das Bild daraus.
 Intern heißen Paket, Umgebungsvariablen und der Datenordner noch `leitstand`, der frühere Arbeitsname.
 
