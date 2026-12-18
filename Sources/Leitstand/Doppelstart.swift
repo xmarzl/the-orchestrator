@@ -54,7 +54,7 @@ extension Fenster {
 
     // Beendete (oder von einer Waise belegte) Session in diesem Fenster fortsetzen: immer claude --bg --resume unter derselben ID,
     // dann attach. Gilt für jede Session (Chat, Terminal, Hintergrund). Sie läuft danach im Hintergrund und überlebt Cmd+Q.
-    // Kein --name: der alte Name steht im Verlauf und bleibt.
+    // Den eigenen Titel aus dem Verlauf bekommt Claude als --name (ClaudeAufruf.hintergrund), sonst vergibt es einen Agent-Namen.
     func weiterfuehren(_ id: String, cwd: String, titel name: String, zeigen: Bool = true,
                        abbruch: (() -> Void)? = nil, danach: ((String) -> Void)? = nil) {
         ohneDoppel(id, abbruch: abbruch) { [weak self] springen in

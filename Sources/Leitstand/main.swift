@@ -1277,6 +1277,7 @@ final class App: NSObject, NSApplicationDelegate {
         abfrageLaeuft = true
         let ordner = projekte.reihenfolge
         let warten = Fenster.wartenAuf
+        let chatsVorher = App.fenster.flatMap { $0.chatSessions() }
         DispatchQueue.global(qos: .utility).async {
             Rueckfrage.lebenszeichen()
             let daten = ClaudeAufruf.ausfuehren(["agents", "--json", "--all"])
@@ -1286,6 +1287,8 @@ final class App: NSObject, NSApplicationDelegate {
             let liste = SessionListe.arbeitend(Rueckfrage.wartend(AgentSession.lesen(daten)), ids: warten.union(SessionProzesse.waisen(agents: daten)))
             let ende = gueltig ? Verlauf.beendet(projekte: ordner, laufend: Set(liste.map(\.id))) : []
             let zusatz = SessionZusatz.lesen(liste + ende)
+            // Eigene Titel aus den Verläufen (nur das Neue seit dem letzten Lesen): sie gehen vor den Namen aus `claude agents`.
+            let eigene = EigenerTitel.lesen(fuer: liste + chatsVorher)
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     self.abfrageLaeuft = false
@@ -1293,7 +1296,8 @@ final class App: NSObject, NSApplicationDelegate {
                     // `claude agents` meldet zwei Prozesse auf einer ID zweimal, ein Chat kann zugleich dort stehen.
                     let chatListe = App.fenster.flatMap { $0.chatSessions() }
                     if gueltig {
-                        self.projekte.setzen(SessionListe.entdoppeln(agents: liste, beendet: ende, chats: chatListe))
+                        let roh = SessionListe.entdoppeln(agents: liste, beendet: ende, chats: chatListe)
+                        self.projekte.setzen(EigenerTitel.anwenden(roh, titel: eigene))
                         Benachrichtigung.geteilt.pruefen(self.projekte.sessions, projekte: self.projekte)
                         self.projekte.zusatzSetzen(kontext: zusatz.kontext, antwort: zusatz.antwort)
                         self.projekte.aktivZeitenLesen()   // Aktivzeit je Session für die Übersicht

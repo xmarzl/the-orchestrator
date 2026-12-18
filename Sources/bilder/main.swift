@@ -6,6 +6,7 @@ import Kern
 // Alle Daten sind erfunden: keine echten Projekte, Sessions oder Pfade.
 // Aufruf: bilder <zielordner>
 //         bilder --mitschrift <verlauf.jsonl> [<subagents-ordner>]   Parser an einem echten Verlauf prüfen, nur Zählung, keine Bilder
+//         bilder --titel <verlauf.jsonl>                                 eigenen Titel aus einem echten Verlauf lesen, mit Lesezeiten
 //         claude --doppel-schlaefer <INT,TERM|keine> …                 Testprozess des Doppelstart-Selbsttests (exec -a claude)
 //         claude --doppel-arbeiter <sekunden> <datei> …                Testwaise, endet von selbst und schreibt dann die Datei
 //         claude --doppel-chat <datei> …                               Test-Chat: liest stdin bis EOF, schreibt danach weiter, dann die Datei
@@ -42,6 +43,17 @@ if CommandLine.arguments.count > 2, CommandLine.arguments[1] == "--mitschrift" {
             print("agent \(info.id.prefix(8)): zustand=\(info.zustand.rawValue) typ=\(info.typ) modell=\(info.modell) auftrag=\(info.auftrag.count)Z log=\(info.log.count) befehle=\(info.befehle.count) meta=\(!meta.isEmpty)")
         }
     }
+    exit(0)
+}
+
+if CommandLine.arguments.count > 2, CommandLine.arguments[1] == "--titel" {
+    // Erstes Lesen (Ende der Datei), dann ohne neue Bytes (aus dem Stand): so teuer ist der Titel in der Abfrage alle 4 s.
+    let t0 = Date()
+    let erst = EigenerTitel.lesen(pfad: CommandLine.arguments[2])
+    let t1 = Date()
+    let dann = EigenerTitel.lesen(pfad: CommandLine.arguments[2])
+    let t2 = Date()
+    print("titel: \(erst ?? "-") erst=\(Int(t1.timeIntervalSince(t0) * 1000))ms dann=\(Int(t2.timeIntervalSince(t1) * 1_000_000))µs gleich=\(erst == dann)")
     exit(0)
 }
 
@@ -180,6 +192,7 @@ print("feldhoehe leer=\(h0) elf=\(h11) wieder=\(hLeer)")
 pruefe(h0 > 0 && h11 > h0 + 100 && abs(hLeer - h0) < 0.5, "Feldhöhe wächst und schrumpft")
 print("Selbsttest \(geprueft)/\(geprueft) grün")
 doppelSelbsttest()   // doppelte Sessions: Erkennung, Fortsetzen, Liste, Waisen (DoppelSelbsttest.swift)
+nameSelbsttest()     // Sessionname: eigener Titel vor Agent-Name, Fortsetzen mit --name, kein Umbenennen (NameSelbsttest.swift)
 
 let s = Sitzung(fenster: "bild", ordner: "/tmp", sessionID: "3f9c2a71-5b8e-4d2c-9a1f-7e6b0c4d2e18")
 s.modus = "bypassPermissions"

@@ -51,8 +51,10 @@ public enum ClaudeAufruf {
         // Für Tests: LEITSTAND_TESTMODELL=1 startet mit Haiku und niedrigem Effort.
         let modell = ProcessInfo.processInfo.environment["LEITSTAND_TESTMODELL"] != nil ? ["--model", "haiku", "--effort", "low"] : []
         let modus = ProcessInfo.processInfo.environment["LEITSTAND_TESTMODUS"].map { ["--permission-mode", $0] } ?? []
-        let test = modell + modus + (name.map { ["--name", $0] } ?? [])
-        let aus = String(decoding: ausfuehren(Fortsetzen.argumente(id, zusatz: test), ordner: ordner), as: UTF8.self)
+        // Fortsetzen behält den eigenen Titel: ohne --name gibt Claude Code der Hintergrund-Session einen neuen Agent-Namen
+        // aus dem ersten Prompt, `claude agents` meldet dann den. Ohne eigenen Titel bleibt es ohne --name.
+        let titel = name ?? id.flatMap { EigenerTitel.lesen(id: $0, cwd: ordner) }
+        let aus = String(decoding: ausfuehren(Fortsetzen.argumente(id, zusatz: modell + modus, name: titel), ordner: ordner), as: UTF8.self)
         nichtVertraut = aus.contains("Workspace not trusted")
         kopieGeblieben = nil
         guard let k = Fortsetzen.kurz(aus) else { return nil }
@@ -179,10 +181,7 @@ public enum Verlauf {
         let groesse = (try? h.seekToEnd()) ?? 0
         let ende = min(groesse, 262_144)
         try? h.seek(toOffset: groesse - ende)
-        let hinten = String(decoding: h.readDataToEndOfFile(), as: UTF8.self)
-        for zeile in hinten.split(separator: "\n").reversed() where zeile.contains("\"customTitle\"") {
-            if let j = try? JSONSerialization.jsonObject(with: Data(zeile.utf8)) as? [String: Any], let t = j["customTitle"] as? String, !t.isEmpty { return t }
-        }
+        if let t = EigenerTitel.letzter(h.readDataToEndOfFile()) { return t }
         try? h.seek(toOffset: 0)
         let vorne = String(decoding: h.readData(ofLength: 262_144), as: UTF8.self)
         for zeile in vorne.split(separator: "\n") where zeile.contains("\"type\":\"user\"") {
@@ -195,6 +194,86 @@ public enum Verlauf {
             return eins.count > 70 ? String(eins.prefix(70)) + "…" : eins
         }
         return nil
+    }
+}
+
+// Eigener Titel einer Session: der letzte Eintrag `custom-title` im Verlauf (--name beim Start, /rename, Umbenennen in der App).
+// Den Agent-Namen (`agent-name`) vergibt Claude Code bei `--bg` ohne --name selbst aus dem ersten Prompt, `ai-title` ebenso:
+// beide gelten nie als Sessionname. Einzige Stelle für die Regel „eigener Titel vor dem Namen aus claude agents“ (anwenden).
+public enum EigenerTitel {
+    // Je Verlaufsdatei: bis wohin gelesen (Ende der letzten vollständigen Zeile) und der Titel bis dorthin.
+    nonisolated(unsafe) static var stand: [String: (bis: UInt64, titel: String?)] = [:]
+    static let sperre = NSLock()
+    // Claude Code hängt den Titel immer wieder neu ans Ende (gemessen: höchstens 34 KB davor). Erst das letzte 1 MB lesen,
+    // danach nur, was dazugekommen ist: die Abfrage alle 4 s liest so je Session nur die neuen Zeilen.
+    static let fenster: UInt64 = 1_048_576
+
+    // Verlaufsdatei der Session. Liegt sie nicht unter dem Ordner ihrer cwd, unter allen Projektordnern suchen.
+    public static func datei(id: String, cwd: String, basis: String = "\(NSHomeDirectory())/.claude/projects") -> String? {
+        let fm = FileManager.default
+        let direkt = "\(basis)/\(Verlauf.ordnerName(cwd))/\(id).jsonl"
+        if fm.fileExists(atPath: direkt) { return direkt }
+        guard id.count == 36 else { return nil }
+        for o in (try? fm.contentsOfDirectory(atPath: basis)) ?? [] where fm.fileExists(atPath: "\(basis)/\(o)/\(id).jsonl") {
+            return "\(basis)/\(o)/\(id).jsonl"
+        }
+        return nil
+    }
+
+    public static func lesen(id: String, cwd: String, basis: String = "\(NSHomeDirectory())/.claude/projects") -> String? {
+        datei(id: id, cwd: cwd, basis: basis).flatMap { lesen(pfad: $0) }
+    }
+
+    // Nur aus einem Hintergrund-Thread aufrufen.
+    public static func lesen(pfad: String) -> String? {
+        guard let h = FileHandle(forReadingAtPath: pfad) else { return nil }
+        defer { try? h.close() }
+        guard let groesse = try? h.seekToEnd() else { return nil }
+        sperre.lock()
+        let alt = stand[pfad]
+        sperre.unlock()
+        if let alt, alt.bis == groesse { return alt.titel }
+        // Gewachsen: ab dem Ende der letzten vollständigen Zeile. Neu oder kürzer geworden: das Ende der Datei.
+        let weiter = alt.map { $0.bis < groesse } ?? false
+        let von = weiter ? alt!.bis : (groesse > fenster ? groesse - fenster : 0)
+        try? h.seek(toOffset: von)
+        let daten = h.readDataToEndOfFile()
+        // Die angefangene letzte Zeile zählt erst, wenn sie fertig ist: das nächste Lesen beginnt vor ihr.
+        let fertig = daten.lastIndex(of: 0x0A).map { daten.index(after: $0) } ?? daten.startIndex
+        let titel = letzter(daten[daten.startIndex..<fertig]) ?? (weiter ? alt?.titel : nil)
+        sperre.lock()
+        stand[pfad] = (von + UInt64(daten.distance(from: daten.startIndex, to: fertig)), titel)
+        sperre.unlock()
+        return titel
+    }
+
+    // Letzter eigener Titel in Verlaufszeilen, nil ohne Eintrag. Eine abgeschnittene erste Zeile ist kein JSON und zählt nicht.
+    public static func letzter(_ daten: Data) -> String? {
+        let marke = Data(#""customTitle""#.utf8)
+        for z in daten.split(separator: 0x0A).reversed() where z.range(of: marke) != nil {
+            guard let j = try? JSONSerialization.jsonObject(with: Data(z)) as? [String: Any], j["type"] as? String == "custom-title",
+                  let t = (j["customTitle"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty else { continue }
+            return t
+        }
+        return nil
+    }
+
+    // Eigene Titel der laufenden Sessions (Session-ID → Titel). Nur aus einem Hintergrund-Thread aufrufen.
+    public static func lesen(fuer liste: [AgentSession], basis: String = "\(NSHomeDirectory())/.claude/projects") -> [String: String] {
+        var t: [String: String] = [:]
+        for s in liste where !s.beendet && t[s.id] == nil { t[s.id] = lesen(id: s.id, cwd: s.cwd, basis: basis) }
+        return t
+    }
+
+    // Die Regel: eigener Titel aus dem Verlauf, sonst der Name aus `claude agents` (oder der Chat-Titel). Liste, Suche, Popups,
+    // Fenstertitel beim Öffnen und Fortsetzen lesen danach alle `name`. Die Kopfleiste zeigt den Namen aus der Statusline der
+    // Session, das ist derselbe eigene Titel. Beendete tragen schon den Titel aus dem Verlauf (Verlauf.titelLesen).
+    public static func anwenden(_ liste: [AgentSession], titel: [String: String]) -> [AgentSession] {
+        guard !titel.isEmpty else { return liste }
+        return liste.map { s in
+            guard !s.beendet, let t = titel[s.id] else { return s }
+            return AgentSession(id: s.id, kurz: s.kurz, name: t, cwd: s.cwd, kind: s.kind, state: s.state, startedAt: s.startedAt, eigenerTitel: true)
+        }
     }
 }
 
