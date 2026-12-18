@@ -335,11 +335,9 @@ pr.favoriten = ["team:finish", "review-pr"]
 let menue = pr.menue(fuer: pr.sessions[0], pfad: web)
 png(Menue.vorschau(menue, offen: menue.first { $0.titel == "In Gruppe hinzufügen" }?.id).padding(12), 500, 300, "menue")
 png(Menue.vorschau(menue, offen: menue.first { $0.titel == "Skills" }?.id, nachOben: true).padding(12), 500, 300, "menue-skills")
-// Reiter „Aktiv“: wartende und arbeitende Sessions aller Projekte, die zuletzt offene ist markiert.
-pr.ansicht = .aktiv
+// Reiter „Aktiv“ (aktiv.png, projekt-aktiv.png) zeichnet der Aktiv-Selbsttest mit eigenen Daten (AktivSelbsttest.swift).
+// Die zuletzt offene Session ist markiert.
 pr.markiert = pr.aktive().dropFirst().first?.id
-png(UebersichtAnsicht(pr), 1100, 300, "aktiv")
-pr.ansicht = .projekte
 pr.offen = web
 // Ungesendeter Prompt: die Session zeigt „Entwurf“.
 pr.entwuerfe = ["a4": "Tabelle nach Datum sortieren"]
@@ -1321,6 +1319,7 @@ do {
         Meldungen.breite * 2 + 40, hAuf + hZu + 40, "popups")
     print("Selbsttest Popups \(geprueft)/\(geprueft) grün")
 }
+MainActor.assumeIsolated { aktivSelbsttest() }   // Reiter Aktiv als Baum, oben und im Projekt (AktivSelbsttest.swift)
 MainActor.assumeIsolated {
     let dz = DialogZustand()
     dz.imTerminal = {}   // Terminal-Karte zeigt „Im Terminal“, im Chat fehlt der Knopf

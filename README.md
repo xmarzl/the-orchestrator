@@ -39,7 +39,8 @@ Danach fehlt nur die Anweisung für die Notizdatei: [bruecke/notizdatei-anleitun
 - Plus oben fügt einen Ordner hinzu. Plus im Projekt startet eine neue Session oder legt eine Gruppe an.
 - Der Pfad erscheint unter dem Mauszeiger.
 - Karten per Drag and Drop anordnen.
-- Reiter „Aktiv“ oben: nur die Sessions, die warten oder arbeiten, aus allen Projekten. Vor dem Namen stehen Projekt und Gruppe.
+- Reiter „Aktiv“ oben: nur die Sessions, die warten oder arbeiten, aus allen Projekten. Als Baum wie die Liste unter der Glühbirne: Projekt in der Reihenfolge der Karten, darunter lose Sessions und Ordner eingerückt, im Ordner die Sessions weiter eingerückt. Die Session zeigt nur ihren Namen.
+- Im Baum unter „Aktiv“ klappen Projekt und Ordner per Klick auf und zu. Die Zahlen wartend und arbeitend stehen am Reiter, auch zugeklappt. Wartende stehen zuerst. Der Klappzustand bleibt, solange die App läuft, getrennt von den Popups oben rechts. Pfeiltasten und Shift+Klick überspringen zugeklappte Sessions.
 - Orange Zahl = Sessions warten auf Antwort, grüne Zahl = Sessions arbeiten, grau = alle.
 - Im Projekt stehen die Sessions untereinander: wartet auf dich, arbeitet, fertig.
 - Neue Sessions starten als Hintergrund-Session: Sie überleben einen Neustart der App.
@@ -48,7 +49,7 @@ Danach fehlt nur die Anweisung für die Notizdatei: [bruecke/notizdatei-anleitun
 - Beendete Sessions der letzten 7 Tage stehen zugeklappt darunter, ein Klick setzt sie fort.
 - Sessions anpinnen, in eigene Gruppen sortieren, Gruppen einklappen, neue Session direkt in einer Gruppe starten.
 - Gruppen per Drag and Drop anordnen. Ein Zug ohne Ablegen ändert nichts.
-- Reiter „Aktiv“ im Projekt zeigt nur die wartenden und arbeitenden Sessions des Projekts, mit der Gruppe vor dem Namen.
+- Reiter „Aktiv“ im Projekt zeigt nur die wartenden und arbeitenden Sessions des Projekts: oben die ohne Ordner, darunter je Ordner ein aufklappbarer Reiter mit seinen Sessions. Die Session zeigt nur ihren Namen.
 - Aktivzeit: Die App zählt selbst, wie lange du in einer Session aktiv warst. Sie zählt nur bei vorderem Fenster und Eingaben (Tippen, Klicken, Scrollen) in den letzten 60 Sekunden. Die Zeit steht unten rechts („Aktiv“), in jeder Sessionzeile und als Summe rechts am Ordner.
 - Ordner lassen sich anpinnen (Rechtsklick auf den Ordner). Angepinnte Ordner stehen oben. Leere Ordner rutschen ans Ende der Liste, alphabetisch, außer sie sind angepinnt (Einstellung „Leere Ordner nach unten“, Standard an).
 - Einstellung „Wartende nach oben“ (Standard aus): Ordner und lose Sessions, in denen etwas auf deine Eingabe wartet, rutschen nach oben, sofern nicht angepinnt.
@@ -56,7 +57,7 @@ Danach fehlt nur die Anweisung für die Notizdatei: [bruecke/notizdatei-anleitun
 - Einstellung „Benachrichtigungen“ (Standard an): macOS meldet sich, wenn eine Session auf dich wartet oder fertig ist. Ein Klick auf die Meldung öffnet die Session.
 - Neue Session: Das Plus fragt zuerst nach dem Namen. Esc, Klick auf das X oder ein Klick woanders brechen ab, dann entsteht keine Session. Der Name wird beim Start mitgegeben, es gibt kein Umbenennen danach.
 - Einstellungen der App: Neben jedem Titel steht ein Fragezeichen, der Tooltip erklärt die Wirkung.
-- Schutz vor Datenverlust: „Entfernen“ und „Beenden“ in Sammelauswahl lassen arbeitende und wartende Sessions aus, dafür gibt es „Auch arbeitende beenden“. Die Auswahl gilt nur im offenen Projekt. Ungesendete Entwürfe samt Bildern überstehen Cmd+Q. Das Einstellungsmenü schreibt `settings.json` nur, wenn sie lesbar ist, mit Sicherung in `~/.claude/backups`. Im Projekt zeigt Aktiv „Ordner - Name“, Resume den vollen Namen „Projekt - Ordner - Name“.
+- Schutz vor Datenverlust: „Entfernen“ und „Beenden“ in Sammelauswahl lassen arbeitende und wartende Sessions aus, dafür gibt es „Auch arbeitende beenden“. Die Auswahl gilt nur im offenen Projekt. Ungesendete Entwürfe samt Bildern überstehen Cmd+Q. Das Einstellungsmenü schreibt `settings.json` nur, wenn sie lesbar ist, mit Sicherung in `~/.claude/backups`. Im Projekt zeigt Resume den vollen Namen „Projekt - Ordner - Name“.
 - Eine Session ist für dich abgeschlossen, wenn du sie aus der Liste wirfst. Claudes Zustand „fertig“ heißt deshalb „offen“. Rechts neben der Glühbirne steht ein eigener Bereich mit Pause-Symbol und der Zahl aller Sessions, die noch offen sind (nicht ausgeblendet, nicht arbeitend, nicht wartend). Ein Klick zeigt die Liste „Projekt - Name“.
 - Wischen nach rechts im Projekt öffnet nur eine markierte Session. Ist keine markiert, passiert nichts. Eine Markierung aus einem anderen Projekt gilt nicht.
 - Mehrere Befehle in einer Zeile („/ksms:finish /ksms:kimai 5 min“) gehen als getrennte Nachrichten hintereinander, wenn jeder Befehl bekannt ist.
@@ -71,7 +72,7 @@ Danach fehlt nur die Anweisung für die Notizdatei: [bruecke/notizdatei-anleitun
   - Der Ordner steht im Namen: eine fortgesetzte Session liegt sofort wieder in ihrem Ordner.
   - Alte Namen ohne Schema: Resume und Aktiv zeigen sie umgerechnet. Laufende Sessions ohne eigenen Titel bekommen das Schema einmal (Ordner aus dem alten Namensanfang oder der bisherigen Gruppe, sonst `_`).
   - Der eigene Titel (`--name`, `/rename`, Umbenennen in der App) geht vor dem Namen aus `claude agents`. Eine Session mit eigenem Titel benennt die App nie automatisch um.
-  - Im Projekt zeigt die Liste nur den Namen. Aktiv und Resume zeigen den ganzen Namen.
+  - Im Projekt und unter „Aktiv“ zeigt die Liste nur den Namen, Projekt und Ordner stehen als Reiter darüber. Resume zeigt den ganzen Namen.
 - Reiter „Resume“ im Projekt zeigt die Verläufe des Projektordners wie `claude --resume`, die der Projektreiter nicht führt (ausgeblendete und aus Claudes Liste entfernte). Was im Projektreiter oder unter „Aktiv“ steht, fehlt in Resume.
   - Neueste zuerst, auch ausgeblendete und aus der Liste entfernte.
   - Ein Klick setzt die Session fort und blendet sie wieder ein.
@@ -93,8 +94,9 @@ Danach fehlt nur die Anweisung für die Notizdatei: [bruecke/notizdatei-anleitun
 - Umbenennen wirkt in Claude Code selbst: laufende Sessions über `/rename`, beendete über einen Namenseintrag im Verlauf. Holt die Session das `/rename` nicht binnen 30 s ab, verfällt es.
 
 ![Projekt-Übersicht](docs/bilder/karten.png)
-![Reiter Aktiv mit markierter Session](docs/bilder/aktiv.png)
+![Reiter Aktiv: Projekte und Ordner als Baum, eine Session markiert](docs/bilder/aktiv.png)
 ![Projekt mit Gruppe und angepinnter Session](docs/bilder/projekt.png)
+![Reiter Aktiv im Projekt: lose Session, zwei Ordner, einer zugeklappt](docs/bilder/projekt-aktiv.png)
 ![Neue Session in einer Gruppe benennen](docs/bilder/neue-session.png)
 ![Reiter Resume](docs/bilder/resume.png)
 ![Zwei Sessions gewählt](docs/bilder/auswahl.png)
