@@ -333,6 +333,12 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
         // So bleibt Kopieren aus dem Terminal möglich, und Claudes eigene Eingabezeile bekommt nie Tasten.
         tastenWaechter = NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { [weak self] e in
             MainActor.assumeIsolated {
+                // Chat-Ansicht: Tippen nach dem Markieren in der Liste geht ins Eingabefeld des Chats, Cmd-Kürzel (Kopieren) bleiben in der Liste.
+                if let s = self, e.window === s.fenster, s.inSession, !s.suche.offen, !s.einstellungen.offen, let c = s.chat,
+                   (s.fenster.firstResponder as? ListenText)?.isDescendant(of: s.chatHalter) == true, Fenster.istZeichen(e) {
+                    c.eingabe.tasteWeiter(e)
+                    return nil
+                }
                 guard let s = self, e.window === s.fenster, s.inSession, !s.suche.offen, !s.einstellungen.offen, let t = s.terminal else { return e }
                 // Kurz nach einem automatischen Sprung aufs Terminal (Dialog erschien): Tasten vom Tippen verwerfen,
                 // sonst bestätigt ein Enter die Freigabe. Cmd-Kürzel (Kopieren) und Klicks auf die Karte bleiben möglich.

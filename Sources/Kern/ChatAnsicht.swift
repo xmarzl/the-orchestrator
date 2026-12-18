@@ -1,8 +1,8 @@
 import SwiftUI
 
 // Chat-Ansicht einer Session: Liste aus ChatModell, Berechtigungskarte, eigenes Eingabefeld.
-// Plan: docs/chat-ansicht/plan.md, P3. Bausteine aus Tabs.swift (FolgeListe, ChatZeile, MarkdownAnsicht,
-// BefehlZeile, ArbeitetZeile), Eingabe.swift (EingabeAnsicht) und Dialog.swift (DialogKarte).
+// Plan: docs/chat-ansicht/plan.md, P3. Die Liste ist dieselbe Textfläche wie im Reiter Chat (TextListe.swift, ListenInhalt.swift),
+// dazu Eingabe.swift (EingabeAnsicht) und Dialog.swift (DialogKarte).
 // Der Typname ChatAnsicht ist in Tabs.swift vergeben.
 // Den Zustand der Liste (aufgeklappt, unten) hält die Ansicht selbst: einmal anlegen, etwa als rootView einer NSHostingView.
 
@@ -15,10 +15,7 @@ public struct ChatSitzungAnsicht: View {
     public var body: some View {
         VStack(spacing: 0) {
             kopfzeile
-            FolgeListe(schluessel: "chat-sitzung", anzahl: anzahl, abstand: 14, z: z) {
-                ForEach(modell.eintraege) { e in ChatEintragZeile(e: e, z: z, spulen: modell.kannZurueckspulen(e) ? { modell.zurueckspulen(zu: $0) } : nil) }
-                if modell.arbeitet { ArbeitetZeile(text: nil) }
-            }
+            ChatSitzungListe(modell: modell, z: z)
             DialogKarte(modell.dialog).fixedSize(horizontal: false, vertical: true)
             HStack(alignment: .bottom, spacing: 0) {
                 EingabeAnsicht(modell.eingabe)
@@ -87,120 +84,147 @@ public struct ChatSitzungAnsicht: View {
             .onTapGesture { modell.neuStarten() }
             .padding(.trailing, 12).padding(.bottom, 18)
     }
-
-    // Ändert sich bei jedem neuen Eintrag, Ergebnis oder Text am letzten Eintrag: die Liste folgt dann nach unten.
-    var anzahl: Int {
-        func zaehlen(_ l: [ChatModell.Eintrag]) -> Int {
-            l.reduce(0) { $0 + 1 + ($1.befehl?.ergebnis == nil ? 0 : 1) + zaehlen($1.kinder) }
-        }
-        return zaehlen(modell.eintraege) * 2 + (modell.arbeitet ? 1 : 0) + (modell.eintraege.last?.text.count ?? 0)
-    }
 }
 
-// Ein Eintrag der Liste. Kinder eines Subagenten zeigt er rekursiv in der aufgeklappten Karte.
-struct ChatEintragZeile: View {
-    let e: ChatModell.Eintrag
+// Liste der Chat-Ansicht als Textfläche: Markieren über Einträge hinweg, Klick klappt auf, spult zurück, kopiert.
+struct ChatSitzungListe: View {
+    @ObservedObject var modell: ChatModell
     @ObservedObject var z: AnsichtZustand
-    var spulen: ((Int) -> Void)? = nil   // nil = kein Zurückspulen für diesen Eintrag
-
-    var schluessel: String { "chat-sitzung/\(e.id)" }
-    var offen: Bool { z.offen.contains(schluessel) }
-    func umschalten() { if offen { z.offen.remove(schluessel) } else { z.offen.insert(schluessel) } }
 
     var body: some View {
+        var texte: [String: String] = [:]
+        var stuecke = modell.eintraege.map { e in ChatSitzungListe.stueck(e, modell: modell, z: z, texte: &texte) }
+        if modell.arbeitet { stuecke.append(ListenStueck(id: "arbeitet", stand: 0) { ListenBau.arbeitet(text: nil, status: nil, nach: 14) }) }
+        return TextListe(stuecke: stuecke, aktion: { [modell, z, texte] a in
+            ListenAktion.ausfuehren(a, z: z, texte: texte) { w in
+                if w.hasPrefix("spulen:"), let id = Int(w.dropFirst(7)) { modell.zurueckspulen(zu: id) }
+            }
+        })
+    }
+
+    static func stueck(_ e: ChatModell.Eintrag, modell: ChatModell, z: AnsichtZustand, texte: inout [String: String]) -> ListenStueck {
+        let spulen = modell.kannZurueckspulen(e)
+        var h = Hasher()
+        stand(e, z, &h)
+        h.combine(spulen)
+        sammeln(e, &texte)
+        return ListenStueck(id: "m\(e.id)", stand: h.finalize()) { bauen(e, z: z, spulen: spulen, aussen: [], nach: 14) }
+    }
+
+    static func schluessel(_ e: ChatModell.Eintrag) -> String { "chat-sitzung/\(e.id)" }
+
+    // Alles, was die Darstellung des Eintrags (mit Kindern) ändert.
+    static func stand(_ e: ChatModell.Eintrag, _ z: AnsichtZustand, _ h: inout Hasher) {
+        h.combine(e.text)
+        h.combine(e.detail)
+        h.combine(e.wartet)
+        h.combine(e.zwischen)
+        h.combine(e.befehl?.ergebnis)
+        h.combine(e.befehl?.fehler)
+        h.combine(e.befehl?.titel)
+        h.combine(e.agentTyp)
+        h.combine(e.agentStatus)
+        h.combine(z.offen.contains(schluessel(e)))
+        h.combine(z.offen.contains("zwm\(e.id)"))
+        h.combine(z.offen.contains("pjm\(e.id)"))
+        h.combine(z.kopiertID == "m\(e.id)")
+        h.combine(e.kinder.count)
+        for k in e.kinder { stand(k, z, &h) }
+    }
+
+    static func sammeln(_ e: ChatModell.Eintrag, _ texte: inout [String: String]) {
+        if e.art == .claude { texte["m\(e.id)"] = e.text }
+        for k in e.kinder { sammeln(k, &texte) }
+    }
+
+    static func bauen(_ e: ChatModell.Eintrag, z: AnsichtZustand, spulen: Bool, aussen: [NSTextBlock], nach: CGFloat) -> NSAttributedString {
+        let id = "m\(e.id)"
+        let offen = z.offen.contains(schluessel(e))
         switch e.art {
         case .nutzer:
-            VStack(alignment: .trailing, spacing: 2) {
-                ChatZeile(e: ChatEintrag(id: e.id, vonNutzer: true, text: e.text, zeit: nil), z: z)
-                if e.wartet {
-                    Text("wartet").font(.system(size: 10, weight: .semibold)).foregroundColor(Farbe.leise)
-                }
-                if let spulen {
-                    HStack(spacing: 4) {
-                        Image(systemName: "arrow.uturn.backward").font(.system(size: 9, weight: .bold))
-                        Text("Zurückspulen").font(.system(size: 10, weight: .semibold))
-                    }
-                    .foregroundColor(Farbe.leise)
-                    .contentShape(Rectangle())
-                    .onTapGesture { spulen(e.id) }
-                    .help("Gespräch auf den Stand vor dieser Nachricht setzen, der Text steht wieder im Eingabefeld")
-                }
+            var zusatz: [NSMutableAttributedString] = []
+            if e.wartet { zusatz.append(Bau.t("wartet", LF.sys(10, .semibold), LF.leise)) }
+            if spulen {
+                let f = LF.sys(10, .semibold)
+                let r = Bau.anhang(Bau.symbol("arrow.uturn.backward", 9, .bold, LF.leise), mitte: f)
+                r.append(Bau.luecke(4, f, kopie: ""))
+                let t = Bau.t("Zurückspulen", f, LF.leise)
+                t.addAttribute(.listenErsatz, value: Ersatz(""), range: NSRange(location: 0, length: t.length))
+                r.append(t)
+                r.addAttribute(.toolTip, value: "Gespräch auf den Stand vor dieser Nachricht setzen, der Text steht wieder im Eingabefeld", range: NSRange(location: 0, length: r.length))
+                zusatz.append(Bau.aktion(r, "spulen:\(e.id)"))
             }
-            .frame(maxWidth: .infinity, alignment: .trailing)
+            return ListenBau.nutzer(text: e.text, zeit: nil, pj: "pj" + id, pjOffen: z.offen.contains("pj" + id), zusatz: zusatz, aussen: aussen, nach: nach)
         case .claude:
-            ChatZeile(e: ChatEintrag(id: e.id, vonNutzer: false, text: e.text, zeit: nil, zwischen: e.zwischen), z: z)
+            return ListenBau.claude(text: e.text, zeit: nil, zwischen: e.zwischen, schluessel: "zw" + id, offen: z.offen.contains("zw" + id),
+                                    kopieren: id, kopiert: z.kopiertID == id, aussen: aussen, nach: nach)
         case .tool:
-            if let b = e.befehl {
-                if b.werkzeug == "Agent" || b.werkzeug == "Task" || !e.kinder.isEmpty {
-                    agentKarte(b)
-                } else {
-                    BefehlZeile(e: b, offen: offen, umschalten: umschalten)
-                }
-            }
+            guard let b = e.befehl else { return NSAttributedString() }
+            if b.werkzeug == "Agent" || b.werkzeug == "Task" || !e.kinder.isEmpty { return agentKarte(e, b, z: z, offen: offen, aussen: aussen, nach: nach) }
+            return ListenBau.befehl(b, schluessel: schluessel(e), offen: offen, aussen: aussen, nach: nach)
         case .hinweis:
-            Text(e.text)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundColor(Farbe.leise)
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
+            return Bau.absaetze(Bau.t(e.text, LF.sys(12, .medium), LF.leise), Bau.stil(aussen), nach: nach)
         case .hook:
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Image(systemName: "bolt").font(.system(size: 9, weight: .bold))
-                Text(e.detail.isEmpty ? e.text : "\(e.text): \(e.detail)")
-                    .font(.system(size: 11, design: .monospaced))
-                    .lineLimit(offen ? nil : 1).truncationMode(.tail)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
-            }
-            .foregroundColor(Farbe.leise)
-            .contentShape(Rectangle())
-            .onTapGesture(perform: umschalten)
+            let f = LF.mono(11)
+            let z = Bau.anhang(Bau.symbol("bolt", 9, .bold, LF.leise), mitte: f)
+            z.append(Bau.luecke(6, f, kopie: ""))
+            z.append(Bau.t(e.detail.isEmpty ? e.text : "\(e.text): \(e.detail)", f, LF.leise))
+            return Bau.absaetze(Bau.aktion(z, "umschalten:" + schluessel(e)), Bau.stil(aussen, folge: 15, umbruch: offen ? .byWordWrapping : .byTruncatingTail), nach: nach)
         }
     }
 
-    // Subagent: zugeklappte Karte wie AgentKarte. Aufgeklappt folgen seine Zeilen und das Ergebnis.
-    func agentKarte(_ b: BefehlEintrag) -> some View {
+    // Subagent: Karte wie AgentKarte. Aufgeklappt folgen seine Zeilen und das Ergebnis in der Karte.
+    static func agentKarte(_ e: ChatModell.Eintrag, _ b: BefehlEintrag, z: AnsichtZustand, offen: Bool, aussen: [NSTextBlock], nach: CGFloat) -> NSAttributedString {
         let laeuft = b.ergebnis == nil
         let befehle = e.kinder.filter { $0.art == .tool }.count
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 11) {
-                Circle().fill(laeuft ? Status.arbeitet : (b.fehler ? Farbe.warn : Status.ruhig)).frame(width: 10, height: 10)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(b.titel).font(.system(size: 13, weight: .semibold)).lineLimit(1).truncationMode(.tail)
-                    HStack(spacing: 7) {
-                        if let s = e.agentStatus, !s.isEmpty {
-                            Text(s).font(.system(size: 11, weight: .semibold)).foregroundColor(laeuft ? Status.arbeitet : Farbe.leise)
-                        }
-                        let typ = e.agentTyp ?? b.beschreibung
-                        if !typ.isEmpty {
-                            Text(typ).font(.system(size: 11, weight: .medium))
-                                .padding(.horizontal, 6).padding(.vertical, 1)
-                                .background(Farbe.flaeche)
-                                .clipShape(RoundedRectangle(cornerRadius: 5))
-                        }
-                    }
-                }
-                Spacer(minLength: 8)
-                Text(befehle == 1 ? "1 Befehl" : "\(befehle) Befehle").font(.system(size: 11, weight: .semibold))
-                Image(systemName: offen ? "chevron.up" : "chevron.down").font(.system(size: 11, weight: .bold)).foregroundColor(Farbe.leise)
+        let anzahl = Bau.t(befehle == 1 ? "1 Befehl" : "\(befehle) Befehle", LF.sys(11, .semibold))
+        let ab = Bau.breite(anzahl)
+        let karte = Kasten(innen: (33, 12, 10, 10), aussen: (0, 0, 0, nach))
+        let kopfRechts = 14 + 11 + ab + 8   // Platz für Anzahl und Pfeil: nur die Kopfzeilen, die Zeilen darunter gehen bis zum Rand
+        karte.fuellung = LF.karte
+        karte.rand = b.fehler ? LF.warn.withAlphaComponent(0.55) : LF.linie
+        karte.radius = 10
+        let punkt = Bau.kreis(10, laeuft ? LF.arbeitet : (b.fehler ? LF.warn : LF.ruhig))
+        karte.dekos = [
+            Deko(seite: .links, x: 12, y: 22, groesse: NSSize(width: 10, height: 10), bild: punkt),
+            Deko(seite: .rechts, x: 12, y: 18, groesse: NSSize(width: 14, height: 18), bild: Bau.symbol(offen ? "chevron.up" : "chevron.down", 11, .bold, LF.leise, kasten: NSSize(width: 14, height: 18)),
+                 aktion: "umschalten:" + schluessel(e)),
+            Deko(seite: .rechts, x: 12 + 14 + 11, y: 20, groesse: NSSize(width: ab + 1, height: 16), text: anzahl),
+        ]
+        let bl = aussen + [karte]
+        let aus = NSMutableAttributedString()
+        let titel = Bau.aktion(Bau.t(b.titel, LF.sys(13, .semibold)), "umschalten:" + schluessel(e))
+        let typ = e.agentTyp ?? b.beschreibung
+        let status = e.agentStatus ?? ""
+        let zweite = !typ.isEmpty || !status.isEmpty
+        if !zweite { karte.dekos = karte.dekos.map { var d = $0; d.y -= 10; return d } }
+        aus.append(Bau.absaetze(titel, Bau.stil(bl, rechts: kopfRechts, umbruch: .byTruncatingTail), nach: zweite ? 4 : 0))
+        if zweite {
+            let f = LF.sys(11, .semibold)
+            let z = Bau.t(status, f, laeuft ? LF.arbeitet : LF.leise)
+            if !typ.isEmpty {
+                if !status.isEmpty { z.append(Bau.luecke(13, f)) }
+                let p = Bau.t(typ, LF.sys(11, .medium))
+                p.addAttribute(.listenPille, value: Pille(LF.flaeche, dx: 6, dy: 1, radius: 5), range: NSRange(location: 0, length: p.length))
+                z.append(p)
             }
-            .contentShape(Rectangle())
-            .onTapGesture(perform: umschalten)
-            if offen {
-                VStack(alignment: .leading, spacing: 10) {
-                    ForEach(e.kinder) { ChatEintragZeile(e: $0, z: z) }
-                    if let r = b.ergebnis, !r.isEmpty {
-                        MarkdownAnsicht(r, groesse: 12)
-                            .padding(.leading, 8)
-                            .overlay(Rectangle().fill(b.fehler ? Farbe.warn : Farbe.linie).frame(width: 2), alignment: .leading)
-                    }
-                }
-                .padding(.leading, 21)
+            aus.append(Bau.absaetze(z, Bau.stil(bl, links: status.isEmpty ? 6 : 0, rechts: kopfRechts)))
+        }
+        if offen {
+            ListenMarkdown.abstandNach(aus, 10)
+            let kinder = Kasten(innen: (21, 0, 0, 0))
+            let innen = bl + [kinder]
+            let ergebnis = b.ergebnis.flatMap { $0.isEmpty ? nil : $0 }
+            for (i, k) in e.kinder.enumerated() {
+                aus.append(bauen(k, z: z, spulen: false, aussen: innen, nach: i == e.kinder.count - 1 && ergebnis == nil ? 0 : 10))
+            }
+            if let r = ergebnis {
+                let strich = Kasten(innen: (8, 0, 0, 0))
+                strich.streifen = b.fehler ? LF.warn : LF.linie
+                strich.streifenBreite = 2
+                aus.append(ListenMarkdown.bauen(r, g: 12, aussen: innen + [strich], nach: 0))
             }
         }
-        .padding(.horizontal, 12).padding(.vertical, 10)
-        .background(Farbe.karte)
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(b.fehler ? Farbe.warn.opacity(0.55) : Farbe.linie))
-        .clipShape(RoundedRectangle(cornerRadius: 10))
+        return aus
     }
 }

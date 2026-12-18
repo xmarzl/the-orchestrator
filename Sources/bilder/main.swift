@@ -1391,3 +1391,4 @@ do {
     print("Selbsttest Einstellungen \(geprueft)/\(geprueft) grün")
 }
 MainActor.assumeIsolated { chatSelbsttest(ziel) }
+MainActor.assumeIsolated { markierSelbsttest(ziel) }

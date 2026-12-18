@@ -21,7 +21,7 @@ public enum Reiter: String, CaseIterable {
 // Zustand der Listen, der ein Neuzeichnen überdauert (ohne @State, das braucht Makros).
 public final class AnsichtZustand: ObservableObject {
     @Published var offen: Set<String> = []     // aufgeklappte Befehle
-    @Published var kopiert: Int? = nil
+    @Published var kopiertID: String? = nil     // ID der eben kopierten Antwort: Haken statt Kopier-Symbol
     @Published var agentTeil: Reiter = .log    // Detail eines Subagenten: Log oder Befehle
     @Published var auftragOffen = false
     @Published var grossBild: String? = nil   // Bild in groß über dem Chat
@@ -136,8 +136,8 @@ public struct ReiterInhalt: View {
         Group {
             switch r.aktiv {
             case .chat: ChatAnsicht(m: m, z: r.ansicht)
-            case .log: LogListe(schluessel: "log", eintraege: m.log, z: r.ansicht)
-            case .befehle: BefehlListe(schluessel: "befehle", eintraege: m.befehle, z: r.ansicht)
+            case .log: LogText(eintraege: m.log, z: r.ansicht)
+            case .befehle: BefehlText(schluessel: "befehle", eintraege: m.befehle, z: r.ansicht)
             case .agents: AgentsAnsicht(m: m, z: r.ansicht)
             case .terminal: Color.white
             }
@@ -227,6 +227,7 @@ enum Uhr {
 
 // MARK: - Chat
 
+// Chat als durchgehende Textfläche (TextListe.swift, ListenInhalt.swift): Markieren über Nachrichten hinweg.
 struct ChatAnsicht: View {
     @ObservedObject var m: Mitschrift
     @ObservedObject var z: AnsichtZustand
@@ -237,32 +238,12 @@ struct ChatAnsicht: View {
     var arbeitet: Bool { !m.beendet && (m.laeuft || m.terminalStatus != nil || !wartende.isEmpty) }
 
     var body: some View {
-        FolgeListe(schluessel: "chat", anzahl: (m.chat.count + wartende.count) * 2 + (arbeitet ? 1 : 0), abstand: 16, z: z) {
-            if m.abMitte {
-                HStack(spacing: 6) {
-                    Image(systemName: "arrow.up.circle").font(.system(size: 12, weight: .semibold))
-                    Text(m.laedtAeltere ? "lädt …" : "Ältere Nachrichten laden").font(.system(size: 12, weight: .semibold))
-                }
-                .foregroundColor(Farbe.leise)
-                .padding(.vertical, 4)
-                .contentShape(Rectangle())
-                .onTapGesture { m.aeltereLaden() }
-                // Ganz oben angekommen: automatisch weiter zurück, aber nur wenn du hochgescrollt hast.
-                // Direkt nach dem Öffnen (Liste steht noch unten) lädt nichts nach, sonst springt die Ansicht in die Mitte.
-                .onAppear { DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { if z.unten["chat"] == false { m.aeltereLaden() } } }
-            }
-            ForEach(m.chat) { e in ChatZeile(e: e, z: z) }
-            ForEach(wartende) { p in
-                VStack(alignment: .trailing, spacing: 2) {
-                    ChatZeile(e: ChatEintrag(id: p.id, vonNutzer: true, text: p.text, zeit: p.zeit), z: z)
-                    Text("wartet auf Claude").font(.system(size: 10, weight: .semibold)).foregroundColor(Farbe.leise)
-                }
-                .frame(maxWidth: .infinity, alignment: .trailing)
-            }
-            if arbeitet { ArbeitetZeile(text: m.zwischen ?? (m.terminalStatus == nil && !wartende.isEmpty ? "wartet auf Claude" : nil), status: m.terminalStatus) }
-        }
-        .overlay { grossAnsicht }
-        .onChange(of: m.sitzungID) { _ in z.offen = z.offen.filter { !$0.hasPrefix("zw") && !$0.hasPrefix("pj") } }   // ID-Nummern gelten je Session
+        let (stuecke, texte) = ReiterListen.chat(m, z, wartende: wartende, arbeitet: arbeitet)
+        // Ganz oben angekommen (nach eigenem Hochscrollen): automatisch weiter zurück.
+        TextListe(stuecke: stuecke, aktion: { [m, z] a in ListenAktion.ausfuehren(a, z: z, texte: texte, aeltere: { m.aeltereLaden() }) },
+                  obenErreicht: { [m] in m.aeltereLaden() })
+            .overlay { grossAnsicht }
+            .onChange(of: m.sitzungID) { _ in z.offen = z.offen.filter { !$0.hasPrefix("zw") && !$0.hasPrefix("pj") } }   // Aufgeklapptes gilt je Session
     }
 
     // Klick auf eine Vorschau: das Bild groß über dem Chat, Klick schließt.
@@ -279,155 +260,6 @@ struct ChatAnsicht: View {
                     .padding(14)
                     .contentShape(Rectangle())
                     .onTapGesture { z.grossBild = nil }
-            }
-        }
-    }
-}
-
-// Kleine Vorschau eines Bildes in einer Nachricht. Klick zeigt es groß.
-struct BildVorschau: View {
-    let pfad: String
-    @ObservedObject var z: AnsichtZustand
-    var body: some View {
-        if let b = BildCache.vorschau(pfad) {
-            Image(nsImage: b).resizable().scaledToFit()
-                .frame(maxHeight: 84)
-                .clipShape(RoundedRectangle(cornerRadius: 8))
-                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Farbe.linie))
-                .contentShape(Rectangle())
-                .onTapGesture { z.grossBild = pfad }
-                .help("Groß anzeigen")
-        }
-    }
-}
-
-struct ChatZeile: View {
-    let e: ChatEintrag
-    @ObservedObject var z: AnsichtZustand
-    var kopiert: Bool { z.kopiert == e.id }
-    var schluessel: String { "zw\(e.id)" }
-
-    var body: some View {
-        if e.vonNutzer {
-            let teile = PanelAnhang.trennen(e.text)
-            let bilder = BildPfade.gefunden(teile.text).filter { FileManager.default.fileExists(atPath: $0) }
-            let text = bilder.isEmpty ? teile.text : BildPfade.ohne(bilder, in: teile.text)
-            HStack {
-                Spacer(minLength: 90)
-                VStack(alignment: .trailing, spacing: 3) {
-                    if !text.isEmpty || (teile.json == nil && bilder.isEmpty) {
-                        Text(text)
-                            .font(.system(size: 13))
-                            .textSelection(.enabled)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .padding(.horizontal, 12).padding(.vertical, 8)
-                            .background(Farbe.hex(0xE6ECF8))
-                            .clipShape(RoundedRectangle(cornerRadius: 12))
-                    }
-                    if !bilder.isEmpty {
-                        HStack(spacing: 6) { ForEach(bilder, id: \.self) { BildVorschau(pfad: $0, z: z) } }
-                    }
-                    if let json = teile.json { panelJSON(json) }
-                    Text(Uhr.text(e.zeit)).font(.system(size: 10, design: .monospaced)).foregroundColor(Farbe.leise)
-                }
-            }
-        } else if e.zwischen && !z.offen.contains(schluessel) {
-            // Zwischennachricht mitten in der Runde: eine Zeile, Klick klappt auf.
-            HStack(spacing: 6) {
-                Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold))
-                Text((e.text.split(separator: "\n").first.map(String.init) ?? "").replacingOccurrences(of: "**", with: "").replacingOccurrences(of: "`", with: "").trimmingCharacters(in: CharacterSet(charactersIn: "# "))).font(.system(size: 12)).lineLimit(1).truncationMode(.tail)
-            }
-            .foregroundColor(Farbe.leise)
-            .padding(.trailing, 40)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
-            .onTapGesture { z.offen.insert(schluessel) }
-        } else {
-            VStack(alignment: .leading, spacing: 5) {
-                if e.zwischen {
-                    HStack(spacing: 6) {
-                        Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold))
-                        Text("Zwischennachricht").font(.system(size: 11, weight: .semibold))
-                    }
-                    .foregroundColor(Farbe.leise)
-                    .contentShape(Rectangle())
-                    .onTapGesture { z.offen.remove(schluessel) }
-                }
-                MarkdownAnsicht(e.text)
-                HStack(spacing: 8) {
-                    Text(Uhr.text(e.zeit)).font(.system(size: 10, design: .monospaced))
-                    Image(systemName: kopiert ? "checkmark" : "doc.on.doc")
-                        .font(.system(size: 10, weight: .semibold))
-                        .frame(width: 18, height: 16)
-                        .contentShape(Rectangle())
-                        .onTapGesture(perform: kopieren)
-                        .help("Kopieren")
-                }
-                .foregroundColor(Farbe.leise)
-            }
-            .padding(.trailing, 40)
-        }
-    }
-
-    // Panel-Rückmeldungen als JSON: standardmäßig eine Zeile, Klick klappt auf.
-    @ViewBuilder func panelJSON(_ json: String) -> some View {
-        let k = "pj\(e.id)"
-        let n = PanelAnhang.anzahl(json)
-        let offen = z.offen.contains(k)
-        VStack(alignment: .trailing, spacing: 4) {
-            HStack(spacing: 6) {
-                Image(systemName: offen ? "chevron.down" : "chevron.right").font(.system(size: 9, weight: .bold))
-                Text(n > 0 ? "Rückmeldungen aus dem Panel (\(n))" : "Rückmeldungen aus dem Panel").font(.system(size: 11, weight: .semibold))
-            }
-            .foregroundColor(Farbe.leise)
-            .contentShape(Rectangle())
-            .onTapGesture { if offen { z.offen.remove(k) } else { z.offen.insert(k) } }
-            if offen {
-                Text(json)
-                    .font(.system(size: 11.5, design: .monospaced))
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 10).padding(.vertical, 8)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Farbe.flaeche)
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
-            }
-        }
-    }
-
-    func kopieren() {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(e.text, forType: .string)
-        z.kopiert = e.id
-        let id = e.id
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [z] in if z.kopiert == id { z.kopiert = nil } }
-    }
-}
-
-// Runde läuft: grüner Punkt, dazu die Arbeitszeile des Terminals (Status) und der Text, den Claude zuletzt geschrieben hat.
-struct ArbeitetZeile: View {
-    let text: String?
-    var status: String? = nil
-    var body: some View {
-        if let st = status {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Circle().fill(Status.arbeitet).frame(width: 8, height: 8)
-                    Text("arbeitet").font(.system(size: 12, weight: .semibold)).foregroundColor(Status.arbeitet)
-                    Text(st).font(.system(size: 12)).foregroundColor(Farbe.leise).lineLimit(1).truncationMode(.tail)
-                }
-                if let t = text {
-                    // Der laufende Text bleibt lesbar, auch während ein langer Befehl läuft.
-                    Text(t).font(.system(size: 12)).foregroundColor(Farbe.leise).lineLimit(12).truncationMode(.tail).padding(.leading, 16)
-                }
-            }
-        } else {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Circle().fill(Status.arbeitet).frame(width: 8, height: 8)
-                Text("arbeitet").font(.system(size: 12, weight: .semibold)).foregroundColor(Status.arbeitet)
-                if let t = text {
-                    Text(t).font(.system(size: 12)).foregroundColor(Farbe.leise).lineLimit(12).truncationMode(.tail)
-                }
             }
         }
     }
