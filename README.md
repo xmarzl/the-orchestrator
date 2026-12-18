@@ -37,6 +37,7 @@ Danach fehlt nur die Anweisung für die Notizdatei: [bruecke/notizdatei-anleitun
   - Hell: warmes Weiß, weiße Karten, Akzent Petrol.
   - Dunkel: Schiefer-Navy, Karten eine Stufe heller, Akzent Türkis.
   - Terminal, Panel, Menüs und Eingabefeld wechseln mit.
+- Einstellung „Aussehen“ (Standard automatisch): hell oder dunkel fest wählen, egal was in macOS eingestellt ist. Der Wechsel wirkt sofort.
 - Claude Code im Terminal: Theme „auto“ wählen (`/theme`). Es erkennt den hellen oder dunklen Grund des Terminals.
 
 ![Session-Fenster im dunklen Modus](docs/bilder/fenster-dunkel.png)
@@ -66,7 +67,7 @@ Danach fehlt nur die Anweisung für die Notizdatei: [bruecke/notizdatei-anleitun
 - Einstellung „Sekunden anzeigen“ (Standard an): „Aktiv“ und „Claude“ unten rechts stehen als dd:hh:mm:ss und zählen sichtbar jede Sekunde weiter. Claude zählt, solange eine Runde läuft. Aus: dd:hh:mm.
 - Einstellung „Benachrichtigungen“ (Standard an): macOS meldet sich, wenn eine Session auf dich wartet oder fertig ist. Ein Klick auf die Meldung öffnet die Session.
 - Neue Session: Das Plus fragt zuerst nach dem Namen. Esc, Klick auf das X oder ein Klick woanders brechen ab, dann entsteht keine Session. Der Name wird beim Start mitgegeben, es gibt kein Umbenennen danach.
-- Einstellungen der App: Neben jedem Titel steht ein Fragezeichen, der Tooltip erklärt die Wirkung.
+- Einstellungen der App: Neben jedem Titel steht ein Fragezeichen. Beim Daraufzeigen erklärt ein Popup im Aussehen der App die Wirkung.
 - Schutz vor Datenverlust: „Entfernen“ und „Beenden“ in Sammelauswahl lassen arbeitende und wartende Sessions aus, dafür gibt es „Auch arbeitende beenden“. Die Auswahl gilt nur im offenen Projekt. Ungesendete Entwürfe samt Bildern überstehen Cmd+Q. Das Einstellungsmenü schreibt `settings.json` nur, wenn sie lesbar ist, mit Sicherung in `~/.claude/backups`. Im Projekt zeigt Resume den vollen Namen „Projekt - Ordner - Name“.
 - Eine Session ist für dich abgeschlossen, wenn du sie aus der Liste wirfst. Claudes Zustand „fertig“ heißt deshalb „offen“. Rechts neben der Glühbirne steht ein eigener Bereich mit Pause-Symbol und der Zahl aller Sessions, die noch offen sind (nicht ausgeblendet, nicht arbeitend, nicht wartend). Ein Klick zeigt die Liste „Projekt - Name“.
 - Wischen nach rechts im Projekt öffnet nur eine markierte Session. Ist keine markiert, passiert nichts. Eine Markierung aus einem anderen Projekt gilt nicht.
@@ -280,7 +281,7 @@ LEITSTAND_PROBE=/tmp/probe.png LEITSTAND_START=session .build/debug/Leitstand "<
 ```
 
 `bilder` zeichnet alle Ansichten mit erfundenen Daten und prüft den Parser.
-`LEITSTAND_DESIGN=tag` oder `abend` legt das Aussehen fest, für `bilder` und die App. Ohne die Variable folgt die App dem macOS-Modus und `bilder` zeichnet hell.
+`LEITSTAND_DESIGN=tag` oder `abend` legt das Aussehen fest, für `bilder` und die App. Die Variable geht der Einstellung „Aussehen“ vor. Ohne sie gilt die Einstellung und `bilder` zeichnet hell.
 `LEITSTAND_PROBE` startet die App ohne sichtbares Fenster und speichert ein Bild. `LEITSTAND_START` = `projekt` oder `session`.
 `LEITSTAND_START=attach:<kurz-id>` hängt eine Hintergrund-Session an.
 `LEITSTAND_SENDETEST="<text>"` schickt Texte über das Eingabefeld, mehrere mit `|||` getrennt, `vorher [BILD:<pfad>] nachher` setzt ein Bild mitten in den Text, `PANEL:<antwort>|<text>` beantwortet vorher eine Frage im Panel, `ABLAGE:<pfad>|<text>` legt eine Datei wie beim Ziehen ab, `TIPPEN:<text>` schreibt nur ins Feld.

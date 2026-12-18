@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 import SwiftTerm
 import Kern
@@ -1208,6 +1209,7 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
 @MainActor
 final class App: NSObject, NSApplicationDelegate {
     static var fenster: [Fenster] = []
+    var aussehen: AnyCancellable?   // Einstellung „Aussehen“ auf die App legen
     let projekte = Projekte()
     var startOrdner: String?
     var resume: String?
@@ -1226,6 +1228,7 @@ final class App: NSObject, NSApplicationDelegate {
         }
         Bilderablage.starten()   // Bilder in /tmp/theorchestrator/bilder, älter als 7 Tage werden gelöscht
         signaleAbfangen()        // kill/SIGTERM endet wie Cmd+Q (Doppelstart.swift)
+        aussehen = Design.folgen()   // vor dem ersten Fenster, sonst startet das Terminal in falschen Farben
         App.laufend = self
         projekte.sessionOeffnen = { [weak self] s in self?.vorn?.oeffnen(s) }
         projekte.verlaufLaden = { App.laufend?.verlaufAbfragen() }

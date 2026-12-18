@@ -1,11 +1,13 @@
 import SwiftUI
 import AppKit
+import Combine
 
 // Gestaltung an einer Stelle: Flächen, Linien, Text, Akzent, Signale, Erkennungsfarben, Terminal, Radien, Abstände, Schrift.
 // Zwei Varianten: „tag“ (warmes Weiß, Tinte Navy, Akzent Pool-Petrol) und „abend“ (Schiefer-Navy, Akzent Pool-Türkis).
-// Die App folgt dem macOS-Modus: hell = tag, dunkel = abend, Wechsel live ohne Neustart. Dafür sind alle Farben dynamisch:
+// Die App folgt dem macOS-Modus: hell = tag, dunkel = abend, Wechsel live ohne Neustart. Die Einstellung „Aussehen“ legt sie
+// auf hell oder dunkel fest (folgen). Dafür sind alle Farben dynamisch:
 // Sie lösen sich erst beim Zeichnen nach der Erscheinung der Ansicht auf (NSColor mit dynamicProvider).
-// Vorrang: Umgebungsvariable LEITSTAND_DESIGN=tag|abend legt die Variante fest (bilder, Tests).
+// Vorrang vor beidem: Umgebungsvariable LEITSTAND_DESIGN=tag|abend legt die Variante fest (bilder, Tests).
 // Regel: neutrale Basis, eine Akzentfarbe. Signalfarben nur als Punkt, feine Linie, Texttönung oder zarte Tönung.
 
 public enum DesignVariante: String {
@@ -106,6 +108,12 @@ public enum Design {
     // Erscheinung für Fenster, Panels und Bilder. nil = dem System folgen. Bei fester Variante passend dazu,
     // damit Systemteile (Rollbalken, Felder) zur Variante passen.
     public static var erscheinung: NSAppearance? { fest.map { NSAppearance(named: $0 == .abend ? .darkAqua : .aqua) } ?? nil }
+
+    // Einstellung „Aussehen“ auf die ganze App legen, sofort und bei jeder Änderung. Fenster, Panels und Menüs ohne eigene
+    // Erscheinung erben sie, NSApp meldet den Wechsel (effectiveAppearance) wie beim macOS-Modus.
+    public static func folgen(_ e: AppEinstellungen = .shared, app: NSApplication = .shared) -> AnyCancellable {
+        e.$aussehen.removeDuplicates().sink { app.appearance = erscheinung ?? $0.erscheinung }
+    }
 
     public static func ns(_ h: UInt32, _ a: CGFloat = 1) -> NSColor {
         NSColor(srgbRed: CGFloat((h >> 16) & 0xff) / 255, green: CGFloat((h >> 8) & 0xff) / 255, blue: CGFloat(h & 0xff) / 255, alpha: a)

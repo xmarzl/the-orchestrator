@@ -81,7 +81,7 @@ func updateSelbsttest() {
     pruef(n.stand == .aktuell && n.neu == nil, "neue Suche nach Fehler geht wieder")
 
     // MARK: Zeilenzahl der Gruppe „The Orchestrator“
-    pruef(AppEinstellungen.anzahl == 7, "7 Zeilen in der Gruppe (\(AppEinstellungen.anzahl))")
+    pruef(AppEinstellungen.anzahl == 8, "8 Zeilen in der Gruppe (\(AppEinstellungen.anzahl))")
 
     if let ordner = ProcessInfo.processInfo.environment["UPDATE_BILD"] {
         try? FileManager.default.createDirectory(atPath: ordner, withIntermediateDirectories: true)

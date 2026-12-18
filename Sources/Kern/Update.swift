@@ -177,11 +177,7 @@ struct UpdateSucheZeile: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 Text("Nach Updates suchen").font(Schrift.kopf)
-                Image(systemName: "questionmark.circle")
-                    .font(.system(size: 12, weight: .regular))
-                    .foregroundColor(Farbe.dezent)
-                    .contentShape(Rectangle())
-                    .help(UpdateSucheZeile.text)
+                FrageZeichen(UpdateSucheZeile.text)
             }
             HStack(spacing: 14) {
                 Text("Installiert \(u.installiert)").foregroundColor(Farbe.leise)
