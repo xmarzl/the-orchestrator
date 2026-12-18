@@ -114,13 +114,13 @@ func chatSelbsttest(_ ziel: String) {
     ok(AppEinstellungen(defaults: d, umgebung: [:]).chatAnsicht == false, "Einstellung Chat-Ansicht Standard AUS")
     ok(AppEinstellungen(defaults: d, umgebung: ["LEITSTAND_CHAT": "1"]).chatAnsicht == true, "LEITSTAND_CHAT=1 schaltet an")
 
-    // Bilder: Liste mit Subagent und MCP, offene Karte, Kopf-Umschalter.
+    // Bilder: Liste mit Subagent und MCP, offene Karte, Kopfleiste einer Session im Chat (ohne Umschalter Terminal | Chat).
     m.einspielen(frage("r4", "touch /tmp/beispiel/y", vorschlaege: true))
     png(ChatSitzungAnsicht(m).background(Color.white), 1000, 720, "chat-ansicht")
     let s = Sitzung(fenster: "selbsttest", ordner: "/tmp/beispiel", sessionID: "s1")
-    let an = AppEinstellungen(defaults: d, umgebung: ["LEITSTAND_CHAT": "1"])
+    s.name = "Beispiel-Session"
     s.ansicht = "chat"
-    png(AnsichtUmschalter(s, an).padding(12).background(Color.white), 260, 56, "kopf-umschalter")
+    png(KopfLeiste(s), 1060, 48, "kopf-chat")
     let k = ChatModell(ordner: "/tmp/beispiel", name: "Beispiel-Session", starten: false)
     for l in [zeilen[0], zeilen[3], frage("k1", "touch /tmp/beispiel/x", vorschlaege: true)] { k.einspielen(l) }
     png(ChatSitzungAnsicht(k).background(Color.white), 1000, 520, "chat-karte")

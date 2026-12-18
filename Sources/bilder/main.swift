@@ -1195,6 +1195,7 @@ do {
     pruef(!pt.ungelesen(s["a1"]!), "nach dem Öffnen gelesen")
     print("Selbsttest Übersicht \(geprueft)/\(geprueft) grün")
 }
+MainActor.assumeIsolated { scrollSelbsttest() }
 // Popups oben rechts (Glühbirne, offen): Projekt, darunter Ordner, darunter nur der Sessionname.
 do {
     var geprueft = 0

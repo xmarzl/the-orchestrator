@@ -75,6 +75,45 @@ public struct Gruppe: Codable, Equatable, Identifiable {
     }
 }
 
+// Senkrechtes Scrollen in der Übersicht (Mausrad und Trackpad). Mitten in der Liste wandert die Markierung von Ziel zu Ziel,
+// die Liste folgt ihr, das Ereignis wird verschluckt. Steht die Markierung schon auf dem letzten Ziel und es geht weiter nach unten
+// (oder auf dem ersten und weiter nach oben), geht das Ereignis an die Liste: sie scrollt normal bis ganz unten, z. B. zu den
+// leeren Ordnern. Die Markierung bleibt dabei stehen, also springt die Liste nicht zurück (sie folgt nur einer neuen Markierung).
+// Trackpad: einmal frei, bleibt der Rest der Geste samt Nachlauf frei. Sonst bliebe die Liste am Gummiband hängen.
+public struct UebersichtScroll {
+    public private(set) var summe: CGFloat = 0
+    public private(set) var frei = false
+    public init() {}
+
+    // Neue Trackpad-Geste (Phase began oder mayBegin).
+    public mutating func neueGeste() { summe = 0; frei = false }
+
+    // true = Ereignis an die Liste weiterreichen. amEnde(runter) fragt, ob die Markierung in der Richtung schon am Ende steht,
+    // schritt(runter) bewegt sie um ein Ziel.
+    public mutating func ereignis(deltaY: CGFloat, praezise: Bool, trackpad: Bool, nachlauf: Bool,
+                                  amEnde: (Bool) -> Bool, schritt: (Bool) -> Void) -> Bool {
+        if trackpad, frei { return true }
+        // Nachlauf nach dem Loslassen: verschluckt, sonst ruckelt die Liste weiter.
+        if nachlauf { return false }
+        // Inhalt nach oben (negativ) heißt: weiter nach unten in der Liste.
+        if deltaY != 0, amEnde(deltaY < 0) {
+            summe = 0
+            frei = trackpad
+            return true
+        }
+        summe += deltaY
+        let schwelle: CGFloat = praezise ? 28 : 1
+        while abs(summe) >= schwelle {
+            let runter = summe < 0
+            // Ende erreicht: der Rest dieses Ereignisses verfällt, erst das nächste scrollt die Liste.
+            if amEnde(runter) { summe = 0; break }
+            schritt(runter)
+            summe += runter ? schwelle : -schwelle
+        }
+        return false
+    }
+}
+
 public final class Projekte: ObservableObject {
     @Published public var sessions: [AgentSession] = []
     @Published public var reihenfolge: [String]
@@ -711,6 +750,18 @@ public final class Projekte: ObservableObject {
             return true
         }
         return taste(runter ? 125 : 126)
+    }
+
+    // Steht die Markierung in dieser Richtung schon auf dem letzten Ziel (runter) oder dem ersten (hoch)? Dann bewegt
+    // scrollSchritt nichts mehr. Eine leere Liste zählt als Ende. Ohne Markierung in der Liste ist es kein Ende: der Schritt setzt sie.
+    public func amEnde(runter: Bool) -> Bool {
+        if offen == nil && ansicht == .projekte {
+            guard let i = markiertProjekt.flatMap({ reihenfolge.firstIndex(of: $0) }) else { return reihenfolge.isEmpty }
+            return i == (runter ? reihenfolge.count - 1 : 0)
+        }
+        let folge = sichtbareFolge()
+        guard let i = markiert.flatMap({ m in folge.firstIndex { $0.id == m } }) else { return folge.isEmpty }
+        return i == (runter ? folge.count - 1 : 0)
     }
 
     // Wischen in ein Projekt: die markierte Karte, sonst die Karte unter dem Mauszeiger, sonst die vom Aufrufer genannte.
