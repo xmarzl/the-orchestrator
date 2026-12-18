@@ -96,8 +96,7 @@ public enum Prozessliste {
     }
 
     public typealias Stufen = [(signal: Int32, frist: TimeInterval)]
-    // Waise im Hintergrund-Thread: Zeit für ein sauberes Ende. App-Ende im Main-Thread: kurz, mit den Kindern (rest) höchstens etwa 2,4 s.
-    public static let waise: Stufen = [(SIGINT, 1.5), (SIGTERM, 1.5), (SIGKILL, 1)]
+    // App-Ende im Main-Thread: kurz, mit den Kindern (rest) höchstens etwa 2,4 s.
     public static let appEnde: Stufen = [(SIGINT, 0.8), (SIGTERM, 0.5), (SIGKILL, 0.3)]
     public static let rest: Stufen = [(SIGTERM, 0.5), (SIGKILL, 0.3)]
 
@@ -134,13 +133,17 @@ public enum Prozessliste {
     }
 }
 
-// Chat-Kindprozesse der App (claude -p). Beim App-Ende werden alle synchron beendet, auch die aus schon geschlossenen Fenstern.
+// Chat-Kindprozesse der App (claude -p), auch die aus schon geschlossenen Fenstern. Was beim App-Ende mit ihnen geschieht,
+// entscheidet die Einstellung „Cmd+Q beendet Chats“ (appEnde): alle synchron beenden, oder loslassen.
 public enum Kindprozesse {
-    nonisolated(unsafe) static var liste: [Int32: Process] = [:]
+    nonisolated(unsafe) static var liste: [Int32: (prozess: Process, stdinZu: (() -> Void)?)] = [:]
     static let sperre = NSLock()
+    // Nach loslassen(): die App endet gleich, nichts beendet mehr einen Chat-Prozess (verzögertes Abbrechen, deinit).
+    nonisolated(unsafe) public private(set) static var losgelassen = false
 
-    public static func eintragen(_ p: Process) {
-        sperre.lock(); liste[p.processIdentifier] = p; sperre.unlock()
+    // stdinZu: schließt stdin in der Reihenfolge der Schreibvorgänge. Ohne: das Schreibende der stdin-Pipe direkt schließen.
+    public static func eintragen(_ p: Process, stdinZu: (() -> Void)? = nil) {
+        sperre.lock(); liste[p.processIdentifier] = (p, stdinZu); sperre.unlock()
     }
 
     public static func austragen(_ p: Process) {
@@ -149,7 +152,12 @@ public enum Kindprozesse {
 
     public static var pids: [Int32] {
         sperre.lock(); defer { sperre.unlock() }
-        return liste.values.filter(\.isRunning).map(\.processIdentifier)
+        return liste.values.map(\.prozess).filter(\.isRunning).map(\.processIdentifier)
+    }
+
+    // Aus applicationWillTerminate (Cmd+Q, Signale, letztes Fenster zu). beenden: Einstellung „Cmd+Q beendet Chats“.
+    public static func appEnde(beenden: Bool) {
+        if beenden { alleBeenden() } else { loslassen() }
     }
 
     // Synchron: SIGINT, SIGTERM, SIGKILL mit kurzen Fristen, danach ihre Kinder. Blockiert höchstens etwa 2,4 s.
@@ -158,5 +166,27 @@ public enum Kindprozesse {
         let p = pids
         guard !p.isEmpty else { return true }
         return Prozessliste.baumBeenden(p, stufen: stufen)
+    }
+
+    // Kein Signal. Nur die eigene Seite der Verbindung schließen: stdin zu. Ein ruhender Chat endet sofort, einer mitten im Zug
+    // rechnet ihn zu Ende und endet dann von selbst (danach Waise mit PPID 1). Seine Ausgabe liest ab jetzt ein /bin/cat nach
+    // /dev/null mit: Endet die App, schreibt Claude sonst in eine Pipe ohne Leser (EPIPE, SIGPIPE) und bricht den Zug ab.
+    public static func loslassen() {
+        sperre.lock()
+        losgelassen = true
+        let offen = liste.values.filter { $0.prozess.isRunning }
+        sperre.unlock()
+        for (p, stdinZu) in offen {
+            for rohr in [p.standardOutput, p.standardError] {
+                guard let r = rohr as? Pipe else { continue }
+                let leser = Process()
+                leser.executableURL = URL(fileURLWithPath: "/bin/cat")
+                leser.standardInput = r.fileHandleForReading   // FileHandle, nicht Pipe: die App behält ihr Leseende bis zum Schluss
+                leser.standardOutput = FileHandle.nullDevice
+                leser.standardError = FileHandle.nullDevice
+                try? leser.run()
+            }
+            if let stdinZu { stdinZu() } else { try? (p.standardInput as? Pipe)?.fileHandleForWriting.close() }
+        }
     }
 }

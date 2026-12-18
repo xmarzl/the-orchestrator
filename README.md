@@ -187,8 +187,9 @@ Danach fehlt nur die Anweisung für die Notizdatei: [bruecke/notizdatei-anleitun
 - Zwischennachrichten (Text vor einem Werkzeugaufruf) stehen als eine Zeile, Klick klappt auf.
 - Berechtigungsfrage als Karte: Ja, Ja immer, Nein. „Ja immer“ gilt für diesen Prozess und wird in `.claude/settings.local.json` des Ordners gespeichert.
 - Kontext-Balken aus der `usage` der letzten Antwort, 5h und 7 Tage aus `rate_limit_event`.
-- Nie zwei Prozesse auf einer Session: Läuft sie schon im Fenster, zeigt die App sie nur. Ein Chat aus einem früheren App-Lauf (Waise) wird beendet, dann geht die Session weiter. Cmd+Q beendet alle Chat-Prozesse.
-- Fortsetzen behält die ID: Hintergrund-Sessions mit `--bg --resume`, alle anderen mit `--resume` im Terminal.
+- Nie zwei Prozesse auf einer Session: Läuft sie schon im Fenster, zeigt die App sie nur. Ein Chat aus einem früheren App-Lauf (Waise) rechnet seine Antwort zu Ende und steht so lange als „arbeitet“ in der Liste. Ein Klick darauf wartet, bis er fertig ist, dann geht die Session weiter.
+- Cmd+Q lässt Chats weiterlaufen (Standard): Die App schließt nur ihre Seite der Verbindung. Ein ruhender Chat endet sofort, einer mitten in der Antwort schreibt sie zu Ende. Einstellungsmenü, Gruppe „The Orchestrator“, Zeile „Cmd+Q beendet Chats“: an beendet alle Chats sofort.
+- Fortsetzen behält die ID: jede Session mit `--bg --resume`. Sie läuft danach im Hintergrund und übersteht Cmd+Q.
 - Panel, Notizdatei und Hooks laufen wie im Terminal (gleiche Session-ID).
 - Nicht im Chat: Hintergrund-Sessions (`--bg` und `-p` schließen sich aus), Menüs von Claude als Text, `/resume`.
 - Bericht und Testplan: `docs/chat-ansicht/bericht.md`.

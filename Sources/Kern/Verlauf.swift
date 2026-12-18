@@ -44,16 +44,27 @@ public enum ClaudeAufruf {
             + (env["LEITSTAND_TESTMODUS"].map { "--permission-mode \($0) " } ?? "")
     }
 
+    // Fortsetzen hat statt derselben ID eine Kopie gestartet, und `claude rm` hat sie behalten: ihre volle ID (zum Ausblenden).
+    nonisolated(unsafe) public static var kopieGeblieben: String?
+
     public static func hintergrund(ordner: String, fortsetzen id: String? = nil, name: String? = nil) -> (kurz: String, voll: String)? {
         // Für Tests: LEITSTAND_TESTMODELL=1 startet mit Haiku und niedrigem Effort.
         let modell = ProcessInfo.processInfo.environment["LEITSTAND_TESTMODELL"] != nil ? ["--model", "haiku", "--effort", "low"] : []
         let modus = ProcessInfo.processInfo.environment["LEITSTAND_TESTMODUS"].map { ["--permission-mode", $0] } ?? []
         let test = modell + modus + (name.map { ["--name", $0] } ?? [])
-        let aus = String(decoding: ausfuehren(["--bg"] + test + (id.map { ["--resume", $0] } ?? []), ordner: ordner), as: UTF8.self)
+        let aus = String(decoding: ausfuehren(Fortsetzen.argumente(id, zusatz: test), ordner: ordner), as: UTF8.self)
         nichtVertraut = aus.contains("Workspace not trusted")
-        guard let r = aus.range(of: "claude attach "), let kurz = aus[r.upperBound...].split(whereSeparator: { $0 == " " || $0 == "\n" }).first else { return nil }
-        let k = String(kurz)
-        if let id, id.hasPrefix(k) { return (k, id) }
+        kopieGeblieben = nil
+        guard let k = Fortsetzen.kurz(aus) else { return nil }
+        if let id {
+            if !Fortsetzen.kopie(id, kurz: k) { return (k, id) }
+            // Sicherheitsnetz: Die Session lief doch noch, Claude hat eine Kopie mit neuer ID gestartet. Sofort wieder entfernen.
+            // `claude rm` löscht nur, wenn es sicher ist (behält sie z. B. bei ungesicherten Änderungen im Worktree): dann ausblenden.
+            _ = ausfuehren(["stop", k])
+            _ = ausfuehren(["rm", k])
+            kopieGeblieben = AgentSession.lesen(ausfuehren(["agents", "--json", "--all"])).first { $0.kurz == k || $0.id.hasPrefix(k) }?.id
+            return nil
+        }
         for _ in 0..<10 {
             if let s = AgentSession.lesen(ausfuehren(["agents", "--json"])).first(where: { $0.kurz == k || $0.id.hasPrefix(k) }) { return (k, s.id) }
             Thread.sleep(forTimeInterval: 0.3)

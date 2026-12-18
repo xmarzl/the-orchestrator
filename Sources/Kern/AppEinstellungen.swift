@@ -3,14 +3,16 @@ import SwiftUI
 // Einstellungen der App selbst (nicht von Claude Code). Wert in UserDefaults, jede Änderung speichert sofort.
 // Chat-Ansicht: Standard aus. LEITSTAND_CHAT=1 schaltet sie für diesen Lauf an, ohne zu speichern.
 // Leere Ordner unten: Standard an. Wartende nach oben: Standard aus. Benachrichtigungen: Standard an (wertet ein anderes Paket aus).
+// Cmd+Q beendet Chats: Standard aus. Wirkt beim App-Ende (Kindprozesse.appEnde), auch bei SIGTERM/SIGHUP/SIGINT.
 public final class AppEinstellungen: ObservableObject {
     public static let shared = AppEinstellungen()
     public static let gruppe = "The Orchestrator"
-    public static let anzahl = 4   // Zeilen der Gruppe, für die Zahl in der Seitenleiste
+    public static let anzahl = 5   // Zeilen der Gruppe, für die Zahl in der Seitenleiste
     static let schluessel = "chatAnsicht"
     static let schluesselLeereOrdnerUnten = "leereOrdnerUnten"
     static let schluesselWartendeNachOben = "wartendeNachOben"
     static let schluesselBenachrichtigungen = "benachrichtigungen"
+    static let schluesselCmdQ = "cmdQBeendetChats"
 
     let defaults: UserDefaults
     @Published public var chatAnsicht: Bool {
@@ -25,6 +27,9 @@ public final class AppEinstellungen: ObservableObject {
     @Published public var benachrichtigungen: Bool {
         didSet { defaults.set(benachrichtigungen, forKey: AppEinstellungen.schluesselBenachrichtigungen) }
     }
+    @Published public var cmdQBeendetChats: Bool {
+        didSet { defaults.set(cmdQBeendetChats, forKey: AppEinstellungen.schluesselCmdQ) }
+    }
 
     public init(defaults: UserDefaults = .standard, umgebung: [String: String] = ProcessInfo.processInfo.environment) {
         self.defaults = defaults
@@ -32,6 +37,7 @@ public final class AppEinstellungen: ObservableObject {
         leereOrdnerUnten = (defaults.object(forKey: AppEinstellungen.schluesselLeereOrdnerUnten) as? Bool) ?? true
         wartendeNachOben = defaults.bool(forKey: AppEinstellungen.schluesselWartendeNachOben)
         benachrichtigungen = (defaults.object(forKey: AppEinstellungen.schluesselBenachrichtigungen) as? Bool) ?? true
+        cmdQBeendetChats = defaults.bool(forKey: AppEinstellungen.schluesselCmdQ)
     }
 }
 
@@ -44,10 +50,13 @@ public struct AppEinstellungenListe: View {
     static let leereText = "Ordner ohne Session rutschen ans Ende der Liste, alphabetisch. Angepinnte Ordner bleiben oben."
     static let wartendeText = "Ordner und Sessions, in denen etwas auf deine Eingabe wartet, rutschen nach oben, sofern sie nicht angepinnt sind. Aus: Die Reihenfolge bleibt, wie du sie gelegt hast."
     static let meldungText = "macOS meldet sich, wenn eine Session auf dich wartet oder fertig ist."
+    static let cmdQText = "An: Cmd+Q beendet alle Chats sofort. Eine laufende Antwort bricht dabei ab. Aus: Ein Chat schreibt seine laufende Antwort zu Ende und endet dann von selbst. Ein ruhender Chat endet sofort. Öffnest du ihn vorher wieder, geht er weiter, sobald die Antwort fertig ist. Sessions im Terminal laufen im Hintergrund und bleiben immer erhalten."
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             zeile("Chat-Ansicht", AppEinstellungenListe.chatText, a.chatAnsicht) { a.chatAnsicht = $0 }
+            Rectangle().fill(Farbe.linie.opacity(0.6)).frame(height: 1)
+            zeile("Cmd+Q beendet Chats", AppEinstellungenListe.cmdQText, a.cmdQBeendetChats) { a.cmdQBeendetChats = $0 }
             Rectangle().fill(Farbe.linie.opacity(0.6)).frame(height: 1)
             zeile("Leere Ordner unten", AppEinstellungenListe.leereText, a.leereOrdnerUnten) { a.leereOrdnerUnten = $0 }
             Rectangle().fill(Farbe.linie.opacity(0.6)).frame(height: 1)

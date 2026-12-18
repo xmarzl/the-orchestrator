@@ -177,9 +177,9 @@ extension Fenster {
         }
     }
 
-    // 5. Chat-Prozess mit --resume, Ansicht umschalten. Vorher Prüfung auf einen zweiten Prozess (Waise wird beendet).
+    // 5. Chat-Prozess mit --resume, Ansicht umschalten. Vorher Prüfung auf einen zweiten Prozess (auf eine Waise wird gewartet).
     func chatStarten(key: String, ordner o: String, name: String) {
-        ohneDoppel(key, cwd: o, abbruch: { [weak self] in self?.zurProjekt() }) { [weak self] _, _ in
+        ohneDoppel(key, abbruch: { [weak self] in self?.zurProjekt() }) { [weak self] _ in
             guard let self else { return }
             self.chatAnlegen(key: key, ordner: o, name: name, resume: key)
             self.zeigeSession(key)
@@ -208,8 +208,7 @@ extension Fenster {
             self.chatEntfernen(key)
             self.sitzung.ansicht = "terminal"
             self.anordnen()
-            // Unter derselben ID weiter: Hintergrund-Session per --bg --resume und attach, sonst --resume im Terminal
-            // (--bg --resume legte bei Chats eine Kopie mit neuer ID an). Derselbe Entwurf liegt in projekte.entwuerfe.
+            // Unter derselben ID im Hintergrund weiter: claude --bg --resume, dann attach. Derselbe Entwurf liegt in projekte.entwuerfe.
             self.weiterfuehren(key, cwd: o, titel: name, abbruch: { [weak self] in self?.zurProjekt() })
         }
         if m.beendet { return weiter() }
@@ -217,7 +216,8 @@ extension Fenster {
         m.schliessen()
     }
 
-    // Fenster zu, App läuft weiter: Ende nach Frist reicht. Endet die App, beendet applicationWillTerminate sie synchron (Kindprozesse).
+    // Fenster zu, App läuft weiter: Ende nach Frist reicht. Endet die App, entscheidet applicationWillTerminate nach der Einstellung
+    // „Cmd+Q beendet Chats“ (Kindprozesse.appEnde). Bei „aus“ tötet auch die Frist hier nichts mehr nachträglich.
     func chatsSchliessen() { for c in chats.values { c.schliessen(frist: 1) } }
 
     // MARK: Probe (ohne Fokus, ohne Fenster)
