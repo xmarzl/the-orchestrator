@@ -1257,12 +1257,62 @@ do {
     let gross = po.ordnerBloecke([sess("y1", "Werkstatt - Radverleih - A", werkstatt, "done", 0), sess("y2", "Werkstatt - radverleih - B", werkstatt, "done", 0)])
     pruef(gross.count == 1 && gross[0].sessions.count == 2, "Ordner ohne Groß/Klein zusammen")
     pruef(po.nachProjekten(po.offeneSessions()).map(\.pfad) == [werkstatt, app], "offen: Projekte nach neuester Session")
-    pa.meldungOffen = [werkstatt, app]
-    let ha = Meldungen.hoehe(pa), ho = Meldungen.offenHoehe(po)
-    png(HStack(alignment: .top, spacing: 16) {
-        Meldungen.vorschau(pa, offen: false).frame(width: Meldungen.breite, height: ha)
-        Meldungen.vorschau(po, offen: true).frame(width: Meldungen.breite, height: ho)
-    }.padding(12).frame(maxHeight: .infinity, alignment: .top).background(Color.white), Meldungen.breite * 2 + 40, max(ha, ho) + 24, "popups")
+    // Reiter: Projekt, darunter lose Sessions und Ordner eingerückt, im Ordner die Sessions weiter eingerückt. Jede Zeile nur ihr eigener Name.
+    func baum(_ p: Projekte, _ offen: Bool) -> [String] { Meldungen.zeilen(p, offen: offen).map { "\($0.ebene) \($0.titel)" } }
+    func reiter(_ p: Projekte, _ offen: Bool, _ titel: String) -> PopupZeile? { Meldungen.zeilen(p, offen: offen).first { $0.session == nil && $0.titel == titel } }
+    let voll = ["0 Werkstatt", "1 Steuerordner sortieren", "1 Stadthalle Nord", "2 Hallenplan für Januar prüfen", "2 Newsletter Dezember entwerfen",
+                "2 Rechnung Oktober", "1 Radverleih", "2 Storno-Regeln klären", "0 mobile-app", "1 Push-Benachrichtigungen", "1 Release 2.4", "2 Login per Face-ID"]
+    pruef(baum(pa, false) == voll, "Glühbirne: alles aufgeklappt \(baum(pa, false))")
+    pruef(baum(po, true) == voll, "offen: alles aufgeklappt \(baum(po, true))")
+    pruef(Meldungen.zeilen(pa, offen: false).filter { $0.session != nil }.allSatisfy { !$0.titel.contains("Werkstatt") && !$0.titel.contains("mobile-app") }, "kein Projektname vor der Session")
+    let zahlen = ["Werkstatt", "Stadthalle Nord", "Radverleih", "mobile-app", "Release 2.4"].map { t in reiter(pa, false, t).map { "\($0.warten)/\($0.arbeiten)" } ?? "-" }
+    pruef(zahlen == ["2/3", "1/2", "1/0", "1/1", "1/0"], "Zahlen an Projekt und Ordner \(zahlen)")
+    pruef(reiter(po, true, "Stadthalle Nord").map { $0.warten + $0.arbeiten } == 0, "offen: keine Zahlen für wartend oder arbeitend")
+    let stadthalle = Meldungen.schluessel(offen: false, werkstatt, ordner: "Stadthalle Nord")
+    pruef(stadthalle == Meldungen.schluessel(offen: false, werkstatt, ordner: " stadthalle nord"), "Ordnerschlüssel ohne Groß/Klein")
+    pruef(stadthalle != Meldungen.schluessel(offen: true, werkstatt, ordner: "Stadthalle Nord"), "jedes Popup klappt für sich")
+    Meldungen.klappen(pa, stadthalle)
+    pruef(baum(pa, false) == voll.filter { !["2 Hallenplan für Januar prüfen", "2 Newsletter Dezember entwerfen", "2 Rechnung Oktober"].contains($0) },
+          "Ordner zu blendet nur seine Sessions aus \(baum(pa, false))")
+    pruef(reiter(pa, false, "Stadthalle Nord").map { "\($0.auf) \($0.warten)/\($0.arbeiten)" } == "false 1/2", "zugeklappter Ordner zeigt seine Zahlen")
+    pruef(baum(po, true) == voll, "offen bleibt aufgeklappt")
+    let werkstattZu = Meldungen.schluessel(offen: false, werkstatt)
+    Meldungen.klappen(pa, werkstattZu)
+    pruef(baum(pa, false) == ["0 Werkstatt", "0 mobile-app", "1 Push-Benachrichtigungen", "1 Release 2.4", "2 Login per Face-ID"], "Projekt zu blendet alles darunter aus \(baum(pa, false))")
+    pruef(reiter(pa, false, "Werkstatt").map { "\($0.auf) \($0.warten)/\($0.arbeiten)" } == "false 2/3", "zugeklapptes Projekt zeigt seine Zahlen")
+    Meldungen.klappen(pa, werkstattZu)
+    pruef(baum(pa, false).count == 9 && reiter(pa, false, "Stadthalle Nord")?.auf == false, "Projekt wieder auf: Ordner bleibt zu")
+    // Höhe: höchstens 6 Zeilen (hier bis „mobile-app“ mit Abstand davor), darunter so hoch wie die Zeilen.
+    let sechs: CGFloat = 18 + 32 + 4 * 32 + 40, hBirne = Meldungen.hoehe(pa, offen: false)
+    pruef(hBirne == sechs, "Glühbirne höchstens 6 Zeilen hoch \(hBirne)")
+    pruef(hBirne < Meldungen.hoehe(pa, offen: false, bis: .max), "ab der 7. Zeile wird gescrollt")
+    Meldungen.klappen(pa, werkstattZu)
+    Meldungen.klappen(pa, Meldungen.schluessel(offen: false, app))
+    let zwei: CGFloat = 18 + 32 + 40, hZwei = Meldungen.hoehe(pa, offen: false)
+    pruef(hZwei == zwei, "zwei zugeklappte Projekte \(hZwei)")
+    pa.popupZu = []
+    // Bild: oben beide aufgeklappt, unten in beiden der Ordner „Stadthalle Nord“ zugeklappt (eigene Projekte, damit oben nichts mitklappt).
+    // Ganze Höhe, im Popup scrollt alles ab der 7. Zeile.
+    let paZu = Projekte(reihenfolge: [werkstatt, app]), poZu = Projekte(reihenfolge: [werkstatt, app])
+    for name in ["Radverleih", "Stadthalle Nord"] {
+        paZu.gruppeAnlegen(werkstatt)
+        paZu.gruppeAendern(paZu.gruppen[werkstatt]![0].id, pfad: werkstatt) { $0.name = name }
+    }
+    paZu.benennt = nil
+    paZu.setzen(daten(true))
+    poZu.setzen(daten(false))
+    Meldungen.klappen(paZu, stadthalle)
+    Meldungen.klappen(poZu, Meldungen.schluessel(offen: true, werkstatt, ordner: "Stadthalle Nord"))
+    func paar(_ a: Projekte, _ o: Projekte) -> (some View, CGFloat) {
+        let ha = Meldungen.hoehe(a, offen: false, bis: .max), ho = Meldungen.hoehe(o, offen: true, bis: .max)
+        return (HStack(alignment: .top, spacing: 16) {
+            Meldungen.vorschau(a, offen: false).frame(width: Meldungen.breite, height: ha)
+            Meldungen.vorschau(o, offen: true).frame(width: Meldungen.breite, height: ho)
+        }.frame(height: max(ha, ho), alignment: .top), max(ha, ho))
+    }
+    let (auf, hAuf) = paar(pa, po), (zu, hZu) = paar(paZu, poZu)
+    png(VStack(alignment: .leading, spacing: 16) { auf; zu }.padding(12).frame(maxHeight: .infinity, alignment: .top).background(Color.white),
+        Meldungen.breite * 2 + 40, hAuf + hZu + 40, "popups")
     print("Selbsttest Popups \(geprueft)/\(geprueft) grün")
 }
 MainActor.assumeIsolated {
