@@ -318,10 +318,12 @@ public final class MitschriftDatei {
     }
 
     // Nach den Stop-Hooks 30 s Ruhe: die Runde ist vorbei, auch ohne Rundenende in der Datei.
+    // Ruhe zählt ab der letzten Zeile mit Zeitstempel, nicht ab der Dateizeit: Beim Öffnen einer Session schreibt
+    // Claude Code Zeilen ohne Zeitstempel (last-prompt, cost-state …). Die Dateizeit zeigte dann 30 s lang „arbeitet“ (Bug 18.12.).
     @discardableResult
     public func ruhePruefen(jetzt: Date = Date()) -> Bool {
         guard leser.laeuft, leser.nachStopHook,
-              let m = (try? FileManager.default.attributesOfItem(atPath: pfad)[.modificationDate]) as? Date,
+              let m = leser.letzte ?? (try? FileManager.default.attributesOfItem(atPath: pfad)[.modificationDate]) as? Date,
               jetzt.timeIntervalSince(m) > 30 else { return false }
         leser.abschliessen()
         return true

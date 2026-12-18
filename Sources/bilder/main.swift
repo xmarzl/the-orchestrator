@@ -713,6 +713,19 @@ var blockiert = MitschriftLeser()
 let stopHook = jz(["type": "system", "subtype": "stop_hook_summary"])
 blockiert.hinzufuegen(nutzer("Frage") + text("Die eigentliche Antwort") + stopHook + text("Nachtrag nach dem Hook") + stopHook + rundeEnde)
 precondition(blockiert.chat.map(\.text) == ["Frage", "Die eigentliche Antwort", "Nachtrag nach dem Hook"] && !blockiert.laeuft, "Stop-Hook: \(blockiert.chat.map(\.text))")
+// Runde endet ohne turn_duration (blockierender Stop-Hook), Session wird später geöffnet: Claude Code hängt Zeilen ohne
+// Zeitstempel an, die Datei ist frisch. Ruhe zählt ab der letzten Zeile mit Zeitstempel, also kein „arbeitet“ (Bug 18.12.).
+do {
+    let pfad = NSTemporaryDirectory() + "orchestrator-ruhe.jsonl"
+    let hook = jz(["type": "system", "subtype": "stop_hook_summary", "timestamp": zeitpunkt()])
+    let ohneZeit = jz(["type": "last-prompt", "leafUuid": "x"]) + jz(["type": "cost-state", "totalCostUSD": 1]) + jz(["type": "api-request-route", "provider": "anthropic"])
+    try? (nutzer("Frage") + text("Antwort") + hook + text("Nachtrag") + hook + ohneZeit).write(toFile: pfad, atomically: true, encoding: .utf8)
+    let rd = MitschriftDatei(pfad: pfad)
+    rd.nachladen()
+    precondition(rd.leser.laeuft && rd.leser.nachStopHook, "Ruhe: Runde offen nach Stop-Hook")
+    precondition(rd.ruhePruefen(jetzt: Date()) && !rd.leser.laeuft, "Ruhe: frische Datei ohne neue Zeitstempel beendet die Runde")
+    try? FileManager.default.removeItem(atPath: pfad)
+}
 // Prompt mit eingefügtem Text: Claude Code legt ihn in pasted_content-Marken (Bug 10.12.: Prompt fehlte im Chat).
 var eingefuegt = MitschriftLeser()
 eingefuegt.hinzufuegen(nutzer("\n\n<pasted_content id=\"7b83\">\nEingefügter Text\nzweite Zeile\n</pasted_content id=\"7b83\">\n\nMeine Frage dazu"))
