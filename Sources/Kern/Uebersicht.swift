@@ -157,7 +157,7 @@ public final class Projekte: ObservableObject {
             return
         }
     }
-    @Published public var meldungOffen: Set<String> = []
+    @Published public var popupZu: Set<String> = []   // zugeklappte Reiter in den Popups oben rechts, Schlüssel aus `Meldungen.schluessel`
     @Published public var ablage: String? = nil     // Gruppe, über der gerade eine Session schwebt
     // Reiter oben in der Übersicht: alle Projekte oder nur Sessions, die warten oder arbeiten.
     @Published public var ansicht: Ansicht = .projekte
@@ -1216,43 +1216,29 @@ public struct Gluehbirne: View {
     }
 }
 
-// Liste unter der Glühbirne: Projekte mit aktiven Sessions. Klick auf das Projekt klappt seine Ordner und Sessions auf, Klick auf eine Session öffnet sie.
+// Liste unter der Glühbirne (offen = false) oder unter „offen“: Projekt, darin lose Sessions und Ordner, im Ordner seine Sessions.
+// Projekt und Ordner sind Reiter: Klick klappt auf und zu. Klick auf eine Session öffnet sie.
 struct MeldungsListe: View {
     @ObservedObject var p: Projekte
+    let offen: Bool
 
     var body: some View {
-        let aktiv = p.aktiveProjekte()
+        let zeilen = Meldungen.zeilen(p, offen: offen)
         ScrollView(.vertical) {
-            VStack(alignment: .leading, spacing: 6) {
-                if aktiv.isEmpty {
-                    Text("Alles ruhig").font(.system(size: 13, weight: .semibold)).foregroundColor(Farbe.leise)
+            VStack(alignment: .leading, spacing: Meldungen.abstand) {
+                if zeilen.isEmpty {
+                    Text(offen ? "Nichts offen" : "Alles ruhig").font(.system(size: 13, weight: .semibold)).foregroundColor(Farbe.leise)
                         .frame(maxWidth: .infinity).padding(.vertical, 14)
                 }
-                ForEach(aktiv, id: \.self) { pfad in
-                    let liste = p.alle(in: pfad).filter { $0.wartet || $0.arbeitet }
-                    let warten = liste.filter(\.wartet).count
-                    let auf = p.meldungOffen.contains(pfad)
-                    VStack(spacing: 4) {
-                        HStack(spacing: 8) {
-                            Image(systemName: auf ? "chevron.down" : "chevron.right").font(.system(size: 10, weight: .bold)).frame(width: 12)
-                            Text(Projekte.name(pfad)).font(.system(size: 13, weight: .bold)).lineLimit(1)
-                            Spacer(minLength: 6)
-                            if warten > 0 { Zahl(n: warten, farbe: Status.wartet) }
-                            if liste.count - warten > 0 { Zahl(n: liste.count - warten, farbe: Status.arbeitet) }
-                        }
-                        .padding(.horizontal, 10).frame(height: 32)
-                        .background(Farbe.karte)
-                        .clipShape(RoundedRectangle(cornerRadius: 7))
-                        .contentShape(Rectangle())
-                        .onTapGesture { if auf { p.meldungOffen.remove(pfad) } else { p.meldungOffen.insert(pfad) } }
-                        if auf {
-                            // Unter dem Projekt: Sessions ohne Ordner, dann je Ordner seine Sessions. Je Session nur ihr Name.
-                            ForEach(p.ordnerBloecke(liste), id: \.ordner) { o in
-                                if let name = o.ordner { MeldungsOrdner(name: name) }
-                                ForEach(o.sessions) { s in MeldungsSession(p: p, s: s, einzug: o.ordner == nil ? 22 : 40) }
-                            }
+                ForEach(Array(zeilen.enumerated()), id: \.element.id) { i, z in
+                    Group {
+                        if let s = z.session {
+                            MeldungsSession(p: p, s: s, einzug: Meldungen.einzug(z.ebene), status: !offen)
+                        } else {
+                            MeldungsReiter(p: p, z: z, offen: offen)
                         }
                     }
+                    .padding(.top, i > 0 && z.ebene == 0 ? Meldungen.abstand : 0)
                 }
             }
             .padding(8)
@@ -1268,6 +1254,17 @@ struct MeldungsListe: View {
 public struct OrdnerBlock {
     public let ordner: String?
     public let sessions: [AgentSession]
+}
+
+// Eine sichtbare Zeile in den Popups oben rechts. Reiter (Projekt, Ordner) ohne Session, Sessionzeile mit Session.
+public struct PopupZeile: Identifiable {
+    public let id: String            // Reiter: Schlüssel zum Auf- und Zuklappen, Session: ihre ID
+    public let ebene: Int            // 0 Projekt, 1 Ordner oder Session ohne Ordner, 2 Session im Ordner
+    public let titel: String         // nur der eigene Name: Projekt, Ordner oder Session
+    public let session: AgentSession?
+    public let warten: Int           // wartende Sessions unter dem Reiter
+    public let arbeiten: Int         // arbeitende Sessions unter dem Reiter
+    public let auf: Bool             // Reiter aufgeklappt
 }
 
 extension Projekte {
@@ -1303,16 +1300,31 @@ extension Projekte {
     }
 }
 
-// Ordnerzeile in den Listen oben rechts, eingerückt unter dem Projekt.
-struct MeldungsOrdner: View {
-    let name: String
+// Reiter in den Listen oben rechts: Projekt (Ebene 0) oder Ordner (Ebene 1, eingerückt). Pfeil, nur der eigene Name, rechts die Zahlen.
+// Klick klappt auf und zu, das Popup passt seine Höhe an.
+struct MeldungsReiter: View {
+    @ObservedObject var p: Projekte
+    let z: PopupZeile
+    let offen: Bool
+
     var body: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "folder.fill").font(.system(size: 10)).foregroundColor(Farbe.leise)
-            Text(name).font(.system(size: 11, weight: .bold)).foregroundColor(Farbe.leise).lineLimit(1)
+        let projekt = z.ebene == 0
+        HStack(spacing: projekt ? 8 : 6) {
+            Image(systemName: z.auf ? "chevron.down" : "chevron.right").font(.system(size: 10, weight: .bold)).frame(width: 12)
+            if !projekt { Image(systemName: "folder.fill").font(.system(size: 11)).foregroundColor(Farbe.leise) }
+            Text(z.titel).font(.system(size: projekt ? 13 : 12, weight: .bold)).lineLimit(1)
             Spacer(minLength: 6)
+            if z.warten > 0 { Zahl(n: z.warten, farbe: Status.wartet) }
+            if z.arbeiten > 0 { Zahl(n: z.arbeiten, farbe: Status.arbeitet) }
         }
-        .padding(.leading, 22).padding(.trailing, 10).frame(height: 22)
+        .padding(.leading, Meldungen.einzug(z.ebene)).padding(.trailing, 10).frame(height: Meldungen.hoehe(z))
+        .background(Farbe.karte.opacity(projekt ? 1 : 0.55))
+        .clipShape(RoundedRectangle(cornerRadius: 7))
+        .contentShape(Rectangle())
+        .onTapGesture {
+            Meldungen.klappen(p, z.id)
+            Auswahl.groesse(breite: Meldungen.breite, hoehe: Meldungen.hoehe(p, offen: offen))
+        }
     }
 }
 
@@ -1332,7 +1344,7 @@ struct MeldungsSession: View {
                 Text(Status.text(s)).font(.system(size: 10, weight: .bold)).foregroundColor(s.wartet ? Status.wartet : Farbe.leise)
             }
         }
-        .padding(.leading, einzug).padding(.trailing, 10).frame(height: 28)
+        .padding(.leading, einzug).padding(.trailing, 10).frame(height: Meldungen.zeilenHoehe)
         .background(Farbe.karte.opacity(0.7))
         .clipShape(RoundedRectangle(cornerRadius: 7))
         .contentShape(Rectangle())
@@ -1340,40 +1352,6 @@ struct MeldungsSession: View {
             Auswahl.schliessen()
             p.sessionOeffnen?(s)
         }
-    }
-}
-
-// Liste unter dem Bereich „offen“: je Projekt seine Ordner, darunter nur die Sessionnamen. Klick öffnet die Session.
-struct OffenListe: View {
-    @ObservedObject var p: Projekte
-
-    var body: some View {
-        let liste = p.offeneSessions()
-        ScrollView(.vertical) {
-            VStack(alignment: .leading, spacing: 6) {
-                if liste.isEmpty {
-                    Text("Nichts offen").font(.system(size: 13, weight: .semibold)).foregroundColor(Farbe.leise)
-                        .frame(maxWidth: .infinity).padding(.vertical, 14)
-                }
-                ForEach(p.nachProjekten(liste), id: \.pfad) { projekt in
-                    VStack(spacing: 4) {
-                        Text(Projekte.name(projekt.pfad)).font(.system(size: 13, weight: .bold)).lineLimit(1)
-                            .padding(.horizontal, 10).frame(maxWidth: .infinity, alignment: .leading).frame(height: 32)
-                            .background(Farbe.karte)
-                            .clipShape(RoundedRectangle(cornerRadius: 7))
-                        ForEach(projekt.ordner, id: \.ordner) { o in
-                            if let name = o.ordner { MeldungsOrdner(name: name) }
-                            ForEach(o.sessions) { s in MeldungsSession(p: p, s: s, einzug: o.ordner == nil ? 22 : 40, status: false) }
-                        }
-                    }
-                }
-            }
-            .padding(8)
-        }
-        .background(Farbe.flaeche)
-        .overlay(RoundedRectangle(cornerRadius: 11).stroke(Farbe.linie))
-        .clipShape(RoundedRectangle(cornerRadius: 11))
-        .foregroundColor(Farbe.text)
     }
 }
 
@@ -1393,40 +1371,83 @@ struct Zahl: View {
 public enum Meldungen {
     // Breit genug für den Sessionnamen unter Projekt und Ordner neben „wartet auf dich“.
     public static let breite: CGFloat = 400
+    // Höchstens so viele Zeilen sichtbar, der Rest per Scrollen.
+    public static let maxZeilen = 6
+    static let abstand: CGFloat = 4
+    static let projektHoehe: CGFloat = 32
+    static let zeilenHoehe: CGFloat = 28
 
     public static func zeigen(_ p: Projekte) {
-        // Projekte mit wartenden Sessions sind gleich aufgeklappt.
-        p.meldungOffen = Set(p.sessions.filter(\.wartet).map(\.projekt))
-        Auswahl.panelZeigen(AnyView(MeldungsListe(p: p)), breite: breite, hoehe: hoehe(p), nachLinks: true)
+        Auswahl.panelZeigen(AnyView(MeldungsListe(p: p, offen: false)), breite: breite, hoehe: hoehe(p, offen: false), nachLinks: true)
     }
 
     // Liste der offenen Sessions (Bereich rechts neben der Glühbirne).
     public static func offeneZeigen(_ p: Projekte) {
-        Auswahl.panelZeigen(AnyView(OffenListe(p: p)), breite: breite, hoehe: offenHoehe(p), nachLinks: true)
+        Auswahl.panelZeigen(AnyView(MeldungsListe(p: p, offen: true)), breite: breite, hoehe: hoehe(p, offen: true), nachLinks: true)
     }
 
-    // Höhe der Liste unter der Glühbirne: Projekt- und Sessionzeilen, dazu die Ordnerzeilen.
-    public static func hoehe(_ p: Projekte) -> CGFloat {
-        let aktiv = p.sessions.filter { $0.wartet || $0.arbeitet }
-        let projekte = p.nachProjekten(aktiv)
-        let zeilen = projekte.count + aktiv.count
-        return min(460, CGFloat(max(1, zeilen)) * 36 + CGFloat(ordnerZahl(projekte)) * 26 + 30)
+    // Projekte eines Popups mit ihren Ordnern. Glühbirne: wartende und arbeitende Sessions, Projekte in der Reihenfolge der Übersicht.
+    // Offen: fertige Sessions, Projekte nach neuester Session.
+    public static func projekte(_ p: Projekte, offen: Bool) -> [(pfad: String, ordner: [OrdnerBlock])] {
+        if offen { return p.nachProjekten(p.offeneSessions()) }
+        return p.aktiveProjekte().map { pfad in (pfad, p.ordnerBloecke(p.alle(in: pfad).filter { $0.wartet || $0.arbeitet })) }
     }
 
-    // Höhe der Liste „offen“: Sessionzeilen, Projektzeilen, Ordnerzeilen.
-    public static func offenHoehe(_ p: Projekte) -> CGFloat {
-        let liste = p.offeneSessions()
-        let projekte = p.nachProjekten(liste)
-        return min(460, CGFloat(max(1, liste.count)) * 32 + CGFloat(projekte.count) * 38 + CGFloat(ordnerZahl(projekte)) * 26 + 20)
+    // Schlüssel eines Reiters: Popup, Projekt, Ordner ohne Groß/Klein. Jedes Popup hat seinen eigenen Klappzustand.
+    public static func schluessel(offen: Bool, _ pfad: String, ordner: String? = nil) -> String {
+        [offen ? "offen" : "birne", pfad, ordner.map { $0.trimmingCharacters(in: .whitespaces).lowercased() }]
+            .compactMap { $0 }.joined(separator: "\u{1F}")
     }
 
-    static func ordnerZahl(_ projekte: [(pfad: String, ordner: [OrdnerBlock])]) -> Int {
-        projekte.reduce(0) { $0 + $1.ordner.filter { $0.ordner != nil }.count }
+    // Reiter auf- oder zuklappen. Der Zustand bleibt, solange die App läuft. Standard: aufgeklappt.
+    public static func klappen(_ p: Projekte, _ schluessel: String) {
+        if p.popupZu.contains(schluessel) { p.popupZu.remove(schluessel) } else { p.popupZu.insert(schluessel) }
+    }
+
+    // Sichtbare Zeilen: Projekt, darunter seine Sessions ohne Ordner, dann je Ordner seine Sessions.
+    // Ein zugeklappter Reiter blendet alles unter sich aus. Zahlen am Reiter zählen alle Sessions darunter, auch zugeklappte.
+    public static func zeilen(_ p: Projekte, offen: Bool) -> [PopupZeile] {
+        func reiter(_ id: String, _ ebene: Int, _ titel: String, _ liste: [AgentSession]) -> PopupZeile {
+            PopupZeile(id: id, ebene: ebene, titel: titel, session: nil, warten: liste.filter(\.wartet).count,
+                       arbeiten: liste.filter(\.arbeitet).count, auf: !p.popupZu.contains(id))
+        }
+        func session(_ s: AgentSession, _ ebene: Int) -> PopupZeile {
+            PopupZeile(id: s.id, ebene: ebene, titel: p.ordnerUndName(s).name, session: s, warten: 0, arbeiten: 0, auf: false)
+        }
+        var z: [PopupZeile] = []
+        for projekt in projekte(p, offen: offen) {
+            let kopf = reiter(schluessel(offen: offen, projekt.pfad), 0, Projekte.name(projekt.pfad), projekt.ordner.flatMap(\.sessions))
+            z.append(kopf)
+            guard kopf.auf else { continue }
+            for o in projekt.ordner {
+                guard let name = o.ordner else { z += o.sessions.map { session($0, 1) }; continue }
+                let ordner = reiter(schluessel(offen: offen, projekt.pfad, ordner: name), 1, name, o.sessions)
+                z.append(ordner)
+                if ordner.auf { z += o.sessions.map { session($0, 2) } }
+            }
+        }
+        return z
+    }
+
+    // Einrückung je Ebene: Ordner unter dem Projektnamen, Sessions im Ordner unter dem Ordnernamen.
+    static func einzug(_ ebene: Int) -> CGFloat { 10 + CGFloat(ebene) * 20 }
+
+    static func hoehe(_ z: PopupZeile) -> CGFloat { z.session == nil && z.ebene == 0 ? projektHoehe : zeilenHoehe }
+
+    // Höhe des Popups: die ersten `bis` sichtbaren Zeilen samt Abständen und Rand. Was darüber hinausgeht, wird gescrollt.
+    public static func hoehe(_ p: Projekte, offen: Bool, bis: Int = maxZeilen) -> CGFloat {
+        let z = zeilen(p, offen: offen)
+        guard !z.isEmpty else { return 62 }   // „Alles ruhig“ oder „Nichts offen“
+        var h: CGFloat = 18
+        for (i, zeile) in z.prefix(bis).enumerated() {
+            h += hoehe(zeile) + (i > 0 ? abstand : 0) + (i > 0 && zeile.ebene == 0 ? abstand : 0)
+        }
+        return h
     }
 
     // Für die Bilder: die Liste ohne Panel (offen = Liste „offen“, sonst die Liste unter der Glühbirne).
     public static func vorschau(_ p: Projekte, offen: Bool) -> AnyView {
-        offen ? AnyView(OffenListe(p: p)) : AnyView(MeldungsListe(p: p))
+        AnyView(MeldungsListe(p: p, offen: offen))
     }
 }
 
