@@ -178,6 +178,7 @@ extension Fenster {
     }
 
     // 5. Chat-Prozess mit --resume, Ansicht umschalten. Vorher Prüfung auf einen zweiten Prozess (auf eine Waise wird gewartet).
+    // Den eigenen Titel als --name und das Verwerfen alter Befehle macht ChatProtokoll für jeden Chat-Start mit --resume.
     func chatStarten(key: String, ordner o: String, name: String) {
         ohneDoppel(key, abbruch: { [weak self] in self?.zurProjekt() }) { [weak self] _ in
             guard let self else { return }

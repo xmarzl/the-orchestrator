@@ -193,6 +193,7 @@ pruefe(h0 > 0 && h11 > h0 + 100 && abs(hLeer - h0) < 0.5, "Feldhöhe wächst und
 print("Selbsttest \(geprueft)/\(geprueft) grün")
 doppelSelbsttest()   // doppelte Sessions: Erkennung, Fortsetzen, Liste, Waisen (DoppelSelbsttest.swift)
 nameSelbsttest()     // Sessionname: eigener Titel vor Agent-Name, Fortsetzen mit --name, kein Umbenennen (NameSelbsttest.swift)
+befehlSelbsttest()   // alte Befehle: Zeitstempel, Verwerfen vor dem Fortsetzen, Chat-Fortsetzen mit --name (BefehlSelbsttest.swift)
 
 let s = Sitzung(fenster: "bild", ordner: "/tmp", sessionID: "3f9c2a71-5b8e-4d2c-9a1f-7e6b0c4d2e18")
 s.modus = "bypassPermissions"

@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
-import { abschnitte, anhang, bestaetigung, dauer, lesen } from './logik'
+import { BEFEHL_FRIST, abschnitte, anhang, befehlGilt, bestaetigung, dauer, lesen } from './logik'
 import { ABGELEHNT, auswahlAntworten, auswahlFrage, entscheiden, freigabeFrage, kurzbeschreibung, planAbgelehnt } from './rueckfrage'
 import type { Antwort, Frage } from './rueckfrage'
 
@@ -210,6 +210,24 @@ test('Leitstand: kein Pane, Modus als Datei, Rückmeldungen aus der Fensterdatei
   // In The Orchestrator geht nichts unsichtbar mit, die Fensterdatei bleibt unverändert.
   expect(kontext).toEqual([])
   expect(JSON.parse(dateien.get(RUECK) ?? '{}').haken['1:pane automatisch öffnen?']).toBe('an')
+})
+
+test('befehlGilt: Befehle aus der App gelten 30 s, Zeitstempel vor Dateizeit', () => {
+  const jetzt = 1_796_000_000_000
+  const TAG = 86_400_000
+  expect(BEFEHL_FRIST).toBe(30000)
+  // Mit Zeitstempel zählt nur er.
+  expect(befehlGilt({ zeit: jetzt - 1000 }, jetzt - 1000, jetzt)).toBe(true)
+  expect(befehlGilt({ zeit: jetzt - 30000 }, jetzt, jetzt)).toBe(true)
+  expect(befehlGilt({ zeit: jetzt - 30001 }, jetzt, jetzt)).toBe(false)
+  expect(befehlGilt({ zeit: jetzt - 2 * TAG }, jetzt, jetzt)).toBe(false)
+  expect(befehlGilt({ zeit: jetzt - 5000 }, jetzt - 2 * TAG, jetzt)).toBe(true)
+  expect(befehlGilt({ zeit: jetzt + 60000 }, jetzt, jetzt)).toBe(false)
+  // Alte Dateien ohne Zeitstempel (oder mit kaputtem): nach der Dateizeit.
+  expect(befehlGilt({ befehle: [{ command: 'rename', args: 'x' }] }, jetzt - 10000, jetzt)).toBe(true)
+  expect(befehlGilt({ befehle: [{ command: 'rename', args: 'x' }] }, jetzt - 2 * TAG, jetzt)).toBe(false)
+  expect(befehlGilt({ zeit: String(jetzt) }, jetzt - 60000, jetzt)).toBe(false)
+  expect(befehlGilt({ zeit: Number.NaN }, jetzt - 1000, jetzt)).toBe(true)
 })
 
 // Rückfragen: Freigaben, Auswahlfragen und Plan-Freigaben in The Orchestrator.
