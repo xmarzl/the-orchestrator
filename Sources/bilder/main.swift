@@ -195,6 +195,7 @@ doppelSelbsttest()   // doppelte Sessions: Erkennung, Fortsetzen, Liste, Waisen 
 nameSelbsttest()     // Sessionname: eigener Titel vor Agent-Name, Fortsetzen mit --name, kein Umbenennen (NameSelbsttest.swift)
 befehlSelbsttest()   // alte Befehle: Zeitstempel, Verwerfen vor dem Fortsetzen, Chat-Fortsetzen mit --name (BefehlSelbsttest.swift)
 MainActor.assumeIsolated { kontingentSelbsttest() }   // Prognose „reicht bis …“ in 5h, 7 Tage, Fable (KontingentSelbsttest.swift)
+sterneSelbsttest()   // Sterne: Flags für neue Sessions, Speicher, Wechsel nur für die Session (SterneSelbsttest.swift)
 
 let s = Sitzung(fenster: "bild", ordner: "/tmp", sessionID: "3f9c2a71-5b8e-4d2c-9a1f-7e6b0c4d2e18")
 s.modus = "bypassPermissions"
@@ -309,11 +310,12 @@ png(
     }, 1500, 900, "fenster")
 
 png(KopfLeiste(s), 1060, 48, "kopf")
+// Haken = offene Session, gefüllter Stern = Standard für neue Sessions. Modus: beides auf Bypass, Modell und Effort: verschieden.
 png(HStack(alignment: .top, spacing: 12) {
-    Auswahl.vorschau(Auswahl.modi, aktuell: "bypassPermissions").frame(width: 190)
-    Auswahl.vorschau(Auswahl.modelle, aktuell: "fable").frame(width: 190)
-    Auswahl.vorschau(Auswahl.efforts, aktuell: "medium").frame(width: 190)
-}.padding(12), 630, 210, "dropdowns")
+    Auswahl.vorschau(Auswahl.modi, aktuell: "bypassPermissions", sterne: true, stern: "bypassPermissions").frame(width: 206)
+    Auswahl.vorschau(Auswahl.modelle, aktuell: "fable", sterne: true, stern: "opus").frame(width: 206)
+    Auswahl.vorschau(Auswahl.efforts, aktuell: "medium", sterne: true, stern: "high").frame(width: 206)
+}.padding(12), 678, 210, "dropdowns")
 MainActor.assumeIsolated {
     precondition(UpdateInfo.neuer("0.19.0", als: "0.18.7") && UpdateInfo.neuer("0.18.10", als: "0.18.9") && UpdateInfo.neuer("1.0", als: "0.99.9"), "Update: neuere Version erkannt")
     precondition(!UpdateInfo.neuer("0.18.7", als: "0.18.7") && !UpdateInfo.neuer("0.18.2", als: "0.18.7") && !UpdateInfo.neuer("abc", als: "0.18.7"), "Update: gleiche, ältere und ungültige Version nicht")

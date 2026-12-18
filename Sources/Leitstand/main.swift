@@ -736,8 +736,10 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
         let startTippt = fenster.firstResponder is NSText
         // Fortsetzen: ein zweiter Klick während des Starts startet nichts (Doppelstart.swift).
         if let id { guard Fenster.imStart.insert(id).inserted else { return } }
+        // Sterne der Kopfleiste nur für eine neue Session, hier auf dem Hauptthread gelesen.
+        let sterne = id == nil ? StandardSterne.shared.stand : StandardStart.Stand()
         DispatchQueue.global(qos: .userInitiated).async {
-            let neu = ClaudeAufruf.hintergrund(ordner: ordner, fortsetzen: id, name: sessionName)
+            let neu = ClaudeAufruf.hintergrund(ordner: ordner, fortsetzen: id, name: sessionName, sterne: sterne)
             let kopie = ClaudeAufruf.kopieGeblieben
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
@@ -773,7 +775,9 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
 
     func sichtbarStarten(ordner: String, titel name: String, name sessionName: String? = nil, zeigen: Bool = true) {
         let id = UUID().uuidString.lowercased()
-        starten(key: id, ordner: ordner, befehl: ClaudeAufruf.testArgumente + "--session-id \(q(id))" + (sessionName.map { " --name \(q($0))" } ?? ""))
+        // Neue Session: Sterne der Kopfleiste als Flags (StandardStart), Testschalter mit Vorrang.
+        let flags = StandardStart.neu(StandardSterne.shared.stand, ordner: ordner).map { q($0) + " " }.joined()
+        starten(key: id, ordner: ordner, befehl: flags + "--session-id \(q(id))" + (sessionName.map { " --name \(q($0))" } ?? ""))
         if let n = sessionName { projekte.namen[id] = n }
         titel[id] = name
         if zeigen { zeigeSession(id) } else { terminals[id]?.isHidden = true }
@@ -832,8 +836,11 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
         switch art {
         case "uebersicht": zurProjekt()
         case "neuesession": neueSessionBenennen()
-        case "modell": sitzung.befehl("model", wert)
-        case "effort": sitzung.befehl("effort", wert)
+        // Nur für diese Session: Claude speichert /model und /effort sonst als Standard, NurSitzung setzt das zurück.
+        case "modell", "effort":
+            let befehl = art == "modell" ? "model" : "effort"
+            if !sitzung.sessionID.isEmpty { NurSitzung.beobachten(befehl, befehlPfad: Sitzung.befehlPfad(sitzung.sessionID)) }
+            sitzung.befehl(befehl, wert)
         case "modus": modusSetzen(wert, rest: 8)
         default: break
         }
