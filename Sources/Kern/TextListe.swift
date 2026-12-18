@@ -223,6 +223,11 @@ public final class ListenText: NSTextView {
     // Kein Kontextmenü des Systems.
     public override func menu(for event: NSEvent) -> NSMenu? { nil }
 
+    // Kein Scrollen im Hintergrund (Responsive Scrolling): sonst verfolgt das NSScrollView die Geste in einer eigenen Schleife,
+    // die Ereignisse laufen nicht mehr über NSApp.sendEvent und der Wisch-Wächter im Fenster sieht nur den Anfang.
+    // Wischen zur Seite ging über Chat, Log und Befehle deshalb nicht.
+    public override class var isCompatibleWithResponsiveScrolling: Bool { false }
+
     // Alles markieren: vorher alle Einträge bauen, auch die oberhalb des Fensters.
     public override func selectAll(_ sender: Any?) {
         flaeche?.allesZeigen()

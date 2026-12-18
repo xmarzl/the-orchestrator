@@ -372,13 +372,17 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
                 guard let s = self, e.window === s.fenster else { return e }
                 if s.einstellungen.offen { return s.einstellungen.taste(e) ? nil : e }
                 if s.suche.taste(e) { return nil }
-                // Übersicht: Pfeiltasten wandern durch die Sessions, Enter öffnet, Pfeil rechts geht zurück in die Session.
-                // Nicht beim Tippen in einem Feld.
-                if !s.inSession, !s.suche.offen, s.projekte.umbenennt == nil, s.projekte.benennt == nil, s.projekte.entwurfPfad == nil,
-                   !(s.fenster.firstResponder is NSText), e.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty {
-                    if e.keyCode == 124 { return s.sessionWieder() ? nil : e }
-                    if s.projekte.taste(e.keyCode) { return nil }
+                // Übersicht: Pfeiltasten wie Wischen (links, rechts) und Scrollen (hoch, runter), Pfeiltasten.swift.
+                // Nicht beim Tippen in einem Feld, nicht bei offenem Menü, nicht mit Cmd, Option, Ctrl oder Shift.
+                let zusatz = Pfeiltasten.zusatz(e.modifierFlags)
+                let lage = Pfeiltasten.Lage(inSession: s.inSession, schreibt: s.suche.offen || !s.uebersichtFrei, menueOffen: Auswahl.offen, zusatz: zusatz)
+                switch Pfeiltasten.weg(e.keyCode, lage) {
+                case .wisch(let rechts): return s.wischAusloesen(rechts: rechts) ? nil : e
+                case .scroll(let runter): return s.projekte.scrollSchritt(runter: runter) ? nil : e
+                case .weiter: break
                 }
+                // Enter öffnet die markierte Session, Esc hebt die Auswahl auf.
+                if !s.inSession, !s.suche.offen, s.uebersichtFrei, !zusatz, !Pfeiltasten.istPfeil(e.keyCode), s.projekte.taste(e.keyCode) { return nil }
                 return e
             }
         }
@@ -605,9 +609,9 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
         }
     }
 
-    // Fertige Wischgeste, links = zurück, rechts = hinein.
+    // Fertige Wischgeste und Pfeil links/rechts in der Übersicht, links = zurück, rechts = hinein.
     // Session -> links -> Sessions des Projekts -> links -> Projektkarten.
-    // Karten -> rechts -> markiertes Projekt -> rechts -> markierte Session.
+    // Karten -> rechts -> markiertes Projekt -> rechts -> markierte Session (Projekte.seitwaerts).
     // Hoch und runter markiert dazwischen das Projekt oder die Session (Scroll in der Übersicht).
     func wischAusloesen(rechts: Bool) -> Bool {
         if inSession {
@@ -616,10 +620,7 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
             return true
         }
         guard uebersichtFrei else { return false }
-        if projekte.offen != nil { return rechts ? sessionWieder() : projekte.rausgehen() }
-        guard rechts else { return false }
-        if projekte.ansicht == .projekte { return projekte.hineingehen(vorgabe: aktuell.flatMap { ordner[$0] }) }
-        return sessionWieder()
+        return projekte.seitwaerts(rechts: rechts, vorgabe: aktuell.flatMap { ordner[$0] }) { sessionWieder() }
     }
 
     // Die Übersicht nimmt Gesten nur an, solange nirgends ein Name getippt wird.
@@ -1731,8 +1732,9 @@ final class App: NSObject, NSApplicationDelegate {
         }
     }
 
-    // Übersicht prüfen: aktiv, projekte, projekt:<n> (n-tes Projekt öffnen), runter, hoch (Tasten durch die Ereignisschlange),
-    // zurueck:<n> (so tun, als wäre die n-te sichtbare Session offen gewesen, dann zurück wie per Wischen).
+    // Übersicht prüfen: aktiv, projekte, projekt:<n> (n-tes Projekt öffnen), links, rechts, runter, hoch, return, umschalt:<pfeil>
+    // (Tasten durch die Ereignisschlange), zurueck:<n> (so tun, als wäre die n-te sichtbare Session offen gewesen, dann zurück wie per Wischen),
+    // klappen:<titel> (Ordner oder Projekt im Baum „Aktiv“), testdaten (erfundene Projekte und Sessions, die Abfrage hält an).
     func uebersichttest(_ f: Fenster, _ schritte: [String]) {
         let p = f.projekte
         // Der Test öffnet keine echte Session: er merkt sich nur, welche geöffnet würde.
@@ -1742,20 +1744,30 @@ final class App: NSObject, NSApplicationDelegate {
         p.neueSession = { _, name in neu = "Projekt:" + (name ?? "-") }
         p.neueSessionInGruppe = { _, g, name in neu = "Gruppe \(p.offen.flatMap { o in p.gruppen[o]?.first { $0.id == g }?.name } ?? "?"):" + (name ?? "-") }
         func feld() -> NSTextView? { f.fenster.firstResponder as? NSTextView }
-        func taste(_ code: UInt16, _ z: String) {
-            if let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.numericPad, .function], timestamp: ProcessInfo.processInfo.systemUptime,
+        func taste(_ code: UInt16, _ z: String, _ mods: NSEvent.ModifierFlags = [.numericPad, .function]) {
+            if let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: mods, timestamp: ProcessInfo.processInfo.systemUptime,
                                         windowNumber: f.fenster.windowNumber, context: nil, characters: z, charactersIgnoringModifiers: z, isARepeat: false, keyCode: code) {
                 NSApp.postEvent(e, atStart: false)
             }
         }
+        let pfeile: [String: (UInt16, String)] = ["links": (123, "\u{F702}"), "rechts": (124, "\u{F703}"), "runter": (125, "\u{F701}"), "hoch": (126, "\u{F700}")]
         func schritt(_ i: Int) {
             guard i < schritte.count else { return }
             let s = schritte[i]
+            // Erst ohne laufende Abfrage: sonst überschreibt ihr Ergebnis die erfundenen Sessions.
+            if s == "testdaten", abfrageLaeuft || verlaufLaeuft {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { MainActor.assumeIsolated { schritt(i) } }
+                return
+            }
             if s == "aktiv" { p.ansicht = .aktiv; p.offen = nil }
             else if s == "projekte" { p.ansicht = .projekte; p.offen = nil }
             else if s.hasPrefix("projekt:"), let pfad = p.reihenfolge.first(where: { Projekte.name($0) == s.dropFirst(8) }) { p.ansicht = .projekte; p.offen = pfad }
-            else if s == "runter" { taste(125, "\u{F701}") }
-            else if s == "rechts" { taste(124, "\u{F703}") }
+            else if let (code, z) = pfeile[s] { taste(code, z) }
+            else if s.hasPrefix("umschalt:"), let (code, z) = pfeile[String(s.dropFirst(9))] { taste(code, z, [.numericPad, .function, .shift]) }
+            else if s == "return" { taste(36, "\r", []) }
+            else if s == "testdaten" { testdatenSetzen(p) }
+            else if s.hasPrefix("klappen:"), let z = (p.offen != nil && p.imProjekt == .aktiv ? p.aktivBaum(in: p.offen) : p.aktivBaum())
+                        .first(where: { $0.session == nil && $0.titel == s.dropFirst(8) }) { p.aktivKlappen(z.id) }
             else if s == "projektaktiv" { p.nurAktivImProjekt = true }
             else if s == "projektalle" { p.nurAktivImProjekt = false }
             else if s == "projektresume" { p.imProjekt = .resume; p.verlaufLaden?() }
@@ -1797,7 +1809,6 @@ final class App: NSObject, NSApplicationDelegate {
                 let l = p.skillsLesen(z)
                 print("uebersichttest skills \(z.id.prefix(8)): \(l.count) finish=\(l.contains { $0.hasSuffix(":finish") || $0 == "finish" }) erste=\(l.prefix(8))")
             }
-            else if s == "hoch" { taste(126, "\u{F700}") }
             else if s.hasPrefix("zurueck:"), let n = Int(s.dropFirst(8)) {
                 let folge = p.sichtbareFolge()
                 if n < folge.count {
@@ -1829,6 +1840,41 @@ final class App: NSObject, NSApplicationDelegate {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { MainActor.assumeIsolated { warten(n + 1) } }
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { MainActor.assumeIsolated { warten(0) } }
+    }
+
+    // Erfundene Projekte und Sessions für den Übersichtstest: drei Karten, Ordner „Sprint 12“ und „Release 2.4“, zwei Verläufe für Resume.
+    // Die Abfrage von `claude agents` und der Verläufe hält an, sonst stünden gleich wieder die echten Sessions da.
+    func testdatenSetzen(_ p: Projekte) {
+        abfrageTakt?.invalidate()
+        abfrageTakt = nil
+        abfrageLaeuft = true
+        verlaufLaeuft = true
+        let basis = "/Users/demo/Projekte"
+        let web = "\(basis)/website-relaunch", mobil = "\(basis)/mobile-app", daten = "\(basis)/data-pipeline"
+        func sess(_ id: String, _ name: String, _ pfad: String, _ state: String, _ zeit: Double, kind: String = "background") -> AgentSession {
+            AgentSession(id: id, kurz: id + "000000", name: Projekte.name(pfad) + " - " + name, cwd: pfad, kind: kind, state: state, startedAt: zeit)
+        }
+        p.reihenfolge = [web, mobil, daten]
+        for (pfad, name) in [(web, "Sprint 12"), (mobil, "Release 2.4")] where !(p.gruppen[pfad] ?? []).contains(where: { $0.name == name }) {
+            p.gruppeAnlegen(pfad)
+            if let g = p.gruppen[pfad]?.first { p.gruppeAendern(g.id, pfad: pfad) { $0.name = name } }
+        }
+        p.benennt = nil
+        p.setzen([
+            sess("a1", "_ - Login-Seite überarbeiten", web, "blocked", 1796727412),
+            sess("a2", "Sprint 12 - API-Tests reparieren", web, "working", 1796735584),
+            sess("a6", "Sprint 12 - Suchindex aufbauen", web, "blocked", 1796720000),
+            sess("a3", "_ - Release-Notes schreiben", web, "done", 1796700000),
+            sess("b1", "_ - Push-Benachrichtigungen", mobil, "working", 1796730000),
+            sess("b3", "Release 2.4 - Login per Face-ID", mobil, "blocked", 1796736000),
+        ])
+        p.verlaufAlle = [web: [sess("r1", "_ - Cookie-Banner prüfen", web, "", 1796400000, kind: "beendet"),
+                               sess("r2", "_ - Sitemap erzeugen", web, "", 1796100000, kind: "beendet")]]
+        p.verlaufLaden = nil
+        p.ansicht = .projekte
+        p.offen = nil
+        p.markiert = nil
+        p.markiertProjekt = nil
     }
 
     // Einstellungsmenü prüfen, ohne zu klicken: Schritte im Abstand von 1 s über die Logik des Menüs.
