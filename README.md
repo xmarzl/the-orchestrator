@@ -177,7 +177,7 @@ Danach fehlt nur die Anweisung für die Notizdatei: [bruecke/notizdatei-anleitun
 **Chat-Ansicht (optional)**
 - Zweite Ansicht je Session, ohne Terminal: `claude -p` mit stream-json, ein eigenes Eingabefeld, keine TUI-Eingabezeile darunter.
 - Aus per Standard. Einstellungsmenü (Cmd+,), Gruppe „The Orchestrator“, Zeile „Chat-Ansicht“. `LEITSTAND_CHAT=1` schaltet sie nur für einen Lauf an.
-- Bei „an“ steht in der Kopfleiste der Umschalter Terminal | Chat. Standard je Session bleibt Terminal.
+- Die Einstellung gilt für neue Sessions. Bei „an“ starten sie im Chat, bei „aus“ im Terminal.
 - Chat-Liste: Text mit Markdown, Tool-Aufrufe zugeklappt, Subagenten als Karte mit ihren Zeilen darin, Hooks als eine Zeile.
 - Befehle im Eingabefeld: Tippst du `/` und einen Anfang, zeigt die App die Vorschläge. Die Leertaste übernimmt den markierten Vorschlag (Autofill wie Tab). Ein Befehl, der genau getippt ist, geht vor.
 - Eingabefeld wie im Terminal: Entwurf, Verlauf mit Pfeil hoch, Vorschläge mit `/`, Bild einfügen oder ziehen. Senden während Claude arbeitet reiht die Nachricht ein.
@@ -187,14 +187,14 @@ Danach fehlt nur die Anweisung für die Notizdatei: [bruecke/notizdatei-anleitun
 - Zwischennachrichten (Text vor einem Werkzeugaufruf) stehen als eine Zeile, Klick klappt auf.
 - Berechtigungsfrage als Karte: Ja, Ja immer, Nein. „Ja immer“ gilt für diesen Prozess und wird in `.claude/settings.local.json` des Ordners gespeichert.
 - Kontext-Balken aus der `usage` der letzten Antwort, 5h und 7 Tage aus `rate_limit_event`.
-- Umschalten einer laufenden Session: Terminal schließen, Hintergrund-Session mit `claude stop` anhalten, Chat-Prozess mit `--resume`. Zurück: Chat schließen, Session im Hintergrund fortsetzen, anhängen. Nur wenn Claude nicht arbeitet.
+- Nie zwei Prozesse auf einer Session: Läuft sie schon im Fenster, zeigt die App sie nur. Ein Chat aus einem früheren App-Lauf (Waise) wird beendet, dann geht die Session weiter. Cmd+Q beendet alle Chat-Prozesse.
+- Fortsetzen behält die ID: Hintergrund-Sessions mit `--bg --resume`, alle anderen mit `--resume` im Terminal.
 - Panel, Notizdatei und Hooks laufen wie im Terminal (gleiche Session-ID).
 - Nicht im Chat: Hintergrund-Sessions (`--bg` und `-p` schließen sich aus), Menüs von Claude als Text, `/resume`.
 - Bericht und Testplan: `docs/chat-ansicht/bericht.md`.
 
 ![Chat-Ansicht mit Subagent und MCP-Aufruf](docs/bilder/chat-ansicht.png)
 ![Berechtigungsfrage im Chat](docs/bilder/chat-karte.png)
-![Umschalter in der Kopfleiste](docs/bilder/kopf-umschalter.png)
 
 **Panel rechts**
 - 6 Blöcke: Selbst entschieden, Entscheidung zu treffen, Unklarheiten / Ungeprüft, Ausstehende Fragen, ToDo, ToDo AI.
