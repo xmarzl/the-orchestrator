@@ -42,8 +42,11 @@ public final class EingabeZustand: ObservableObject {
 
     // Probeläufe haben einen eigenen Verlauf: Pfeil hoch holt sonst echte Prompts aus der laufenden App.
     static var verlaufPfad: String {
-        ProcessInfo.processInfo.environment["LEITSTAND_PROBE"] != nil ? NSTemporaryDirectory() + "leitstand-probe-verlauf.json" : "\(Sitzung.basis)/verlauf.json"
+        if let d = verlaufDatei { return d }
+        return ProcessInfo.processInfo.environment["LEITSTAND_PROBE"] != nil ? NSTemporaryDirectory() + "leitstand-probe-verlauf.json" : "\(Sitzung.basis)/verlauf.json"
     }
+    // Selbsttest (bilder): eigene Verlaufsdatei statt der echten.
+    public static var verlaufDatei: String? = nil
     public static var bilderOrdner: String { Bilderablage.ordner }
 
     // Ohne sichtbares Zeichen: Leerraum, Steuer- und Formatzeichen (Nullbreite-Leerzeichen), U+FFFC (Platzhalter von Diktat
@@ -366,6 +369,9 @@ public final class EingabeZustand: ObservableObject {
 public final class EingabeText: NSTextView {
     weak var z: EingabeZustand?
     static let maxHoehe: CGFloat = 230
+
+    // Wie ListenText: kein Scrollen im Hintergrund, damit Wischen auch über dem Eingabefeld beim Wisch-Wächter ankommt.
+    public override class var isCompatibleWithResponsiveScrolling: Bool { false }
 
     override public var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: hoehe(fuer: bounds.width)) }
 

@@ -94,7 +94,15 @@ Danach fehlt nur die Anweisung für die Notizdatei: [bruecke/notizdatei-anleitun
 - Umbenennen setzt den Cursor sofort ins Feld, der alte Name ist markiert.
 - Wischen mit zwei Fingern in einer Session führt zurück in die Übersicht. Die Session ist dort blau markiert.
 - Wischen nach rechts in der Übersicht führt zurück in die markierte Session.
-- Pfeil hoch und Pfeil runter wandern durch die Sessions, Enter und Pfeil rechts öffnen die markierte.
+- Pfeiltasten in der Übersicht wie Wischen und Scrollen:
+  - Pfeil links: eine Ebene zurück, vom Projekt (auch Reiter „Aktiv“ und „Resume“) in die Projektliste.
+  - Pfeil rechts: eine Ebene hinein, in der Projektliste ins markierte Projekt, sonst in die markierte Session.
+  - Pfeil hoch und runter: in der Projektliste von Karte zu Karte, sonst von Session zu Session.
+  - Enter öffnet die markierte Session.
+  - Nicht beim Schreiben: Hat ein Textfeld den Fokus (Suche, Umbenennen, neue Session benennen, Einstellungen), gehören die Pfeiltasten dem Feld.
+  - Ist ein Menü oder Popup offen, schließt die Pfeiltaste es nur. Mit Cmd, Option, Ctrl oder Shift bleibt die Taste, wie sie war.
+- In der Session gehören die Pfeiltasten dem Eingabefeld und Claude. Nur Pfeil links im leeren Feld führt zurück.
+- Wischen geht auch mit dem Zeiger über Chat, Log, Befehlen und dem Eingabefeld.
 - Sessions in einem Worktree (`<projekt>/.claude/worktrees/<name>`) stehen beim Projekt davor, nicht in einem eigenen Projekt.
 - Pfeil zurück aus einer Worktree-Session führt ins Projekt. Gespeicherte Reihenfolge, Gruppen und Pins werden beim Laden auf den Projektordner zusammengeführt. Verläufe aus Worktree-Ordnern erscheinen unter Beendet und Resume, gelöschte Worktrees nicht.
 - Projekte entstehen nur von Hand (Plus oben oder Startordner). Sessions in Ordnern ohne Projekt erscheinen nur unter „Aktiv“ mit dem Ordnernamen, ohne Karte. Pfeil zurück führt dann nach „Aktiv“.
@@ -163,7 +171,7 @@ Danach fehlt nur die Anweisung für die Notizdatei: [bruecke/notizdatei-anleitun
   - `@` schlägt Dateien des Projektordners vor.
   - Cmd+V fügt Bilder an der Schreibstelle als „[Bild 1]“ ein, danach geht das Schreiben weiter.
   - Bilder und Dateien lassen sich irgendwo auf das Session-Fenster ziehen und landen im Eingabefeld.
-  - Pfeil hoch holt frühere Eingaben, Pfeil links im leeren Feld führt zurück zum Projekt.
+  - Pfeil hoch holt frühere Eingaben, Pfeil links im leeren Feld führt zurück zum Projekt. Steht Text im Feld, bewegen die Pfeiltasten den Cursor.
   - `!befehl` läuft als Shell-Befehl wie in Claude Code.
   - Esc unterbricht Claude, Shift+Tab schaltet den Modus. Ctrl+A, E, K, P, N, F, B, H und D bearbeiten im Feld das Feld. Alle anderen Ctrl-Tasten gehen unverändert an Claude, auch Chords wie Ctrl+X Ctrl+S. Hat das Terminal den Fokus, gehen alle Ctrl-Tasten an Claude.
 - Rückfragen per Klick: Freigaben, Auswahlfragen und Plan-Freigaben erscheinen als Karte über dem Eingabefeld.
@@ -286,7 +294,7 @@ LEITSTAND_PROBE=/tmp/probe.png LEITSTAND_START=session .build/debug/Leitstand "<
 `LEITSTAND_SENDETEST="<text>"` schickt Texte über das Eingabefeld, mehrere mit `|||` getrennt, `vorher [BILD:<pfad>] nachher` setzt ein Bild mitten in den Text, `PANEL:<antwort>|<text>` beantwortet vorher eine Frage im Panel, `ABLAGE:<pfad>|<text>` legt eine Datei wie beim Ziehen ab, `TIPPEN:<text>` schreibt nur ins Feld.
 `LEITSTAND_PROTOKOLL=1` meldet jede Sekunde, ob das Eingabefeld Claudes Zeile abdeckt.
 `LEITSTAND_EINSTELLUNGEN=<datei>` lässt das Einstellungsmenü eine andere Datei lesen und schreiben, `LEITSTAND_EINSTELLTEST="oeffnen|||setze:effortLevel=\"high\"|||standard:effortLevel"` prüft es ohne Klick.
-`LEITSTAND_UEBERSICHTTEST="aktiv|||runter|||projekt:<name>|||projektaktiv|||hoch|||rechts|||wisch:rechts|||zurueck:2"` prüft Reiter, Pfeiltasten, Wischen (`wisch:rechts` hinein, `wisch:links` zurück), Scrollen (`scroll:runter`, `scroll:hoch` bewegen die Markierung, in der Projektliste die Karte) und die Rückkehr aus einer Session. Der Test öffnet keine echte Session. `skills:<n>` listet die Skills der n-ten sichtbaren Session. `waehle:<n>`, `bereich:<n>`, `klick:<n>`, `shift:<n>` und `auswahlmenue` prüfen die Mehrfachauswahl. `projektresume` öffnet den Reiter „Resume“, `resumeliste` zeigt seine ersten Einträge. `gruppe:<name>`, `entwurf`, `entwurfgruppe:<name>`, `umbenennen:<n>`, `tippen:<text>`, `enter` und `esc` prüfen Benennen und Umbenennen. Neue Sessions startet der Test dabei nicht.
+`LEITSTAND_UEBERSICHTTEST="aktiv|||runter|||projekt:<name>|||projektaktiv|||hoch|||rechts|||wisch:rechts|||zurueck:2"` prüft Reiter, Pfeiltasten (`links`, `rechts`, `hoch`, `runter`, `return`, `umschalt:<pfeil>` mit Shift), Wischen (`wisch:rechts` hinein, `wisch:links` zurück), Scrollen (`scroll:runter`, `scroll:hoch` bewegen die Markierung, in der Projektliste die Karte) und die Rückkehr aus einer Session. Der Test öffnet keine echte Session. `testdaten` ersetzt die Sessions durch erfundene (drei Projekte, zwei Ordner, Resume) und hält die Abfrage an, `klappen:<titel>` klappt einen Ordner im Baum „Aktiv“. Dafür mit `CFFIXED_USER_HOME=<leerer ordner>` starten. `skills:<n>` listet die Skills der n-ten sichtbaren Session. `waehle:<n>`, `bereich:<n>`, `klick:<n>`, `shift:<n>` und `auswahlmenue` prüfen die Mehrfachauswahl. `projektresume` öffnet den Reiter „Resume“, `resumeliste` zeigt seine ersten Einträge. `gruppe:<name>`, `entwurf`, `entwurfgruppe:<name>`, `umbenennen:<n>`, `tippen:<text>`, `enter` und `esc` prüfen Benennen und Umbenennen. Neue Sessions startet der Test dabei nicht.
 `LEITSTAND_START=session LEITSTAND_NAME=<name>` startet eine Probe-Session mit Namen.
 `LEITSTAND_SKILLTEST=<skill>` schickt in einer Probe-Session `/<skill>` wie aus dem Rechtsklick-Menü. `LEITSTAND_SKILLHINTERGRUND=<skill>` startet den Skill in der ersten Hintergrund-Session des Ordners, ohne sie zu öffnen. `LEITSTAND_DIALOGTEST` wählt eine Option per Nummer oder Textanfang.
 `LEITSTAND_TASTENTEST="roh:links|||runter|||links"` schickt Tasten in eine offene Session: `roh:` direkt ins Terminal, sonst über den Tastenweg der App. `tippe:<text>`, `leeren`, `uebersicht` und `wieder` prüfen den Entwurf. `terminal` wählt den Reiter Terminal, `zug:<zeile>` markiert per Maus einen Teil der Zeile. `LEITSTAND_TASTENSTART=<s>` legt den Start fest. Probeläufe haben einen eigenen Prompt-Verlauf.

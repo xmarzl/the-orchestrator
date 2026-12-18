@@ -1473,3 +1473,4 @@ MainActor.assumeIsolated { markierSelbsttest(ziel) }
 MainActor.assumeIsolated { sekundenSelbsttest() }   // Zeitblöcke mit Sekunden (SekundenSelbsttest.swift)
 MainActor.assumeIsolated { updateSelbsttest() }     // Nach Updates suchen: Texte, Ablauf ohne Netz, Zeilenzahl (UpdateSelbsttest.swift)
 MainActor.assumeIsolated { designSelbsttest() }     // Hell/Dunkel: Variante je Erscheinung, Live-Wechsel (DesignSelbsttest.swift)
+MainActor.assumeIsolated { pfeilSelbsttest() }      // Pfeiltasten wie Wischen und Scrollen, Eingabefeld, Wischen über Listen (PfeilSelbsttest.swift)
