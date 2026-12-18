@@ -6,7 +6,9 @@ import Kern
 // Alle Daten sind erfunden: keine echten Projekte, Sessions oder Pfade.
 // Aufruf: bilder <zielordner>
 //         bilder --mitschrift <verlauf.jsonl> [<subagents-ordner>]   Parser an einem echten Verlauf prüfen, nur Zählung, keine Bilder
+//         claude --doppel-schlaefer <INT,TERM|keine> …                 Testprozess des Doppelstart-Selbsttests (exec -a claude)
 
+if CommandLine.arguments.count > 2, CommandLine.arguments[1] == "--doppel-schlaefer" { doppelSchlaefer(CommandLine.arguments[2]) }
 if CommandLine.arguments.count > 2, CommandLine.arguments[1] == "--mitschrift" {
     let a = CommandLine.arguments
     let t0 = Date()
@@ -173,6 +175,7 @@ let h0 = feldHoehe(""), h11 = feldHoehe(Array(repeating: "test", count: 11).join
 print("feldhoehe leer=\(h0) elf=\(h11) wieder=\(hLeer)")
 pruefe(h0 > 0 && h11 > h0 + 100 && abs(hLeer - h0) < 0.5, "Feldhöhe wächst und schrumpft")
 print("Selbsttest \(geprueft)/\(geprueft) grün")
+doppelSelbsttest()   // doppelte Sessions: Erkennung, Fortsetzen, Liste, Waisen (DoppelSelbsttest.swift)
 
 let s = Sitzung(fenster: "bild", ordner: "/tmp", sessionID: "3f9c2a71-5b8e-4d2c-9a1f-7e6b0c4d2e18")
 s.modus = "bypassPermissions"
