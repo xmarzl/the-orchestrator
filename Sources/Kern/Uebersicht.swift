@@ -1165,7 +1165,7 @@ public struct Gluehbirne: View {
     }
 }
 
-// Liste unter der Glühbirne: Projekte mit aktiven Sessions. Klick auf das Projekt klappt seine Sessions auf, Klick auf eine Session öffnet sie.
+// Liste unter der Glühbirne: Projekte mit aktiven Sessions. Klick auf das Projekt klappt seine Ordner und Sessions auf, Klick auf eine Session öffnet sie.
 struct MeldungsListe: View {
     @ObservedObject var p: Projekte
 
@@ -1195,21 +1195,10 @@ struct MeldungsListe: View {
                         .contentShape(Rectangle())
                         .onTapGesture { if auf { p.meldungOffen.remove(pfad) } else { p.meldungOffen.insert(pfad) } }
                         if auf {
-                            ForEach(liste) { s in
-                                HStack(spacing: 8) {
-                                    RoundedRectangle(cornerRadius: 2).fill(Status.farbe(s)).frame(width: 5, height: 18)
-                                    Text(p.titel(s)).font(.system(size: 12, weight: .semibold)).lineLimit(1)
-                                    Spacer(minLength: 6)
-                                    Text(Status.text(s)).font(.system(size: 10, weight: .bold)).foregroundColor(s.wartet ? Status.wartet : Farbe.leise)
-                                }
-                                .padding(.leading, 22).padding(.trailing, 10).frame(height: 28)
-                                .background(Farbe.karte.opacity(0.7))
-                                .clipShape(RoundedRectangle(cornerRadius: 7))
-                                .contentShape(Rectangle())
-                                .onTapGesture {
-                                    Auswahl.schliessen()
-                                    p.sessionOeffnen?(s)
-                                }
+                            // Unter dem Projekt: Sessions ohne Ordner, dann je Ordner seine Sessions. Je Session nur ihr Name.
+                            ForEach(p.ordnerBloecke(liste), id: \.ordner) { o in
+                                if let name = o.ordner { MeldungsOrdner(name: name) }
+                                ForEach(o.sessions) { s in MeldungsSession(p: p, s: s, einzug: o.ordner == nil ? 22 : 40) }
                             }
                         }
                     }
@@ -1224,39 +1213,107 @@ struct MeldungsListe: View {
     }
 }
 
+// Ordner in den Listen oben rechts: Sessions mit demselben Ordner im Namen. `ordner` nil = Sessions ohne Ordner.
+public struct OrdnerBlock {
+    public let ordner: String?
+    public let sessions: [AgentSession]
+}
+
 extension Projekte {
     // Offene Sessions aller Projekte: nicht beendet, nicht ausgeblendet, weder arbeitend noch wartend (Claude ist fertig). Neueste zuerst.
     public func offeneSessions() -> [AgentSession] {
         sessions.filter { !$0.beendet && !$0.wartet && !$0.arbeitet && !ausgeblendet.contains($0.id) }
             .sorted { $0.startedAt > $1.startedAt }
     }
+
+    // Ordner (nil = ohne Ordner) und nur der Sessionname, ohne Projekt. Alte Namen ohne Schema wie in `vollerName` umgerechnet.
+    public func ordnerUndName(_ s: AgentSession) -> (ordner: String?, name: String) {
+        if let t = teile(s) { return (t.gruppe, t.name) }
+        if let t = SessionName.teile(normiert(s).voll, projekt: Projekte.name(s.projekt), gruppen: gruppenNamen(s.projekt)) { return (t.gruppe, t.name) }
+        return (nil, titel(s))
+    }
+
+    // Sessions eines Projekts nach Ordner: erst die ohne Ordner, dann die Ordner in der Reihenfolge der Liste. Reihenfolge der Sessions bleibt.
+    public func ordnerBloecke(_ liste: [AgentSession]) -> [OrdnerBlock] {
+        var lose: [AgentSession] = []
+        var ordner: [(name: String, sessions: [AgentSession])] = []
+        for s in liste {
+            guard let o = ordnerUndName(s).ordner else { lose.append(s); continue }
+            if let i = ordner.firstIndex(where: { SessionName.gleich($0.name, o) }) { ordner[i].sessions.append(s) } else { ordner.append((o, [s])) }
+        }
+        return (lose.isEmpty ? [] : [OrdnerBlock(ordner: nil, sessions: lose)]) + ordner.map { OrdnerBlock(ordner: $0.name, sessions: $0.sessions) }
+    }
+
+    // Projekte der Liste in der Reihenfolge ihrer ersten Session, je Projekt seine Ordner.
+    public func nachProjekten(_ liste: [AgentSession]) -> [(pfad: String, ordner: [OrdnerBlock])] {
+        var pfade: [String] = []
+        for s in liste where !pfade.contains(s.projekt) { pfade.append(s.projekt) }
+        return pfade.map { pfad in (pfad, ordnerBloecke(liste.filter { $0.projekt == pfad })) }
+    }
 }
 
-// Liste unter dem Bereich „offen“: eine Zeile je Session, „Projekt - Sessionname“. Klick öffnet die Session.
+// Ordnerzeile in den Listen oben rechts, eingerückt unter dem Projekt.
+struct MeldungsOrdner: View {
+    let name: String
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "folder.fill").font(.system(size: 10)).foregroundColor(Farbe.leise)
+            Text(name).font(.system(size: 11, weight: .bold)).foregroundColor(Farbe.leise).lineLimit(1)
+            Spacer(minLength: 6)
+        }
+        .padding(.leading, 22).padding(.trailing, 10).frame(height: 22)
+    }
+}
+
+// Session in den Listen oben rechts: Statusbalken, nur der Sessionname, rechts der Status. Klick öffnet die Session.
+struct MeldungsSession: View {
+    @ObservedObject var p: Projekte
+    let s: AgentSession
+    let einzug: CGFloat
+    var status = true
+
+    var body: some View {
+        HStack(spacing: 8) {
+            RoundedRectangle(cornerRadius: 2).fill(Status.farbe(s)).frame(width: 5, height: 18)
+            Text(p.ordnerUndName(s).name).font(.system(size: 12, weight: .semibold)).lineLimit(1)
+            Spacer(minLength: 6)
+            if status {
+                Text(Status.text(s)).font(.system(size: 10, weight: .bold)).foregroundColor(s.wartet ? Status.wartet : Farbe.leise)
+            }
+        }
+        .padding(.leading, einzug).padding(.trailing, 10).frame(height: 28)
+        .background(Farbe.karte.opacity(0.7))
+        .clipShape(RoundedRectangle(cornerRadius: 7))
+        .contentShape(Rectangle())
+        .onTapGesture {
+            Auswahl.schliessen()
+            p.sessionOeffnen?(s)
+        }
+    }
+}
+
+// Liste unter dem Bereich „offen“: je Projekt seine Ordner, darunter nur die Sessionnamen. Klick öffnet die Session.
 struct OffenListe: View {
     @ObservedObject var p: Projekte
 
     var body: some View {
         let liste = p.offeneSessions()
         ScrollView(.vertical) {
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 6) {
                 if liste.isEmpty {
                     Text("Nichts offen").font(.system(size: 13, weight: .semibold)).foregroundColor(Farbe.leise)
                         .frame(maxWidth: .infinity).padding(.vertical, 14)
                 }
-                ForEach(liste) { s in
-                    HStack(spacing: 8) {
-                        RoundedRectangle(cornerRadius: 2).fill(Status.farbe(s)).frame(width: 5, height: 18)
-                        Text(p.vollerName(s)).font(.system(size: 12, weight: .semibold)).lineLimit(1)
-                        Spacer(minLength: 6)
-                    }
-                    .padding(.leading, 10).padding(.trailing, 10).frame(height: 28)
-                    .background(Farbe.karte)
-                    .clipShape(RoundedRectangle(cornerRadius: 7))
-                    .contentShape(Rectangle())
-                    .onTapGesture {
-                        Auswahl.schliessen()
-                        p.sessionOeffnen?(s)
+                ForEach(p.nachProjekten(liste), id: \.pfad) { projekt in
+                    VStack(spacing: 4) {
+                        Text(Projekte.name(projekt.pfad)).font(.system(size: 13, weight: .bold)).lineLimit(1)
+                            .padding(.horizontal, 10).frame(maxWidth: .infinity, alignment: .leading).frame(height: 32)
+                            .background(Farbe.karte)
+                            .clipShape(RoundedRectangle(cornerRadius: 7))
+                        ForEach(projekt.ordner, id: \.ordner) { o in
+                            if let name = o.ordner { MeldungsOrdner(name: name) }
+                            ForEach(o.sessions) { s in MeldungsSession(p: p, s: s, einzug: o.ordner == nil ? 22 : 40, status: false) }
+                        }
                     }
                 }
             }
@@ -1283,19 +1340,42 @@ struct Zahl: View {
 }
 
 public enum Meldungen {
+    // Breit genug für den Sessionnamen unter Projekt und Ordner neben „wartet auf dich“.
+    public static let breite: CGFloat = 400
+
     public static func zeigen(_ p: Projekte) {
         // Projekte mit wartenden Sessions sind gleich aufgeklappt.
         p.meldungOffen = Set(p.sessions.filter(\.wartet).map(\.projekt))
-        let aktiv = Set(p.sessions.filter { $0.wartet || $0.arbeitet }.map(\.projekt)).count
-        let zeilen = aktiv + p.sessions.filter { $0.wartet || $0.arbeitet }.count
-        let hoehe = min(460, CGFloat(max(1, zeilen)) * 36 + 30)
-        Auswahl.panelZeigen(AnyView(MeldungsListe(p: p)), breite: 340, hoehe: hoehe, nachLinks: true)
+        Auswahl.panelZeigen(AnyView(MeldungsListe(p: p)), breite: breite, hoehe: hoehe(p), nachLinks: true)
     }
 
     // Liste der offenen Sessions (Bereich rechts neben der Glühbirne).
     public static func offeneZeigen(_ p: Projekte) {
-        let hoehe = min(460, CGFloat(max(1, p.offeneSessions().count)) * 32 + 20)
-        Auswahl.panelZeigen(AnyView(OffenListe(p: p)), breite: 340, hoehe: hoehe, nachLinks: true)
+        Auswahl.panelZeigen(AnyView(OffenListe(p: p)), breite: breite, hoehe: offenHoehe(p), nachLinks: true)
+    }
+
+    // Höhe der Liste unter der Glühbirne: Projekt- und Sessionzeilen, dazu die Ordnerzeilen.
+    public static func hoehe(_ p: Projekte) -> CGFloat {
+        let aktiv = p.sessions.filter { $0.wartet || $0.arbeitet }
+        let projekte = p.nachProjekten(aktiv)
+        let zeilen = projekte.count + aktiv.count
+        return min(460, CGFloat(max(1, zeilen)) * 36 + CGFloat(ordnerZahl(projekte)) * 26 + 30)
+    }
+
+    // Höhe der Liste „offen“: Sessionzeilen, Projektzeilen, Ordnerzeilen.
+    public static func offenHoehe(_ p: Projekte) -> CGFloat {
+        let liste = p.offeneSessions()
+        let projekte = p.nachProjekten(liste)
+        return min(460, CGFloat(max(1, liste.count)) * 32 + CGFloat(projekte.count) * 38 + CGFloat(ordnerZahl(projekte)) * 26 + 20)
+    }
+
+    static func ordnerZahl(_ projekte: [(pfad: String, ordner: [OrdnerBlock])]) -> Int {
+        projekte.reduce(0) { $0 + $1.ordner.filter { $0.ordner != nil }.count }
+    }
+
+    // Für die Bilder: die Liste ohne Panel (offen = Liste „offen“, sonst die Liste unter der Glühbirne).
+    public static func vorschau(_ p: Projekte, offen: Bool) -> AnyView {
+        offen ? AnyView(OffenListe(p: p)) : AnyView(MeldungsListe(p: p))
     }
 }
 

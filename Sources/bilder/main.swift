@@ -1182,6 +1182,55 @@ do {
     pruef(!pt.ungelesen(s["a1"]!), "nach dem Öffnen gelesen")
     print("Selbsttest Übersicht \(geprueft)/\(geprueft) grün")
 }
+// Popups oben rechts (Glühbirne, offen): Projekt, darunter Ordner, darunter nur der Sessionname.
+do {
+    var geprueft = 0
+    func pruef(_ ok: Bool, _ was: String) { precondition(ok, "Popups: " + was); geprueft += 1 }
+    let werkstatt = "\(basis)/Werkstatt", app = "\(basis)/mobile-app"
+    func sess(_ id: String, _ name: String, _ cwd: String, _ state: String, _ zeit: Double) -> AgentSession {
+        AgentSession(id: id, kurz: id + "000000", name: name, cwd: cwd, kind: "background", state: state, startedAt: zeit)
+    }
+    // Zustand je Session: aktiv (Glühbirne) oder alle fertig (offen).
+    func daten(_ aktiv: Bool) -> [AgentSession] {
+        [("k1", "Werkstatt - Stadthalle Nord - Hallenplan für Januar prüfen", "blocked"),
+         ("k2", "Werkstatt - Stadthalle Nord - Newsletter Dezember entwerfen", "working"),
+         ("k3", "Werkstatt - Stadthalle Nord - Rechnung Oktober", "working"),
+         ("r1", "Werkstatt - Radverleih - Storno-Regeln klären", "blocked"),
+         ("l1", "Werkstatt - _ - Steuerordner sortieren", "working"),
+         ("m1", "mobile-app - Release 2.4 - Login per Face-ID", "blocked"),
+         ("m2", "mobile-app - _ - Push-Benachrichtigungen", "working")]
+            .enumerated().map { i, e in
+                sess(e.0, e.1, e.0.hasPrefix("m") ? app : werkstatt, aktiv ? e.2 : "done", 1796736000 - Double(i) * 1000)
+            }
+    }
+    let pa = Projekte(reihenfolge: [werkstatt, app])
+    for name in ["Radverleih", "Stadthalle Nord"] {
+        pa.gruppeAnlegen(werkstatt)
+        pa.gruppeAendern(pa.gruppen[werkstatt]![0].id, pfad: werkstatt) { $0.name = name }
+    }
+    pa.benennt = nil
+    pa.setzen(daten(true))
+    let po = Projekte(reihenfolge: [werkstatt, app])
+    po.setzen(daten(false))
+    let k1 = pa.sessions.first { $0.id == "k1" }!, l1 = pa.sessions.first { $0.id == "l1" }!
+    pruef(pa.ordnerUndName(k1) == ("Stadthalle Nord", "Hallenplan für Januar prüfen"), "Ordner und Name \(pa.ordnerUndName(k1))")
+    pruef(pa.ordnerUndName(l1) == (nil, "Steuerordner sortieren"), "ohne Ordner nur der Name \(pa.ordnerUndName(l1))")
+    pruef(pa.ordnerUndName(sess("x1", "Plakat drucken", werkstatt, "done", 0)) == (nil, "Plakat drucken"), "alter Name ohne Schema")
+    pruef(pa.ordnerUndName(sess("x2", "Radverleih - Fahrplan", werkstatt, "done", 0)) == ("Radverleih", "Fahrplan"), "alter Name mit Ordneranfang")
+    let bloecke = pa.ordnerBloecke(pa.alle(in: werkstatt).filter { $0.wartet || $0.arbeitet })
+    pruef(bloecke.map(\.ordner) == [nil, "Stadthalle Nord", "Radverleih"], "erst ohne Ordner, dann die Ordner \(bloecke.map(\.ordner))")
+    pruef(bloecke.map(\.sessions.count) == [1, 3, 1], "Sessions je Ordner \(bloecke.map(\.sessions.count))")
+    let gross = po.ordnerBloecke([sess("y1", "Werkstatt - Radverleih - A", werkstatt, "done", 0), sess("y2", "Werkstatt - radverleih - B", werkstatt, "done", 0)])
+    pruef(gross.count == 1 && gross[0].sessions.count == 2, "Ordner ohne Groß/Klein zusammen")
+    pruef(po.nachProjekten(po.offeneSessions()).map(\.pfad) == [werkstatt, app], "offen: Projekte nach neuester Session")
+    pa.meldungOffen = [werkstatt, app]
+    let ha = Meldungen.hoehe(pa), ho = Meldungen.offenHoehe(po)
+    png(HStack(alignment: .top, spacing: 16) {
+        Meldungen.vorschau(pa, offen: false).frame(width: Meldungen.breite, height: ha)
+        Meldungen.vorschau(po, offen: true).frame(width: Meldungen.breite, height: ho)
+    }.padding(12).frame(maxHeight: .infinity, alignment: .top).background(Color.white), Meldungen.breite * 2 + 40, max(ha, ho) + 24, "popups")
+    print("Selbsttest Popups \(geprueft)/\(geprueft) grün")
+}
 MainActor.assumeIsolated {
     let dz = DialogZustand()
     dz.imTerminal = {}   // Terminal-Karte zeigt „Im Terminal“, im Chat fehlt der Knopf
