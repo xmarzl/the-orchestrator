@@ -24,12 +24,25 @@ public enum UpdateInfo {
     }
 }
 
+// Stand der letzten Suche, für die Zeile „Nach Updates suchen“ im Einstellungsmenü. Gilt für die automatische und die Hand-Suche.
+public enum UpdateStand: Equatable {
+    case offen                 // noch nicht gesucht
+    case sucht
+    case aktuell               // online gleich oder älter
+    case verfuegbar(String)
+    case keineVerbindung       // Netzfehler, anderer HTTP-Status oder kein gültiger Inhalt
+}
+
 @MainActor
 public final class UpdatePruefung: ObservableObject {
     public static let geteilt = UpdatePruefung()
 
     @Published public private(set) var installiert: String
     @Published public private(set) var neu: String?
+    @Published public private(set) var stand: UpdateStand = .offen
+    @Published public private(set) var zuletzt: Date?
+    // Austauschbar für den Selbsttest: liefert die Online-Version oder nil bei jedem Fehler.
+    public var abfrage: @Sendable (String) async -> String? = { await UpdatePruefung.onlineVersion($0) }
     private var gestartet = false
 
     public init(installiert: String = UpdateInfo.installiert, neu: String? = nil) {
@@ -38,10 +51,12 @@ public final class UpdatePruefung: ObservableObject {
     }
 
     // Nur für Bilder und Tests: feste Werte, keine Anfrage ins Netz.
-    public func vorfuehren(installiert: String, neu: String?) {
+    public func vorfuehren(installiert: String, neu: String?, stand: UpdateStand = .offen, zuletzt: Date? = nil) {
         gestartet = true
         self.installiert = installiert
         self.neu = neu
+        self.stand = stand
+        self.zuletzt = zuletzt
     }
 
     // Beim ersten Aufruf sofort prüfen, danach alle 6 Stunden.
@@ -54,13 +69,40 @@ public final class UpdatePruefung: ObservableObject {
         }
     }
 
+    // Läuft schon eine Suche, zählt deren Ergebnis. Ein Fehler lässt eine gefundene neue Version stehen.
     public func pruefen() {
+        guard stand != .sucht else { return }
+        stand = .sucht
         let aktuell = installiert
+        let f = abfrage
         Task {
-            guard let online = await Self.onlineVersion(aktuell) else { return }
+            let online = await f(aktuell)
+            zuletzt = Date()
+            guard let online else { stand = .keineVerbindung; return }
             let gefunden = UpdateInfo.neuer(online, als: aktuell) ? online : nil
             if gefunden != neu { neu = gefunden }
+            stand = gefunden.map { .verfuegbar($0) } ?? .aktuell
         }
+    }
+
+    // Ergebnis in der Zeile. nil = noch nicht gesucht.
+    public nonisolated static func text(_ stand: UpdateStand, installiert: String) -> String? {
+        switch stand {
+        case .offen: return nil
+        case .sucht: return "Suche …"
+        case .aktuell: return "\(installiert) ist aktuell"
+        case .verfuegbar(let v): return "\(v) verfügbar"
+        case .keineVerbindung: return "Keine Verbindung"
+        }
+    }
+
+    // Zeit der letzten Suche: heute nur die Uhrzeit, sonst mit Datum.
+    public nonisolated static func uhrzeit(_ d: Date, jetzt: Date = Date(), kalender: Calendar = .current) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "de_DE")
+        f.timeZone = kalender.timeZone
+        f.dateFormat = kalender.isDate(d, inSameDayAs: jetzt) ? "HH:mm" : "dd.MM. HH:mm"
+        return f.string(from: d)
     }
 
     nonisolated static func onlineVersion(_ aktuell: String) async -> String? {
@@ -120,5 +162,74 @@ struct VersionZeile: View {
             .underline()
             .contentShape(Rectangle())
             .onTapGesture { NSWorkspace.shared.open(URL(string: url)!) }
+    }
+}
+
+// Zeile „Nach Updates suchen“ am Ende der Gruppe „The Orchestrator“ im Einstellungsmenü.
+// Links installierte Version, Ergebnis und Zeit der letzten Suche, rechts „Jetzt suchen“. Kein System-Dialog.
+// Eine neue Version öffnet per Klick die Projektseite wie der Knopf unten in der Übersicht.
+struct UpdateSucheZeile: View {
+    @ObservedObject var u = UpdatePruefung.geteilt
+
+    static let text = "Fragt auf GitHub die Datei VERSION ab und vergleicht sie mit der installierten Version. Sonst sendet die App nichts. Das passiert auch beim Start und alle 6 Stunden von selbst. Ist eine neue Version da, öffnet ein Klick auf sie die Projektseite. Dort die App laden und mit werkzeuge/einrichten.sh einrichten, wie beim ersten Mal."
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Text("Nach Updates suchen").font(.system(size: 13, weight: .semibold))
+                Image(systemName: "questionmark.circle")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundColor(Farbe.leise)
+                    .contentShape(Rectangle())
+                    .help(UpdateSucheZeile.text)
+            }
+            HStack(spacing: 14) {
+                Text("Installiert \(u.installiert)").foregroundColor(Farbe.leise)
+                ergebnis
+                if let z = u.zuletzt { Text("Zuletzt \(UpdatePruefung.uhrzeit(z))").foregroundColor(Farbe.leise) }
+                Spacer(minLength: 12)
+                suchen
+            }
+            .font(.system(size: 12.5))
+            .lineLimit(1)
+            .frame(height: 26)
+        }
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder var ergebnis: some View {
+        if let t = UpdatePruefung.text(u.stand, installiert: u.installiert) {
+            switch u.stand {
+            case .verfuegbar:
+                Text(t)
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 9).frame(height: 22)
+                    .background(Status.wartet)
+                    .clipShape(Capsule())
+                    .contentShape(Capsule())
+                    .onTapGesture { NSWorkspace.shared.open(URL(string: UpdateInfo.projektURL)!) }
+                    .help("Projektseite öffnen")
+            case .keineVerbindung:
+                Text(t).fontWeight(.semibold).foregroundColor(Farbe.warn)
+            default:
+                Text(t).fontWeight(.semibold).foregroundColor(Farbe.text)
+            }
+        }
+    }
+
+    // Optik wie AppEinstellungenListe.knopf, nicht gesetzt. Während der Suche blass.
+    var suchen: some View {
+        Text("Jetzt suchen")
+            .font(.system(size: 12.5, weight: .medium))
+            .foregroundColor(Farbe.text)
+            .padding(.horizontal, 11).frame(height: 26)
+            .background(Farbe.karte)
+            .overlay(RoundedRectangle(cornerRadius: 7).stroke(Farbe.linie))
+            .clipShape(RoundedRectangle(cornerRadius: 7))
+            .opacity(u.stand == .sucht ? 0.5 : 1)
+            .contentShape(Rectangle())
+            .onTapGesture { u.pruefen() }
     }
 }

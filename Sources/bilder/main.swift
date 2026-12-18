@@ -1461,3 +1461,4 @@ do {
 MainActor.assumeIsolated { chatSelbsttest(ziel) }
 MainActor.assumeIsolated { markierSelbsttest(ziel) }
 MainActor.assumeIsolated { sekundenSelbsttest() }   // Zeitblöcke mit Sekunden (SekundenSelbsttest.swift)
+MainActor.assumeIsolated { updateSelbsttest() }     // Nach Updates suchen: Texte, Ablauf ohne Netz, Zeilenzahl (UpdateSelbsttest.swift)
