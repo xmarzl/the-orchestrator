@@ -160,6 +160,7 @@ public final class Projekte: ObservableObject {
         }
     }
     @Published public var popupZu: Set<String> = []   // zugeklappte Reiter in den Popups oben rechts, Schlüssel aus `Meldungen.schluessel`
+    @Published public var aktivZu: Set<String> = []   // zugeklappte Reiter im Reiter „Aktiv“ (oben und im Projekt), getrennt von den Popups
     @Published public var ablage: String? = nil     // Gruppe, über der gerade eine Session schwebt
     // Reiter oben in der Übersicht: alle Projekte oder nur Sessions, die warten oder arbeiten.
     @Published public var ansicht: Ansicht = .projekte
@@ -704,10 +705,11 @@ public final class Projekte: ObservableObject {
         return alle.filter { !imProjekt.contains($0.id) }
     }
 
-    // Sessions in der Reihenfolge, in der sie auf dem Bildschirm stehen. Pfeiltasten folgen ihr.
+    // Sessions in der Reihenfolge, in der sie auf dem Bildschirm stehen. Pfeiltasten folgen ihr. Im Reiter „Aktiv“ die Sessions des Baums
+    // ohne zugeklappte.
     public func sichtbareFolge() -> [AgentSession] {
-        guard let pfad = offen else { return ansicht == .aktiv ? aktive() : [] }
-        if imProjekt == .aktiv { return aktive(in: pfad) }
+        guard let pfad = offen else { return ansicht == .aktiv ? aktivBaum().compactMap(\.session) : [] }
+        if imProjekt == .aktiv { return aktivBaum(in: pfad).compactMap(\.session) }
         if imProjekt == .resume { return fortsetzbar(in: pfad) }
         var l = gepinnt(in: pfad)
         let anzeige = gruppenAnzeige(in: pfad)
@@ -1101,7 +1103,8 @@ struct NavKopf: View {
                 reiter("Projekte", an: p.ansicht == .projekte, zahl: nil, warten: false) { p.ansicht = .projekte }
                 reiter("Aktiv", an: p.ansicht == .aktiv, zahl: l.count, warten: l.contains { $0.wartet }) {
                     p.ansicht = .aktiv
-                    if !(p.markiert.map { m in l.contains { $0.id == m } } ?? false) { p.markiert = l.first?.id }
+                    let folge = p.sichtbareFolge()
+                    if !(p.markiert.map { m in folge.contains { $0.id == m } } ?? false) { p.markiert = folge.first?.id }
                 }
                 // Ganz vorne: Suche gleich neben „Aktiv“, etwas breiter. Version und GitHub stehen unten mittig im Fenster.
                 SuchLeiste(breite: 380) { p.sucheOeffnen?() }.padding(.leading, 14)
@@ -1245,10 +1248,10 @@ public struct OrdnerBlock {
     public let sessions: [AgentSession]
 }
 
-// Eine sichtbare Zeile in den Popups oben rechts. Reiter (Projekt, Ordner) ohne Session, Sessionzeile mit Session.
+// Eine sichtbare Zeile in den Popups oben rechts und im Reiter „Aktiv“. Reiter (Projekt, Ordner) ohne Session, Sessionzeile mit Session.
 public struct PopupZeile: Identifiable {
     public let id: String            // Reiter: Schlüssel zum Auf- und Zuklappen, Session: ihre ID
-    public let ebene: Int            // 0 Projekt, 1 Ordner oder Session ohne Ordner, 2 Session im Ordner
+    public let ebene: Int            // 0 Projekt, 1 Ordner oder Session ohne Ordner, 2 Session im Ordner. Ohne Projektzeile eine Ebene höher.
     public let titel: String         // nur der eigene Name: Projekt, Ordner oder Session
     public let session: AgentSession?
     public let warten: Int           // wartende Sessions unter dem Reiter
@@ -1286,6 +1289,21 @@ extension Projekte {
         var pfade: [String] = []
         for s in liste where !pfade.contains(s.projekt) { pfade.append(s.projekt) }
         return pfade.map { pfad in (pfad, ordnerBloecke(liste.filter { $0.projekt == pfad })) }
+    }
+
+    // Reiter „Aktiv“ als Baum, gleiche Gruppierung wie die Glühbirne. Ohne pfad (ganz oben): Projekt in der Reihenfolge der Karten,
+    // darunter lose Sessions und Ordner, im Ordner seine Sessions. Mit pfad (im Projekt): ohne Projektzeile, oben die losen Sessions,
+    // dann die Ordner. Wartende zuerst. Eigener Klappzustand je Ansicht, getrennt von den Popups.
+    public func aktivBaum(in pfad: String? = nil) -> [PopupZeile] {
+        guard let pfad else {
+            return Meldungen.baum(self, Meldungen.projekte(self, offen: false).filter { !$0.ordner.isEmpty }, ansicht: "aktiv", zu: aktivZu)
+        }
+        return Meldungen.baum(self, [(pfad, ordnerBloecke(aktive(in: pfad)))], ansicht: "projektaktiv", zu: aktivZu, mitProjekt: false)
+    }
+
+    // Reiter im Baum „Aktiv“ auf- oder zuklappen. Der Zustand bleibt, solange die App läuft. Standard: aufgeklappt.
+    public func aktivKlappen(_ schluessel: String) {
+        if aktivZu.contains(schluessel) { aktivZu.remove(schluessel) } else { aktivZu.insert(schluessel) }
     }
 }
 
@@ -1384,7 +1402,12 @@ public enum Meldungen {
 
     // Schlüssel eines Reiters: Popup, Projekt, Ordner ohne Groß/Klein. Jedes Popup hat seinen eigenen Klappzustand.
     public static func schluessel(offen: Bool, _ pfad: String, ordner: String? = nil) -> String {
-        [offen ? "offen" : "birne", pfad, ordner.map { $0.trimmingCharacters(in: .whitespaces).lowercased() }]
+        schluessel(offen ? "offen" : "birne", pfad, ordner: ordner)
+    }
+
+    // Wie oben, für jede Ansicht mit Baum: „birne“, „offen“, „aktiv“ (Reiter Aktiv oben), „projektaktiv“ (Reiter Aktiv im Projekt).
+    static func schluessel(_ ansicht: String, _ pfad: String, ordner: String? = nil) -> String {
+        [ansicht, pfad, ordner.map { $0.trimmingCharacters(in: .whitespaces).lowercased() }]
             .compactMap { $0 }.joined(separator: "\u{1F}")
     }
 
@@ -1396,23 +1419,33 @@ public enum Meldungen {
     // Sichtbare Zeilen: Projekt, darunter seine Sessions ohne Ordner, dann je Ordner seine Sessions.
     // Ein zugeklappter Reiter blendet alles unter sich aus. Zahlen am Reiter zählen alle Sessions darunter, auch zugeklappte.
     public static func zeilen(_ p: Projekte, offen: Bool) -> [PopupZeile] {
+        baum(p, projekte(p, offen: offen), ansicht: offen ? "offen" : "birne", zu: p.popupZu)
+    }
+
+    // Baum aus Projekten und ihren Ordnern, für die Popups und den Reiter „Aktiv“. `zu` sind die zugeklappten Reiter der Ansicht.
+    // mitProjekt = false (Reiter „Aktiv“ im Projekt): ohne Projektzeile, alles eine Ebene höher.
+    static func baum(_ p: Projekte, _ projekte: [(pfad: String, ordner: [OrdnerBlock])], ansicht: String, zu: Set<String>,
+                     mitProjekt: Bool = true) -> [PopupZeile] {
         func reiter(_ id: String, _ ebene: Int, _ titel: String, _ liste: [AgentSession]) -> PopupZeile {
             PopupZeile(id: id, ebene: ebene, titel: titel, session: nil, warten: liste.filter(\.wartet).count,
-                       arbeiten: liste.filter(\.arbeitet).count, auf: !p.popupZu.contains(id))
+                       arbeiten: liste.filter(\.arbeitet).count, auf: !zu.contains(id))
         }
         func session(_ s: AgentSession, _ ebene: Int) -> PopupZeile {
             PopupZeile(id: s.id, ebene: ebene, titel: p.ordnerUndName(s).name, session: s, warten: 0, arbeiten: 0, auf: false)
         }
+        let tief = mitProjekt ? 1 : 0
         var z: [PopupZeile] = []
-        for projekt in projekte(p, offen: offen) {
-            let kopf = reiter(schluessel(offen: offen, projekt.pfad), 0, Projekte.name(projekt.pfad), projekt.ordner.flatMap(\.sessions))
-            z.append(kopf)
-            guard kopf.auf else { continue }
+        for projekt in projekte {
+            if mitProjekt {
+                let kopf = reiter(schluessel(ansicht, projekt.pfad), 0, Projekte.name(projekt.pfad), projekt.ordner.flatMap(\.sessions))
+                z.append(kopf)
+                guard kopf.auf else { continue }
+            }
             for o in projekt.ordner {
-                guard let name = o.ordner else { z += o.sessions.map { session($0, 1) }; continue }
-                let ordner = reiter(schluessel(offen: offen, projekt.pfad, ordner: name), 1, name, o.sessions)
+                guard let name = o.ordner else { z += o.sessions.map { session($0, tief) }; continue }
+                let ordner = reiter(schluessel(ansicht, projekt.pfad, ordner: name), tief, name, o.sessions)
                 z.append(ordner)
-                if ordner.auf { z += o.sessions.map { session($0, 2) } }
+                if ordner.auf { z += o.sessions.map { session($0, tief + 1) } }
             }
         }
         return z
@@ -1477,29 +1510,78 @@ struct KartenAnsicht: View {
     }
 }
 
-// Reiter „Aktiv“: nur Sessions, die warten oder arbeiten, über alle Projekte.
+// Reiter „Aktiv“: nur Sessions, die warten oder arbeiten, über alle Projekte. Projekt und Ordner als aufklappbare Reiter.
 struct AktivAnsicht: View {
     @ObservedObject var p: Projekte
 
     var body: some View {
-        let l = p.aktive()
         ScrollViewReader { leser in
             ScrollView(.vertical) {
-                VStack(spacing: 5) {
-                    if l.isEmpty {
-                        Text("Keine Session wartet oder arbeitet")
-                            .font(Schrift.zeile).foregroundColor(Farbe.dezent)
-                            .frame(maxWidth: .infinity).frame(height: 80)
-                    }
-                    ForEach(l) { s in
-                        SessionZeile(p: p, s: s, pfad: s.projekt, pin: false, projekt: true, gruppeZeigen: true).id(s.id)
-                    }
-                }
-                .padding(.horizontal, 24).padding(.bottom, 24)
+                AktivBaum(p: p, pfad: nil)
+                    .padding(.horizontal, 24).padding(.bottom, 24)
             }
             .onAppear { if let m = p.markiert { leser.scrollTo(m) } }
             .onChange(of: p.markiert) { m in if let m { withAnimation(.easeInOut(duration: 0.15)) { leser.scrollTo(m) } } }
         }
+    }
+}
+
+// Baum im Reiter „Aktiv“, oben (pfad nil) und im Projekt. Projekt und Ordner sind Reiter wie in den Popups oben rechts, darunter
+// die vollen Sessionzeilen der Projektansicht, eingerückt, nur mit dem Sessionnamen.
+struct AktivBaum: View {
+    @ObservedObject var p: Projekte
+    let pfad: String?
+
+    var body: some View {
+        let zeilen = p.aktivBaum(in: pfad)
+        VStack(spacing: 5) {
+            if zeilen.isEmpty {
+                Text("Keine Session wartet oder arbeitet")
+                    .font(Schrift.zeile).foregroundColor(Farbe.dezent)
+                    .frame(maxWidth: .infinity).frame(height: 80)
+            }
+            ForEach(Array(zeilen.enumerated()), id: \.element.id) { i, z in
+                Group {
+                    if let s = z.session {
+                        SessionZeile(p: p, s: s, pfad: s.projekt, pin: pfad.map { p.istGepinnt(s.id, pfad: $0) } ?? false, nurName: z.titel)
+                    } else {
+                        AktivReiter(p: p, z: z, projekt: pfad == nil && z.ebene == 0)
+                    }
+                }
+                .padding(.leading, CGFloat(z.ebene) * 26)
+                .padding(.top, i > 0 && pfad == nil && z.ebene == 0 ? 8 : 0)
+                .id(z.id)
+            }
+        }
+    }
+}
+
+// Reiter im Baum „Aktiv“: Projekt oder Ordner, Optik wie in den Popups oben rechts. Pfeil, nur der eigene Name, rechts die Zahlen
+// wartend und arbeitend, auch zugeklappt. Klick klappt auf und zu.
+struct AktivReiter: View {
+    @ObservedObject var p: Projekte
+    let z: PopupZeile
+    let projekt: Bool
+
+    var body: some View {
+        HStack(spacing: projekt ? 8 : 6) {
+            Image(systemName: z.auf ? "chevron.down" : "chevron.right").font(.system(size: 10, weight: .medium))
+                .foregroundColor(Farbe.dezent).frame(width: 14)
+            Image(systemName: "folder").font(.system(size: 13))
+                .foregroundColor(z.warten > 0 ? Status.wartet : Farbe.leise)
+            Text(z.titel).font(projekt ? Schrift.kopf : Schrift.zeile).foregroundColor(projekt ? Farbe.text : Farbe.leise).lineLimit(1)
+            Spacer(minLength: 8)
+            HStack(spacing: 10) {
+                if z.warten > 0 { Zahl(n: z.warten, farbe: Status.wartet) }
+                if z.arbeiten > 0 { Zahl(n: z.arbeiten, farbe: Status.arbeitet) }
+            }
+        }
+        // Projekt als Band wie der Gruppenkopf der Projektansicht, Ordner leiser ohne Fläche.
+        .padding(.horizontal, 10).frame(height: projekt ? 36 : 32)
+        .background(projekt ? Farbe.flaecheTief : Color.clear)
+        .clipShape(RoundedRectangle(cornerRadius: Radius.mittel))
+        .contentShape(Rectangle())
+        .onTapGesture { p.aktivKlappen(z.id) }
     }
 }
 
@@ -1628,17 +1710,8 @@ struct ProjektAnsicht: View {
         }
     }
 
-    // Reiter „Aktiv“ im Projekt: nur wartende und arbeitende Sessions, wartende zuerst, ohne Gruppen.
-    @ViewBuilder var nurAktiv: some View {
-        let l = p.aktive(in: pfad)
-        if l.isEmpty {
-            Text("Keine Session wartet oder arbeitet")
-                .font(Schrift.zeile).foregroundColor(Farbe.dezent)
-                .frame(maxWidth: .infinity).frame(height: 80)
-        }
-        // Resume zeigt immer den vollen Namen „Projekt - Ordner - Name“, damit die Zuordnung auch außerhalb der App sichtbar bleibt.
-        ForEach(l) { s in SessionZeile(p: p, s: s, pfad: pfad, pin: p.istGepinnt(s.id, pfad: pfad), projekt: true, gruppeZeigen: true).id(s.id) }
-    }
+    // Reiter „Aktiv“ im Projekt: nur wartende und arbeitende Sessions, wartende zuerst. Oben die ohne Ordner, dann je Ordner ein Reiter.
+    var nurAktiv: some View { AktivBaum(p: p, pfad: pfad) }
 
     // Reiter „Resume“: beendete Sessions. Klick setzt die Session fort.
     @ViewBuilder var resume: some View {
@@ -1824,22 +1897,20 @@ struct SpaltenKopf: View {
 }
 
 struct SessionZeile: View {
-    // Alter Name ohne Schema: Projekt und Gruppe vor dem Namen. Die Gruppe entfällt, wenn der Name schon mit ihr beginnt.
+    // Alter Name ohne Schema: Gruppe vor dem Namen. Die Gruppe entfällt, wenn der Name schon mit ihr beginnt.
     var vorne: String? {
         let titel = p.titel(s).lowercased()
-        let g = gruppeZeigen ? p.gruppenName(s.id, pfad: s.projekt).flatMap { titel.hasPrefix($0.lowercased()) ? nil : $0 } : nil
-        let teile = [projekt ? Projekte.name(s.projekt) : nil, g].compactMap { $0 }
-        return teile.isEmpty ? nil : teile.joined(separator: " - ")
+        return gruppeZeigen ? p.gruppenName(s.id, pfad: s.projekt).flatMap { titel.hasPrefix($0.lowercased()) ? nil : $0 } : nil
     }
 
-    // Name nach Schema: in Aktiv und Resume ganz („Projekt - Ordner - Name“), im Projekt nur der Name.
-    // Reiter „Aktiv“ ganz vorne (alle Projekte): „Projekt - Ordner - Name“. Im Projekt (Aktiv, Resume): „Ordner - Name“, ohne Projekt,
-    // weil der Reiter schon das Projekt nennt. Ohne Ordner steht nur der Name. In der Projektliste selbst: nur der Name.
+    // Baum im Reiter „Aktiv“ (oben und im Projekt): nur der Sessionname, Projekt und Ordner stehen in den Reitern darüber.
+    // Resume: „Ordner - Name“, ohne Projekt, weil der Reiter schon das Projekt nennt. Ohne Ordner steht nur der Name.
+    // In der Projektliste selbst: nur der Name.
     var angezeigt: (vorne: String?, name: String) {
+        if let nurName { return (nil, nurName) }
         let t = p.teile(s)
-        if t == nil, !(projekt || gruppeZeigen) { return (vorne, p.titel(s)) }
+        if t == nil, !gruppeZeigen { return (vorne, p.titel(s)) }
         let voll = t != nil ? p.titel(s) : p.normiert(s).voll
-        if projekt { return (nil, voll) }
         guard gruppeZeigen else { return (nil, t?.name ?? voll) }
         guard let g = SessionName.nachProjekt(voll, projekt: Projekte.name(s.projekt)) else { return (nil, voll) }
         if g.rest.hasPrefix(SessionName.platzhalter + SessionName.trenner) {
@@ -1852,8 +1923,8 @@ struct SessionZeile: View {
     let s: AgentSession
     let pfad: String
     let pin: Bool
-    var projekt = false        // Reiter „Aktiv“ oben: Projektname vor dem Namen
-    var gruppeZeigen = false   // Reiter „Aktiv“: Gruppenname vor dem Namen
+    var gruppeZeigen = false   // Resume: Gruppenname vor dem Namen
+    var nurName: String? = nil // Baum im Reiter „Aktiv“: nur dieser Name (`ordnerUndName`)
 
     var body: some View {
         let oben = p.hover == s.id

@@ -39,7 +39,8 @@ Danach fehlt nur die Anweisung für die Notizdatei: [bruecke/notizdatei-anleitun
 - Plus oben fügt einen Ordner hinzu. Plus im Projekt startet eine neue Session oder legt eine Gruppe an.
 - Der Pfad erscheint unter dem Mauszeiger.
 - Karten per Drag and Drop anordnen.
-- Reiter „Aktiv“ oben: nur die Sessions, die warten oder arbeiten, aus allen Projekten. Vor dem Namen stehen Projekt und Gruppe.
+- Reiter „Aktiv“ oben: nur die Sessions, die warten oder arbeiten, aus allen Projekten. Als Baum wie die Liste unter der Glühbirne: Projekt in der Reihenfolge der Karten, darunter lose Sessions und Ordner eingerückt, im Ordner die Sessions weiter eingerückt. Die Session zeigt nur ihren Namen.
+- Im Baum unter „Aktiv“ klappen Projekt und Ordner per Klick auf und zu. Die Zahlen wartend und arbeitend stehen am Reiter, auch zugeklappt. Wartende stehen zuerst. Der Klappzustand bleibt, solange die App läuft, getrennt von den Popups oben rechts. Pfeiltasten und Shift+Klick überspringen zugeklappte Sessions.
 - Orange Zahl = Sessions warten auf Antwort, grüne Zahl = Sessions arbeiten, grau = alle.
 - Im Projekt stehen die Sessions untereinander: wartet auf dich, arbeitet, fertig.
 - Neue Sessions starten als Hintergrund-Session: Sie überleben einen Neustart der App.
@@ -48,7 +49,7 @@ Danach fehlt nur die Anweisung für die Notizdatei: [bruecke/notizdatei-anleitun
 - Beendete Sessions der letzten 7 Tage stehen zugeklappt darunter, ein Klick setzt sie fort.
 - Sessions anpinnen, in eigene Gruppen sortieren, Gruppen einklappen, neue Session direkt in einer Gruppe starten.
 - Gruppen per Drag and Drop anordnen. Ein Zug ohne Ablegen ändert nichts.
-- Reiter „Aktiv“ im Projekt zeigt nur die wartenden und arbeitenden Sessions des Projekts, mit der Gruppe vor dem Namen.
+- Reiter „Aktiv“ im Projekt zeigt nur die wartenden und arbeitenden Sessions des Projekts: oben die ohne Ordner, darunter je Ordner ein aufklappbarer Reiter mit seinen Sessions. Die Session zeigt nur ihren Namen.
 - Aktivzeit: Die App zählt selbst, wie lange du in einer Session aktiv warst. Sie zählt nur bei vorderem Fenster und Eingaben (Tippen, Klicken, Scrollen) in den letzten 60 Sekunden. Die Zeit steht unten rechts („Aktiv“), in jeder Sessionzeile und als Summe rechts am Ordner.
 - Ordner lassen sich anpinnen (Rechtsklick auf den Ordner). Angepinnte Ordner stehen oben. Leere Ordner rutschen ans Ende der Liste, alphabetisch, außer sie sind angepinnt (Einstellung „Leere Ordner nach unten“, Standard an).
 - Einstellung „Wartende nach oben“ (Standard aus): Ordner und lose Sessions, in denen etwas auf deine Eingabe wartet, rutschen nach oben, sofern nicht angepinnt.
@@ -56,7 +57,7 @@ Danach fehlt nur die Anweisung für die Notizdatei: [bruecke/notizdatei-anleitun
 - Einstellung „Benachrichtigungen“ (Standard an): macOS meldet sich, wenn eine Session auf dich wartet oder fertig ist. Ein Klick auf die Meldung öffnet die Session.
 - Neue Session: Das Plus fragt zuerst nach dem Namen. Esc, Klick auf das X oder ein Klick woanders brechen ab, dann entsteht keine Session. Der Name wird beim Start mitgegeben, es gibt kein Umbenennen danach.
 - Einstellungen der App: Neben jedem Titel steht ein Fragezeichen, der Tooltip erklärt die Wirkung.
-- Schutz vor Datenverlust: „Entfernen“ und „Beenden“ in Sammelauswahl lassen arbeitende und wartende Sessions aus, dafür gibt es „Auch arbeitende beenden“. Die Auswahl gilt nur im offenen Projekt. Ungesendete Entwürfe samt Bildern überstehen Cmd+Q. Das Einstellungsmenü schreibt `settings.json` nur, wenn sie lesbar ist, mit Sicherung in `~/.claude/backups`. Im Projekt zeigt Aktiv „Ordner - Name“, Resume den vollen Namen „Projekt - Ordner - Name“.
+- Schutz vor Datenverlust: „Entfernen“ und „Beenden“ in Sammelauswahl lassen arbeitende und wartende Sessions aus, dafür gibt es „Auch arbeitende beenden“. Die Auswahl gilt nur im offenen Projekt. Ungesendete Entwürfe samt Bildern überstehen Cmd+Q. Das Einstellungsmenü schreibt `settings.json` nur, wenn sie lesbar ist, mit Sicherung in `~/.claude/backups`. Im Projekt zeigt Resume den vollen Namen „Projekt - Ordner - Name“.
 - Eine Session ist für dich abgeschlossen, wenn du sie aus der Liste wirfst. Claudes Zustand „fertig“ heißt deshalb „offen“. Rechts neben der Glühbirne steht ein eigener Bereich mit Pause-Symbol und der Zahl aller Sessions, die noch offen sind (nicht ausgeblendet, nicht arbeitend, nicht wartend). Ein Klick zeigt die Liste „Projekt - Name“.
 - Wischen nach rechts im Projekt öffnet nur eine markierte Session. Ist keine markiert, passiert nichts. Eine Markierung aus einem anderen Projekt gilt nicht.
 - Mehrere Befehle in einer Zeile („/ksms:finish /ksms:kimai 5 min“) gehen als getrennte Nachrichten hintereinander, wenn jeder Befehl bekannt ist.
@@ -71,7 +72,7 @@ Danach fehlt nur die Anweisung für die Notizdatei: [bruecke/notizdatei-anleitun
   - Der Ordner steht im Namen: eine fortgesetzte Session liegt sofort wieder in ihrem Ordner.
   - Alte Namen ohne Schema: Resume und Aktiv zeigen sie umgerechnet. Laufende Sessions ohne eigenen Titel bekommen das Schema einmal (Ordner aus dem alten Namensanfang oder der bisherigen Gruppe, sonst `_`).
   - Der eigene Titel (`--name`, `/rename`, Umbenennen in der App) geht vor dem Namen aus `claude agents`. Eine Session mit eigenem Titel benennt die App nie automatisch um.
-  - Im Projekt zeigt die Liste nur den Namen. Aktiv und Resume zeigen den ganzen Namen.
+  - Im Projekt und unter „Aktiv“ zeigt die Liste nur den Namen, Projekt und Ordner stehen als Reiter darüber. Resume zeigt den ganzen Namen.
 - Reiter „Resume“ im Projekt zeigt die Verläufe des Projektordners wie `claude --resume`, die der Projektreiter nicht führt (ausgeblendete und aus Claudes Liste entfernte). Was im Projektreiter oder unter „Aktiv“ steht, fehlt in Resume.
   - Neueste zuerst, auch ausgeblendete und aus der Liste entfernte.
   - Ein Klick setzt die Session fort und blendet sie wieder ein.
@@ -93,8 +94,9 @@ Danach fehlt nur die Anweisung für die Notizdatei: [bruecke/notizdatei-anleitun
 - Umbenennen wirkt in Claude Code selbst: laufende Sessions über `/rename`, beendete über einen Namenseintrag im Verlauf. Holt die Session das `/rename` nicht binnen 30 s ab, verfällt es.
 
 ![Projekt-Übersicht](docs/bilder/karten.png)
-![Reiter Aktiv mit markierter Session](docs/bilder/aktiv.png)
+![Reiter Aktiv: Projekte und Ordner als Baum, eine Session markiert](docs/bilder/aktiv.png)
 ![Projekt mit Gruppe und angepinnter Session](docs/bilder/projekt.png)
+![Reiter Aktiv im Projekt: lose Session, zwei Ordner, einer zugeklappt](docs/bilder/projekt-aktiv.png)
 ![Neue Session in einer Gruppe benennen](docs/bilder/neue-session.png)
 ![Reiter Resume](docs/bilder/resume.png)
 ![Zwei Sessions gewählt](docs/bilder/auswahl.png)
@@ -118,8 +120,15 @@ Danach fehlt nur die Anweisung für die Notizdatei: [bruecke/notizdatei-anleitun
 
 **Session-Fenster**
 - Titelleiste: der volle Pfad des Session-Ordners.
-- Kopfleiste: Session-Name (zu lang: hinten mit „…“ gekürzt, Hover zeigt die Session-ID, Klick kopiert sie, ohne Namen steht die ID da), Berechtigungsmodus, Balken für Kontext, 5 Stunden, 7 Tage und Modell-Limit mit Reset-Zeit, Modell, Effort.
+- Kopfleiste: Session-Name (zu lang: hinten mit „…“ gekürzt, Hover zeigt die Session-ID, Klick kopiert sie, ohne Namen steht die ID da), Berechtigungsmodus, Balken für den Kontext, Modell, Effort. Die Limits 5 Stunden, 7 Tage und Fable stehen als Balken unten rechts im Panel, direkt über den Zeitblöcken: je Zeile Prozent, Reset (5 Stunden als Restminuten, Wochenlimits als Wochentag + Uhrzeit) und dahinter in Klammern die Prognose. Sie rechnet ab dem letzten Reset hoch, wenn es so weitergeht wie bisher: „(reicht bis 13:10)“ beim 5-Stunden-Limit, „(reicht bis Mi. 14:00)“ bei den Wochenlimits, „(reicht bis Reset)“ wenn das Kontingent bis zum Reset reicht, „(leer)“ ab 100 %. Bei 0 % und in den ersten 10 Minuten eines Fensters steht keine Prognose. Der Text läuft im Sekundentakt der Sitzung mit.
 - Modus, Modell und Effort sind Dropdowns, jeder Wert mit eigener Farbe.
+  - Der Haken zeigt den Wert der offenen Session. Klick auf eine Zeile ändert nur diese Session.
+    - Claude Code speichert `/model` und `/effort` sonst zusätzlich als Standard in `~/.claude/settings.json`. Die App setzt genau diesen Schlüssel danach zurück (`model`, `modelSettings.<modell>.effortLevel`).
+  - Der Stern rechts in der Zeile ist der Standard für neue Sessions. Klick setzt ihn. Klick auf den gefüllten Stern nimmt ihn weg.
+    - Je Liste höchstens ein Stern. Ohne Stern startet eine neue Session mit Claudes eigenem Standard.
+    - Der Effort-Stern gilt je Modell. Das Dropdown zeigt den Stern des Modells, das in der offenen Session läuft.
+    - Neue Sessions starten mit `--model`, `--effort` und `--permission-mode` aus den Sternen. Fortsetzen bekommt keine Sterne.
+    - Effort-Stern ohne Modell-Stern: Er gilt für das Modell, das Claude ohne `--model` nimmt, wenn es feststeht (`ANTHROPIC_MODEL` oder `model` in den Einstellungen). Sonst kein `--effort`.
 - Reiter: Chat, Befehle, Agents, Log. Ganz rechts am Rand steht Terminal. Chat ist der Standard.
   - Chat: deine Nachrichten und Claudes Antwort je Runde, mit Kopierknopf.
     - Panel-Rückmeldungen als JSON stehen unter deiner Nachricht eingeklappt ("Rückmeldungen aus dem Panel (2)"). Klick klappt das JSON auf.
@@ -249,7 +258,7 @@ Alles hängt an der Session-ID, in `~/.claude/leitstand/`:
 | `<id>.befehl.json` | App | Slash-Befehle aus Dropdowns und Umbenennen (`/model`, `/effort`, `/rename`) mit Zeitstempel `zeit`. Der Mod führt sie aus, auch ohne offenes Fenster. Älter als 30 s: Der Mod löscht sie, ohne sie auszuführen. Vor jedem Fortsetzen löscht die App die Datei |
 | `<id>.befehle.json` | Mod | Alle Slash-Befehle der Session mit Beschreibung, für die Vorschläge im Eingabefeld |
 
-Die Session-Liste kommt aus `claude agents --json --all`. Neue Sessions startet die App mit `claude --bg`, beendete setzt sie mit `claude --bg --resume` fort, beide hängt sie mit `claude attach` an. Beim Fortsetzen geht der eigene Titel aus dem Verlauf (`custom-title`) als `--name` mit, sonst vergäbe Claude Code einen neuen Agent-Namen. Beendete Sessions liest sie aus `~/.claude/projects`.
+Die Session-Liste kommt aus `claude agents --json --all`. Neue Sessions startet die App mit `claude --bg`, beendete setzt sie mit `claude --bg --resume` fort, beide hängt sie mit `claude attach` an. Neue Sessions bekommen die Sterne als `--model`, `--effort` und `--permission-mode` (Nachfragen als `manual`), gespeichert in den Einstellungen der App (`standardModell`, `standardEffort`, `standardModus`). Beim Fortsetzen geht der eigene Titel aus dem Verlauf (`custom-title`) als `--name` mit, sonst vergäbe Claude Code einen neuen Agent-Namen. Beendete Sessions liest sie aus `~/.claude/projects`.
 Das Eingabefeld schickt Text per Bracketed Paste und Enter an Claude Code. Slash-Befehle, `@`-Dateien und `!`-Befehle verarbeitet Claude wie getippt. Eingefügte Bilder legt die App als PNG in `/tmp/theorchestrator/bilder` ab, nicht im Claude-Ordner. Beim Start und danach täglich löscht die App dort alle Dateien, die älter als 7 Tage sind (nur in diesem Ordner). Bilder aus dem alten Ordner `~/.claude/leitstand/bilder` zieht sie beim Start um. Beim Senden wird aus „[Bild 1]“ der Dateipfad, Claude liest das Bild daraus.
 Intern heißen Paket, Umgebungsvariablen und der Datenordner noch `leitstand`, der frühere Arbeitsname.
 
@@ -271,7 +280,7 @@ LEITSTAND_PROBE=/tmp/probe.png LEITSTAND_START=session .build/debug/Leitstand "<
 `LEITSTAND_SKILLTEST=<skill>` schickt in einer Probe-Session `/<skill>` wie aus dem Rechtsklick-Menü. `LEITSTAND_SKILLHINTERGRUND=<skill>` startet den Skill in der ersten Hintergrund-Session des Ordners, ohne sie zu öffnen. `LEITSTAND_DIALOGTEST` wählt eine Option per Nummer oder Textanfang.
 `LEITSTAND_TASTENTEST="roh:links|||runter|||links"` schickt Tasten in eine offene Session: `roh:` direkt ins Terminal, sonst über den Tastenweg der App. `tippe:<text>`, `leeren`, `uebersicht` und `wieder` prüfen den Entwurf. `terminal` wählt den Reiter Terminal, `zug:<zeile>` markiert per Maus einen Teil der Zeile. `LEITSTAND_TASTENSTART=<s>` legt den Start fest. Probeläufe haben einen eigenen Prompt-Verlauf.
 `LEITSTAND_BYTETEST=<datei>` schickt Ctrl+X, Ctrl+S, Ctrl+C, Esc und Ctrl+B über den Tastenweg aus dem Terminal an einen PTY mit `head -c 5` und gibt die angekommenen Bytes aus, erwartet `18 13 03 1b 02`. Danach schickt er Ctrl+A, Ctrl+E, Ctrl+K und Ctrl+X ins fokussierte Feld, zeigt Text und Cursor und erwartet am zweiten PTY nur `18`.
-`LEITSTAND_START=chat` öffnet einen Chat im Startordner (ohne Fenster, ohne Fokus). `LEITSTAND_CHAT=1` schaltet die Chat-Ansicht an. `LEITSTAND_CHATSENDEN="<text>"` sendet nach 2 s, `LEITSTAND_CHATANTWORT=<nr>` beantwortet Berechtigungskarten mit dieser Option, `LEITSTAND_CHATUNTERBRECHEN=<sek>` drückt Stopp, `LEITSTAND_CHATRESUME=<id>` setzt eine Session fort, `LEITSTAND_CHATREPLAY=<mitschnitt.ndjson>` spielt statt zu starten einen Mitschnitt ein, `LEITSTAND_CHATMITSCHNITT=<datei>` schreibt jede Zeile mit. `LEITSTAND_TESTMODELL=1` nimmt Haiku, `LEITSTAND_TESTMODUS=default` den Berechtigungsmodus. `.build/debug/chatspike` testet Protokoll und Modell ohne Fenster (`--replay-modell`, `--headless`).
+`LEITSTAND_START=chat` öffnet einen Chat im Startordner (ohne Fenster, ohne Fokus). `LEITSTAND_CHAT=1` schaltet die Chat-Ansicht an. `LEITSTAND_CHATSENDEN="<text>"` sendet nach 2 s, `LEITSTAND_CHATANTWORT=<nr>` beantwortet Berechtigungskarten mit dieser Option, `LEITSTAND_CHATUNTERBRECHEN=<sek>` drückt Stopp, `LEITSTAND_CHATRESUME=<id>` setzt eine Session fort, `LEITSTAND_CHATREPLAY=<mitschnitt.ndjson>` spielt statt zu starten einen Mitschnitt ein, `LEITSTAND_CHATMITSCHNITT=<datei>` schreibt jede Zeile mit. `LEITSTAND_TESTMODELL=1` nimmt Haiku, `LEITSTAND_TESTMODUS=default` den Berechtigungsmodus. Beide gehen den Sternen vor. `.build/debug/chatspike` testet Protokoll und Modell ohne Fenster (`--replay-modell`, `--headless`).
 `LEITSTAND_GRUPPENTEST=1` legt zwei Gruppen an und startet eine echte Session in der zweiten. Die Session danach selbst entfernen.
 
 ## Nächste Schritte

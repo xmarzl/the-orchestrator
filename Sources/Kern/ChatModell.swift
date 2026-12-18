@@ -61,12 +61,13 @@ public final class ChatModell: ObservableObject {
     static let bildGrenze = 5 * 1024 * 1024 * 3 / 4   // base64 höchstens ca. 5 MB (R12)
 
     // starten: false = ohne Prozess, Zeilen kommen über einspielen (Tests).
-    public init(ordner: String, resume: String? = nil, name: String = "", starten: Bool = true,
+    // start: Flags nur für den ersten Start (Sterne für eine neue Session). Der Neustart nach einem Absturz setzt fort und nimmt nur zusatz.
+    public init(ordner: String, resume: String? = nil, name: String = "", starten: Bool = true, start: [String] = [],
                 zusatz: [String] = [], fenster: String? = nil, mitschnitt: String? = nil) {
         self.ordner = ordner
         self.zusatz = zusatz
         self.fenster = fenster
-        protokoll = ChatProtokoll(ordner: ordner, resume: resume, zusatz: zusatz, fenster: fenster, mitschnitt: mitschnitt)
+        protokoll = ChatProtokoll(ordner: ordner, resume: resume, zusatz: start + zusatz, fenster: fenster, mitschnitt: mitschnitt)
         kopf.name = name
         if let resume {
             sessionId = resume

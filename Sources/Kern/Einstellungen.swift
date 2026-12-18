@@ -181,26 +181,11 @@ public final class Einstellungen: ObservableObject {
     // false: die Datei hat sich seit dem Lesen geändert, nichts wurde geschrieben.
     // Schreiben atomar: Temp-Datei im selben Ordner, dann ersetzen.
     func schreiben(_ r: JWert, erwartet: Data?) throws -> Bool {
-        let fm = FileManager.default
-        let u = url
-        let ordner = u.deletingLastPathComponent()
-        try fm.createDirectory(at: ordner, withIntermediateDirectories: true)
         if let erwartet, !gesichert {
             try sichern(erwartet)
             gesichert = true
         }
-        guard (try? Data(contentsOf: u)) == erwartet else { return false }
-        let alt = try? fm.attributesOfItem(atPath: u.path)
-        let tmp = ordner.appendingPathComponent(".\(u.lastPathComponent).\(UUID().uuidString).tmp")
-        do {
-            try Data((r.schreiben() + "\n").utf8).write(to: tmp)
-            if let rechte = alt?[.posixPermissions] { try? fm.setAttributes([.posixPermissions: rechte], ofItemAtPath: tmp.path) }
-            if alt != nil { _ = try fm.replaceItemAt(u, withItemAt: tmp) } else { try fm.moveItem(at: tmp, to: u) }
-        } catch {
-            try? fm.removeItem(at: tmp)
-            throw error
-        }
-        return true
+        return try r.ersetzen(in: url, erwartet: erwartet)
     }
 
     // Eingabe aus einem Textfeld: leer = Standard.

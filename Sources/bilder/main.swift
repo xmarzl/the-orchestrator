@@ -194,15 +194,20 @@ print("Selbsttest \(geprueft)/\(geprueft) grün")
 doppelSelbsttest()   // doppelte Sessions: Erkennung, Fortsetzen, Liste, Waisen (DoppelSelbsttest.swift)
 nameSelbsttest()     // Sessionname: eigener Titel vor Agent-Name, Fortsetzen mit --name, kein Umbenennen (NameSelbsttest.swift)
 befehlSelbsttest()   // alte Befehle: Zeitstempel, Verwerfen vor dem Fortsetzen, Chat-Fortsetzen mit --name (BefehlSelbsttest.swift)
+MainActor.assumeIsolated { kontingentSelbsttest() }   // Prognose „reicht bis …“ in 5h, 7 Tage, Fable (KontingentSelbsttest.swift)
+sterneSelbsttest()   // Sterne: Flags für neue Sessions, Speicher, Wechsel nur für die Session (SterneSelbsttest.swift)
 
 let s = Sitzung(fenster: "bild", ordner: "/tmp", sessionID: "3f9c2a71-5b8e-4d2c-9a1f-7e6b0c4d2e18")
 s.modus = "bypassPermissions"
 s.modell = "Fable 5.2"
 s.effort = "medium"
+// Demo-Limits mit festem „jetzt“: 5h reicht bis zur Uhrzeit, 7 Tage reicht bis zum Reset, Fable reicht bis zum Wochentag.
+let demoJetzt: Double = 1796735584
 s.balken = [
-    // Demo-Text mit Prognose, wie ihn das Paket kontingent-prognose liefert.
-    Balken(name: "Kontext", prozent: 21, text: "21 %"), Balken(name: "5h", prozent: 74, text: "74 % · 260 min (reicht bis 13:10)"),
-    Balken(name: "7 Tage", prozent: 43, text: "43 % · Fr. 11:00 (reicht bis Reset)"), Balken(name: "Fable", prozent: 30, text: "30 % · Fr. 11:00 (reicht bis Reset)"),
+    Balken(name: "Kontext", prozent: 21, text: "21 %"),
+    .limit(name: "5h", prozent: 74, reset: demoJetzt + 260 * 60, fenster: Kontingent.fuenfStunden, wochentag: false, jetzt: demoJetzt),
+    .limit(name: "7 Tage", prozent: 43, reset: demoJetzt + 3.2 * 86400, fenster: Kontingent.woche, wochentag: true, jetzt: demoJetzt),
+    .limit(name: "Fable", prozent: 30, reset: demoJetzt + 5 * 86400, fenster: Kontingent.woche, wochentag: true, jetzt: demoJetzt),
 ]
 s.bloecke = b
 s.aufgeklappt = ["4", "1", "2"]
@@ -309,11 +314,12 @@ png(
     }, 1500, 900, "fenster")
 
 png(KopfLeiste(s), 1060, 48, "kopf")
+// Haken = offene Session, gefüllter Stern = Standard für neue Sessions. Modus: beides auf Bypass, Modell und Effort: verschieden.
 png(HStack(alignment: .top, spacing: 12) {
-    Auswahl.vorschau(Auswahl.modi, aktuell: "bypassPermissions").frame(width: 210)
-    Auswahl.vorschau(Auswahl.modelle, aktuell: "fable").frame(width: 210)
-    Auswahl.vorschau(Auswahl.efforts, aktuell: "medium").frame(width: 210)
-}.padding(12).background(Farbe.flaeche), 690, 210, "dropdowns")
+    Auswahl.vorschau(Auswahl.modi, aktuell: "bypassPermissions", sterne: true, stern: "bypassPermissions").frame(width: 214)
+    Auswahl.vorschau(Auswahl.modelle, aktuell: "fable", sterne: true, stern: "opus").frame(width: 214)
+    Auswahl.vorschau(Auswahl.efforts, aktuell: "medium", sterne: true, stern: "high").frame(width: 214)
+}.padding(12).background(Farbe.flaeche), 702, 210, "dropdowns")
 MainActor.assumeIsolated {
     precondition(UpdateInfo.neuer("0.19.0", als: "0.18.7") && UpdateInfo.neuer("0.18.10", als: "0.18.9") && UpdateInfo.neuer("1.0", als: "0.99.9"), "Update: neuere Version erkannt")
     precondition(!UpdateInfo.neuer("0.18.7", als: "0.18.7") && !UpdateInfo.neuer("0.18.2", als: "0.18.7") && !UpdateInfo.neuer("abc", als: "0.18.7"), "Update: gleiche, ältere und ungültige Version nicht")
@@ -335,11 +341,9 @@ pr.favoriten = ["team:finish", "review-pr"]
 let menue = pr.menue(fuer: pr.sessions[0], pfad: web)
 png(Menue.vorschau(menue, offen: menue.first { $0.titel == "In Gruppe hinzufügen" }?.id).padding(12), 500, 300, "menue")
 png(Menue.vorschau(menue, offen: menue.first { $0.titel == "Skills" }?.id, nachOben: true).padding(12), 500, 300, "menue-skills")
-// Reiter „Aktiv“: wartende und arbeitende Sessions aller Projekte, die zuletzt offene ist markiert.
-pr.ansicht = .aktiv
+// Reiter „Aktiv“ (aktiv.png, projekt-aktiv.png) zeichnet der Aktiv-Selbsttest mit eigenen Daten (AktivSelbsttest.swift).
+// Die zuletzt offene Session ist markiert.
 pr.markiert = pr.aktive().dropFirst().first?.id
-png(UebersichtAnsicht(pr), 1100, 300, "aktiv")
-pr.ansicht = .projekte
 pr.offen = web
 // Ungesendeter Prompt: die Session zeigt „Entwurf“.
 pr.entwuerfe = ["a4": "Tabelle nach Datum sortieren"]
@@ -1321,6 +1325,7 @@ do {
         Meldungen.breite * 2 + 40, hAuf + hZu + 40, "popups")
     print("Selbsttest Popups \(geprueft)/\(geprueft) grün")
 }
+MainActor.assumeIsolated { aktivSelbsttest() }   // Reiter Aktiv als Baum, oben und im Projekt (AktivSelbsttest.swift)
 MainActor.assumeIsolated {
     let dz = DialogZustand()
     dz.imTerminal = {}   // Terminal-Karte zeigt „Im Terminal“, im Chat fehlt der Knopf
@@ -1466,3 +1471,4 @@ do {
 MainActor.assumeIsolated { chatSelbsttest(ziel) }
 MainActor.assumeIsolated { markierSelbsttest(ziel) }
 MainActor.assumeIsolated { sekundenSelbsttest() }   // Zeitblöcke mit Sekunden (SekundenSelbsttest.swift)
+MainActor.assumeIsolated { updateSelbsttest() }     // Nach Updates suchen: Texte, Ablauf ohne Netz, Zeilenzahl (UpdateSelbsttest.swift)

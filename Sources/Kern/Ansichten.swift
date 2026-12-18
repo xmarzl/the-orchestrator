@@ -41,7 +41,11 @@ public enum Farbe {
 
 public struct KopfLeiste: View {
     @ObservedObject var s: Sitzung
-    public init(_ s: Sitzung) { self.s = s }
+    let sterne: StandardSterne
+    public init(_ s: Sitzung, sterne: StandardSterne = .shared) {
+        self.s = s
+        self.sterne = sterne
+    }
 
     public var body: some View {
         HStack(spacing: Abstand.s2) {
@@ -75,27 +79,31 @@ public struct KopfLeiste: View {
             .layoutPriority(1)
 
             // Dropdown: Berechtigungsmodus wählen. Der Knopf zeigt die Farbe des Modus als Punkt.
+            // Haken: Wert der offenen Session, Klick auf die Zeile ändert nur sie. Stern: Standard für neue Sessions (StandardSterne).
             wahlKnopf(modusText, Auswahl.eintrag(Auswahl.modi, s.modus), warnung: istBypass) {
-                Auswahl.zeigen(Auswahl.modi, aktuell: s.modus) { s.aktion?("modus:\($0)") }
+                Auswahl.zeigen(Auswahl.modi, aktuell: s.modus, stern: sterne.modus, sternAendern: { sterne.modusUmschalten($0) }) {
+                    s.aktion?("modus:\($0)")
+                }
             }
 
+            // Alle Balken (Kontext, 5h, 7 Tage, Fable) stehen unten rechts über den Zeitblöcken (KontingentLeiste).
             Spacer(minLength: Abstand.s3)
-
-            // Oben steht nur der Kontext. 5h, 7 Tage und Fable stehen im Panel über den Zeitblöcken.
-            ForEach(Array(s.balken.filter { $0.name == "Kontext" }.enumerated()), id: \.offset) { _, b in
-                KontextAnzeige(b: b).frame(minWidth: 110, maxWidth: 200)
-            }
-            .layoutPriority(0)
-            .padding(.trailing, Abstand.s2)
 
             // Dropdowns: Modell und Effort wählen. Der Mod der Session führt /model und /effort aus.
             if !s.modell.isEmpty {
                 let m = Auswahl.eintrag(Auswahl.modelle, s.modell)
-                wahlKnopf(s.modell, m) { Auswahl.zeigen(Auswahl.modelle, aktuell: m?.wert ?? "") { s.aktion?("modell:\($0)") } }
+                wahlKnopf(s.modell, m) {
+                    Auswahl.zeigen(Auswahl.modelle, aktuell: m?.wert ?? "", stern: sterne.modell, sternAendern: { sterne.modellUmschalten($0) }) {
+                        s.aktion?("modell:\($0)")
+                    }
+                }
             }
+            // Effort-Stern je Modell: das Dropdown zeigt den Stern für das Modell, das in der offenen Session läuft.
             if !s.effort.isEmpty {
+                let mw = Auswahl.eintrag(Auswahl.modelle, s.modell)?.wert
                 wahlKnopf(s.effort.capitalized, Auswahl.eintrag(Auswahl.efforts, s.effort)) {
-                    Auswahl.zeigen(Auswahl.efforts, aktuell: s.effort) { s.aktion?("effort:\($0)") }
+                    Auswahl.zeigen(Auswahl.efforts, aktuell: s.effort, stern: mw.flatMap { sterne.effort[$0] },
+                                   sternAendern: mw.map { m in { sterne.effortUmschalten($0, modell: m) } }) { s.aktion?("effort:\($0)") }
                 }
             }
         }
@@ -161,23 +169,8 @@ struct MessBalken: View {
     var farbe: Color { prozent >= 90 ? Farbe.warn : prozent >= 70 ? Farbe.balkenGelb : Farbe.balkenBlau }
 }
 
-// Kontext in der Kopfleiste: Label und Prozent über einem feinen Balken.
-struct KontextAnzeige: View {
-    let b: Balken
-    var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 6) {
-                Etikett(b.name)
-                Spacer(minLength: 4)
-                Text(b.prozent < 0 ? "–" : b.text).font(Schrift.zahl).foregroundColor(Farbe.text).lineLimit(1)
-            }
-            MessBalken(prozent: b.prozent, hoehe: 3)
-        }
-    }
-}
-
-// Kontingent im Panel über den Zeitblöcken: je Balken eine Zeile mit Name, Balken, Prozent und dem Rest (Reset, Prognose).
-// Als Raster: Balken, Prozent und Rest stehen in allen Zeilen genau untereinander.
+// Eine Zeile im Balkenbereich unten rechts: Name, Balken, Prozent und der Rest (Reset, Prognose „reicht bis …“).
+// Als Rasterzeile: Balken, Prozent und Rest stehen in allen Zeilen genau untereinander.
 struct BalkenZeile: View {
     let b: Balken
     // Text der Statuszeile: „74 % · 260 min (reicht bis 13:10)“. Vorne das Prozent, dahinter der Rest.
@@ -196,23 +189,6 @@ struct BalkenZeile: View {
                 .truncationMode(.middle).layoutPriority(1)
         }
         .frame(height: 18)
-    }
-}
-
-public struct KontingentBereich: View {
-    @ObservedObject var s: Sitzung
-    public init(_ s: Sitzung) { self.s = s }
-    public var body: some View {
-        let l = s.balken.filter { $0.name != "Kontext" }
-        if !l.isEmpty {
-            Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 6) {
-                ForEach(Array(l.enumerated()), id: \.offset) { _, b in BalkenZeile(b: b) }
-            }
-            .padding(.horizontal, Abstand.s4).padding(.vertical, 12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Farbe.kopf)
-            .overlay(Rectangle().fill(Farbe.linie).frame(height: 1), alignment: .top)
-        }
     }
 }
 
@@ -516,6 +492,25 @@ public extension Notification.Name {
     static let leitstandNeuerOrdner = Notification.Name("leitstand.neuer.ordner")
 }
 
+// MARK: - Kontingent unten rechts
+
+// Alle Balken über den Zeitblöcken: Kontext, 5h, 7 Tage, Fable. Je Balken eine Rasterzeile über die volle Panelbreite
+// mit Prozent, Reset und Prognose „reicht bis …“ (Kontingent.swift). Die Kopfleiste trägt keine Balken mehr.
+public struct KontingentLeiste: View {
+    @ObservedObject var s: Sitzung
+    public init(_ s: Sitzung) { self.s = s }
+
+    public var body: some View {
+        Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 6) {
+            ForEach(Array(s.balken.enumerated()), id: \.offset) { _, b in BalkenZeile(b: b) }
+        }
+        .padding(.horizontal, Abstand.s4).padding(.vertical, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Farbe.kopf)
+        .overlay(Rectangle().fill(Farbe.linie).frame(height: 1), alignment: .top)
+    }
+}
+
 // MARK: - Zeitblöcke unten rechts
 
 // Aktiv und Claude als dd:hh:mm:ss, mit „Sekunden anzeigen“ aus als dd:hh:mm.
@@ -579,7 +574,7 @@ public struct RechteSpalte: View {
                 .overlay(Rectangle().fill(Farbe.linie).frame(height: 1), alignment: .bottom)
             }
             PanelAnsicht(s)
-            KontingentBereich(s)
+            KontingentLeiste(s)
             FussLeiste(s)
         }
         .overlay(Rectangle().fill(Farbe.linie).frame(width: 1), alignment: .leading)
@@ -587,8 +582,12 @@ public struct RechteSpalte: View {
 }
 
 // Eigenes Dropdown (kein macOS-Menü): randloses Fenster unter dem Mauszeiger. Jeder Eintrag trägt seine Farbe als Punkt.
+// Rechts in der Zeile: Haken = Wert der offenen Session, Stern = Standard für neue Sessions (nur mit sternAendern).
 final class AuswahlZustand: ObservableObject {
     @Published var hover: String? = nil
+    @Published var stern: String? = nil
+    // Klick auf einen Stern: setzt oder nimmt den Standard, liefert den Stern danach. nil: Liste ohne Sterne.
+    var sternAendern: ((String) -> String?)? = nil
 }
 
 struct AuswahlListe: View {
@@ -606,9 +605,21 @@ struct AuswahlListe: View {
                     Text(e.titel).font(.system(size: 13, weight: an ? .medium : .regular))
                     Spacer(minLength: 12)
                     Image(systemName: "checkmark").font(.system(size: 11, weight: .semibold)).foregroundColor(Farbe.akzent).opacity(an ? 1 : 0)
+                    if let aendern = z.sternAendern {
+                        // Eigene Klickfläche: der Stern ändert nur den Standard, nie die offene Session. Gesetzt: Messington.
+                        let gesetzt = z.stern == e.wert
+                        Image(systemName: gesetzt ? "star.fill" : "star")
+                            .font(.system(size: 11, weight: .regular))
+                            .foregroundColor(gesetzt ? Farbe.balkenGelb : Farbe.dezent)
+                            .opacity(gesetzt || z.hover == e.wert ? 1 : 0.6)
+                            .frame(width: 24, height: 24)
+                            .contentShape(Rectangle())
+                            .onTapGesture { z.stern = aendern(e.wert) }
+                            .help("Standard für neue Sessions")
+                    }
                 }
                 .foregroundColor(Farbe.text)
-                .padding(.horizontal, 10).frame(height: 32)
+                .padding(.leading, 10).padding(.trailing, z.sternAendern == nil ? 10 : 4).frame(height: 32)
                 .background(z.hover == e.wert ? Farbe.hover : (an ? Farbe.toenung(Farbe.akzent, 0.6) : Color.clear))
                 .clipShape(RoundedRectangle(cornerRadius: Radius.klein))
                 .contentShape(Rectangle())
@@ -661,12 +672,22 @@ public final class Auswahl: NSObject {
     static var waechter: Any?
     static var beobachter: NSObjectProtocol?
 
-    public static func zeigen(_ eintraege: [Eintrag], aktuell: String, _ wahl: @escaping (String) -> Void) {
+    // stern: Standard für neue Sessions, sternAendern: Klick auf einen Stern (nil: ohne Sterne). Das Fenster bleibt dabei offen.
+    public static func zeigen(_ eintraege: [Eintrag], aktuell: String, stern: String? = nil, sternAendern: ((String) -> String?)? = nil,
+                              _ wahl: @escaping (String) -> Void) {
         let liste = AuswahlListe(eintraege: eintraege, aktuell: aktuell, wahl: { w in
             schliessen()
             wahl(w)
-        }, z: AuswahlZustand())
-        panelZeigen(AnyView(liste), breite: 210, hoehe: CGFloat(eintraege.count) * 35 + 9)
+        }, z: zustand(stern: stern, sternAendern: sternAendern))
+        // Mit Stern etwas breiter: Haken und Stern stehen nebeneinander.
+        panelZeigen(AnyView(liste), breite: sternAendern == nil ? 190 : 214, hoehe: CGFloat(eintraege.count) * 35 + 9)
+    }
+
+    static func zustand(stern: String?, sternAendern: ((String) -> String?)?) -> AuswahlZustand {
+        let z = AuswahlZustand()
+        z.stern = stern
+        z.sternAendern = sternAendern
+        return z
     }
 
     // Beliebige Ansicht als randloses Fenster unter dem Mauszeiger. Klick daneben oder Esc schließt es.
@@ -737,9 +758,10 @@ public final class Auswahl: NSObject {
         return n
     }
 
-    // Nur für die Bildprüfung: die Liste ohne Fenster.
-    public static func vorschau(_ eintraege: [Eintrag], aktuell: String) -> AnyView {
-        AnyView(AuswahlListe(eintraege: eintraege, aktuell: aktuell, wahl: { _ in }, z: AuswahlZustand()))
+    // Nur für die Bildprüfung: die Liste ohne Fenster. sterne: mit Sternspalte, stern: der gefüllte.
+    public static func vorschau(_ eintraege: [Eintrag], aktuell: String, sterne: Bool = false, stern: String? = nil) -> AnyView {
+        AnyView(AuswahlListe(eintraege: eintraege, aktuell: aktuell, wahl: { _ in },
+                             z: zustand(stern: stern, sternAendern: sterne ? { _ in stern } : nil)))
     }
 
     public static func schliessen() {

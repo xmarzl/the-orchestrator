@@ -13,6 +13,10 @@ public struct Balken: Equatable {
     public var name: String
     public var prozent: Double   // 0...100, negativ = unbekannt
     public var text: String
+    // Nur Limit-Balken: Reset (Epoche), Fensterlänge in Sekunden und Anzeigeart des Resets, damit der Text live mitläuft.
+    public var reset: Double? = nil
+    public var fenster: Double = 0
+    public var wochentag = false
     public init(name: String, prozent: Double = -1, text: String = "") {
         self.name = name
         self.prozent = prozent
@@ -274,20 +278,18 @@ public final class Sitzung: ObservableObject {
         if let k = j["context_window"] as? [String: Any], let p = zahl(k["used_percentage"]) {
             neu[0] = Balken(name: "Kontext", prozent: p, text: "\(Int(p.rounded())) %")
         }
-        // Text im Balken: Prozent, dahinter der Reset (5h als Restminuten, Wochenlimits als Wochentag + Uhrzeit).
-        func text(_ p: Double, _ reset: String?) -> String {
-            "\(Int(p.rounded())) %" + (reset.map { " · \($0)" } ?? "")
-        }
+        // Limit-Balken: Prozent, Reset und Prognose „reicht bis …“ (siehe Kontingent).
         if let r = j["rate_limits"] as? [String: Any] {
             if let f = r["five_hour"] as? [String: Any], let p = zahl(f["used_percentage"]) {
-                neu[1] = Balken(name: "5h", prozent: p, text: text(p, Zeit.epoche(f["resets_at"]).map(Zeit.restMinuten)))
+                neu[1] = .limit(name: "5h", prozent: p, reset: Zeit.epoche(f["resets_at"]), fenster: Kontingent.fuenfStunden, wochentag: false)
             }
             if let f = r["seven_day"] as? [String: Any], let p = zahl(f["used_percentage"]) {
-                neu[2] = Balken(name: "7 Tage", prozent: p, text: text(p, Zeit.epoche(f["resets_at"]).map(Zeit.wochentag)))
+                neu[2] = .limit(name: "7 Tage", prozent: p, reset: Zeit.epoche(f["resets_at"]), fenster: Kontingent.woche, wochentag: true)
             }
         }
+        // Fable ist ein Wochenlimit (weekly_scoped in der Nutzungsabfrage der Statuszeile).
         if let f = j["leitstand_fable"] as? [String: Any], let p = zahl(f["percent"]) {
-            neu[3] = Balken(name: "Fable", prozent: p, text: text(p, Zeit.epoche(f["resets_at"]).map(Zeit.wochentag)))
+            neu[3] = .limit(name: "Fable", prozent: p, reset: Zeit.epoche(f["resets_at"]), fenster: Kontingent.woche, wochentag: true)
         }
         if neu != balken { balken = neu }
         if let z = j["leitstand_zeit"] as? [String: Any] {
@@ -450,6 +452,10 @@ public final class Sitzung: ObservableObject {
 
     // Aktiv = Sekunden, in denen dieses Fenster vorne war. Das Fenster ruft tick() nur dann.
     public func aktivTick(_ sekunden: Double) {
+        // Limit-Texte (Restminuten, Prognose) laufen mit dem Takt mit, gezeichnet wird nur bei geändertem Text.
+        let jetzt = Date().timeIntervalSince1970
+        let b = balken.map { $0.aktualisiert(jetzt: jetzt) }
+        if b != balken { balken = b }
         guard !sessionID.isEmpty, aktivGeladenFuer == sessionID else { return }
         aktivSek += sekunden
         if aktivSek - aktivGespeichert >= 15 { aktivSpeichern() }

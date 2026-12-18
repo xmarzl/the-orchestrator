@@ -70,9 +70,10 @@ extension Fenster {
 
     // MARK: Chat anlegen
 
+    // start: Flags nur für den ersten Start (Sterne), nicht beim Neustart nach einem Absturz (--resume).
     @discardableResult
-    func chatAnlegen(key: String, ordner o: String, name: String, resume: String?, starten: Bool = true, zusatz: [String] = [], mitschnitt: String? = nil) -> ChatModell {
-        let m = ChatModell(ordner: o, resume: resume, name: name, starten: starten, zusatz: zusatz, fenster: sitzung.fenster, mitschnitt: mitschnitt)
+    func chatAnlegen(key: String, ordner o: String, name: String, resume: String?, starten: Bool = true, start: [String] = [], zusatz: [String] = [], mitschnitt: String? = nil) -> ChatModell {
+        let m = ChatModell(ordner: o, resume: resume, name: name, starten: starten, start: start, zusatz: zusatz, fenster: sitzung.fenster, mitschnitt: mitschnitt)
         m.eingabe.befehle = Befehle.fuer(o)
         m.eingabe.zurueck = { [weak self] in self?.zurProjekt() }
         m.eingabe.panel = { [weak self] in self?.sitzung.panelJSON() }
@@ -102,7 +103,8 @@ extension Fenster {
         let anzeige = name ?? Projekte.name(o)
         if let g = gruppe { projekte.legen(id, inGruppe: g, pfad: o, umbenennen: false) }
         if let n = name { projekte.namen[id] = n }
-        chatAnlegen(key: id, ordner: o, name: anzeige, resume: nil, zusatz: ["--session-id", id] + (name.map { ["--name", $0] } ?? []))
+        chatAnlegen(key: id, ordner: o, name: anzeige, resume: nil, start: StandardStart.neu(StandardSterne.shared.stand, ordner: o),
+                    zusatz: ["--session-id", id] + (name.map { ["--name", $0] } ?? []))
         zeigeSession(id)
         App.sofortAbfragen()
     }
@@ -230,9 +232,11 @@ extension Fenster {
         let resume = env["LEITSTAND_CHATRESUME"]
         let key = resume ?? "probe-chat"
         let replay = env["LEITSTAND_CHATREPLAY"]
-        let zusatz = (env["LEITSTAND_TESTMODELL"] != nil ? ["--model", "haiku", "--effort", "low"] : [])
-            + (env["LEITSTAND_TESTMODUS"].map { ["--permission-mode", $0] } ?? [])
-        let m = chatAnlegen(key: key, ordner: o, name: env["LEITSTAND_NAME"] ?? "Probe-Chat", resume: resume, starten: replay == nil, zusatz: zusatz, mitschnitt: env["LEITSTAND_CHATMITSCHNITT"])
+        // Testschalter gelten auch beim Neustart (zusatz). Ohne Testschalter bekommt ein neuer Probe-Chat die Sterne wie jede neue Session.
+        let zusatz = StandardStart.flags(StandardStart.Stand(), umgebung: env)
+        let start = resume == nil && zusatz.isEmpty ? StandardStart.neu(StandardSterne.shared.stand, ordner: o, umgebung: env) : []
+        let m = chatAnlegen(key: key, ordner: o, name: env["LEITSTAND_NAME"] ?? "Probe-Chat", resume: resume, starten: replay == nil,
+                            start: start, zusatz: zusatz, mitschnitt: env["LEITSTAND_CHATMITSCHNITT"])
         if let r = replay, let ereignisse = try? ChatProtokoll.wiedergabe(r) {
             for e in ereignisse { m.einspielen(e) }
         }
