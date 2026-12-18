@@ -118,7 +118,7 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
     var wischY: CGFloat = 0
     var wischFertig = false
     var wischAchse: Character? = nil   // 'x' oder 'y', je Geste einmal festgelegt
-    var scrollSumme: CGFloat = 0
+    var scroll = UebersichtScroll()   // Scrollen in der Übersicht: Markierung oder Liste
     var sekunde = 0
     var befehleStand: Date? = nil
     var fehltSeit = 0   // so viele Prüfungen in Folge ohne Claudes Eingabezeile
@@ -379,7 +379,7 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
         wischWaechter = NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel]) { [weak self] e in
             MainActor.assumeIsolated {
                 guard let s = self, e.window === s.fenster, !s.suche.offen, !s.einstellungen.offen else { return e }
-                if e.phase == .began || e.phase == .mayBegin { s.wischX = 0; s.wischY = 0; s.wischFertig = false; s.wischAchse = nil; s.scrollSumme = 0 }
+                if e.phase == .began || e.phase == .mayBegin { s.wischX = 0; s.wischY = 0; s.wischFertig = false; s.wischAchse = nil; s.scroll.neueGeste() }
                 // Mit Phase kommt die Geste vom Trackpad, ohne Phase vom Mausrad.
                 let trackpad = !e.phase.isEmpty || !e.momentumPhase.isEmpty
                 if trackpad, e.momentumPhase.isEmpty {
@@ -388,18 +388,14 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
                     if s.wischAchse == nil, abs(s.wischX) + abs(s.wischY) > 8 { s.wischAchse = abs(s.wischX) > abs(s.wischY) ? "x" : "y" }
                 }
                 // Übersicht: Scrollen nach oben oder unten bewegt die Markierung. Das Scrollen selbst folgt der Markierung.
-                // Der Nachlauf nach dem Loslassen wird verschluckt, sonst ruckelt die Liste weiter.
+                // Steht die Markierung am Ende, scrollt die Liste normal weiter, z. B. zu den leeren Ordnern ganz unten (UebersichtScroll).
                 if !s.inSession, s.uebersichtFrei {
                     if trackpad ? s.wischAchse == "y" : abs(e.scrollingDeltaY) >= abs(e.scrollingDeltaX) {
-                        if !e.momentumPhase.isEmpty { return nil }
-                        s.scrollSumme += e.scrollingDeltaY
-                        let schwelle: CGFloat = e.hasPreciseScrollingDeltas ? 28 : 1
-                        while abs(s.scrollSumme) >= schwelle {
-                            // Inhalt nach oben (negativ) heißt: weiter nach unten in der Liste.
-                            _ = s.projekte.scrollSchritt(runter: s.scrollSumme < 0)
-                            s.scrollSumme += s.scrollSumme < 0 ? schwelle : -schwelle
-                        }
-                        return nil
+                        let p = s.projekte
+                        let weiter = s.scroll.ereignis(deltaY: e.scrollingDeltaY, praezise: e.hasPreciseScrollingDeltas, trackpad: trackpad,
+                                                       nachlauf: !e.momentumPhase.isEmpty,
+                                                       amEnde: { p.amEnde(runter: $0) }, schritt: { _ = p.scrollSchritt(runter: $0) })
+                        return weiter ? e : nil
                     }
                 }
                 // Wischen zur Seite: das Mausrad hat keine Phase, der Nachlauf nach dem Loslassen zählt nicht.
