@@ -569,7 +569,7 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
     }
 
     // Skill aus dem Rechtsklick-Menü: läuft in der Session, ohne sie zu öffnen.
-    // Hintergrund-Sessions bekommen ein verstecktes Terminal (attach), beendete werden im Hintergrund fortgesetzt.
+    // Hintergrund-Sessions bekommen ein verstecktes Terminal (attach), beendete werden unter derselben ID versteckt fortgesetzt.
     func skillStarten(_ s: AgentSession, _ name: String) {
         let text = "/" + name
         if terminals[s.id] != nil { return skillSenden(s.id, text, rest: 60) }
@@ -580,7 +580,7 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
             terminals[s.id]?.isHidden = !(inSession && aktuell == s.id)
             skillSenden(s.id, text, rest: 60)
         case "beendet":
-            hintergrund(ordner: s.cwd, fortsetzen: s.id, titel: s.name, zeigen: false) { [weak self] id in self?.skillSenden(id, text, rest: 60) }
+            weiterfuehren(s.id, cwd: s.cwd, titel: s.name, zeigen: false) { [weak self] id in self?.skillSenden(id, text, rest: 60) }
         default:
             // Session läuft in einem anderen Terminal: nur dort ist ihre Eingabe. Öffnen wie bisher.
             oeffnen(s)
@@ -699,18 +699,19 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
         tastaturZurueck()
     }
 
-    // Session aus der Projektansicht öffnen: Hintergrund-Sessions per attach, andere per resume.
+    // Session aus der Projektansicht öffnen. Läuft sie in einem Fenster dieser App: nur zeigen. Hintergrund-Sessions per attach.
+    // Alle anderen unter derselben ID fortsetzen, erst nach der Prüfung auf einen zweiten Prozess (Doppelstart.swift).
     func oeffnen(_ s: AgentSession) {
-        if terminals[s.id] != nil || chats[s.id] != nil { return zeigeSession(s.id) }
-        if s.kind == "beendet" {
-            // Beendete Session im Hintergrund fortsetzen (gleiche ID), dann anhängen. Eine ausgeblendete Session wird wieder sichtbar.
-            projekte.einblenden(s.id)
-            hintergrund(ordner: s.cwd, fortsetzen: s.id, titel: s.name)
-            return
+        if offenZeigen(s.id) { return }
+        let name = s.name.isEmpty ? Projekte.name(s.projekt) : s.name
+        if s.kind == "background" {
+            starten(key: s.id, ordner: s.cwd, befehl: "attach \(q(s.kurz))")
+            titel[s.id] = name
+            return zeigeSession(s.id)
         }
-        starten(key: s.id, ordner: s.cwd, befehl: s.kind == "background" ? "attach \(q(s.kurz))" : "--resume \(q(s.id))")
-        titel[s.id] = s.name.isEmpty ? Projekte.name(s.projekt) : s.name
-        zeigeSession(s.id)
+        // Eine ausgeblendete Session wird wieder sichtbar.
+        if s.kind == "beendet" { projekte.einblenden(s.id) }
+        weiterfuehren(s.id, cwd: s.cwd, titel: name)
     }
 
     // Neue Sessions laufen im Hintergrund: Sie überleben einen Neustart der App und stehen in der Projektansicht.
@@ -727,10 +728,13 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
         // oder tippt in einem Feld, entsteht die Session nur im Hintergrund und reißt nichts an sich.
         let startAnsicht = ansichtStand()
         let startTippt = fenster.firstResponder is NSText
+        // Fortsetzen: ein zweiter Klick während des Starts startet nichts (Doppelstart.swift).
+        if let id { guard Fenster.imStart.insert(id).inserted else { return } }
         DispatchQueue.global(qos: .userInitiated).async {
             let neu = ClaudeAufruf.hintergrund(ordner: ordner, fortsetzen: id, name: sessionName)
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
+                    if let id { Fenster.imStart.remove(id) }
                     let springen = zeigen && self.ansichtStand() == startAnsicht && (startTippt || !(self.fenster.firstResponder is NSText))
                     guard let neu else {
                         // Neuer Ordner ohne Vertrauen: einmal sichtbar starten, Claudes Vertrauens-Dialog steht dann im Terminal.
@@ -766,8 +770,12 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
     }
 
     func fortsetzen(_ id: String, ordner: String) {
-        if terminals[id] == nil { starten(key: id, ordner: ordner, befehl: "--resume \(q(id))") }
-        zeigeSession(id)
+        if offenZeigen(id) { return }
+        ohneDoppel(id, cwd: ordner) { [weak self] _, _ in
+            guard let self else { return }
+            self.starten(key: id, ordner: ordner, befehl: "--resume \(self.q(id))")
+            self.zeigeSession(id)
+        }
     }
 
     func q(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
@@ -1177,6 +1185,7 @@ final class App: NSObject, NSApplicationDelegate {
             break
         }
         Bilderablage.starten()   // Bilder in /tmp/theorchestrator/bilder, älter als 7 Tage werden gelöscht
+        signaleAbfangen()        // kill/SIGTERM endet wie Cmd+Q (Doppelstart.swift)
         App.laufend = self
         projekte.sessionOeffnen = { [weak self] s in self?.vorn?.oeffnen(s) }
         projekte.verlaufLaden = { App.laufend?.verlaufAbfragen() }
@@ -1243,9 +1252,11 @@ final class App: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ s: NSApplication) -> Bool { true }
 
     // Cmd+Q: Entwürfe (Text und Bildpfade) aller Fenster sichern, bevor die App endet.
+    // Danach alle Chat-Prozesse synchron beenden (auch aus schon geschlossenen Fenstern): keiner bleibt als Waise mit PPID 1.
     func applicationWillTerminate(_ n: Notification) {
         for f in App.fenster { f.entwurfSichern() }
         projekte.entwuerfeSichern()
+        Kindprozesse.alleBeenden()
     }
 
     // Sessions aller Projekte holen, ohne die Oberfläche zu blockieren.
@@ -1269,11 +1280,11 @@ final class App: NSObject, NSApplicationDelegate {
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     self.abfrageLaeuft = false
-                    // Chats laufen als eigener Prozess, `claude agents` kennt sie nicht: sie kommen aus dem Fenster dazu.
+                    // Chats laufen als eigener Prozess und kommen aus den Fenstern dazu. Jede ID nur einmal, die laufende gewinnt:
+                    // `claude agents` meldet zwei Prozesse auf einer ID zweimal, ein Chat kann zugleich dort stehen.
                     let chatListe = App.fenster.flatMap { $0.chatSessions() }
-                    let chatIds = Set(chatListe.map(\.id))
                     if gueltig {
-                        self.projekte.setzen(liste.filter { !chatIds.contains($0.id) } + ende.filter { !chatIds.contains($0.id) } + chatListe)
+                        self.projekte.setzen(SessionListe.entdoppeln(agents: liste, beendet: ende, chats: chatListe))
                         Benachrichtigung.geteilt.pruefen(self.projekte.sessions, projekte: self.projekte)
                         self.projekte.zusatzSetzen(kontext: zusatz.kontext, antwort: zusatz.antwort)
                         self.projekte.aktivZeitenLesen()   // Aktivzeit je Session für die Übersicht

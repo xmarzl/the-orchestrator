@@ -112,13 +112,19 @@ public final class ChatProtokoll {
         // Schreiben in eine geschlossene Pipe soll einen Fehler liefern, kein SIGPIPE.
         _ = fcntl(ein.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
         startZeit = Date()
+        // Sicherheitsnetz: nie ein zweiter Prozess auf derselben Session-ID (auch nicht beim Neustart nach Absturz).
+        if let id = SessionProzesse.sessionID(["claude"] + (prozess.arguments ?? [])), let p = SessionProzesse.laeuft(id) {
+            throw NSError(domain: "ChatProtokoll", code: 1, userInfo: [NSLocalizedDescriptionKey: "Session läuft schon (PID \(p.pid))"])
+        }
         protokolliere("in", ["_argv": [prozess.executableURL?.path ?? ""] + (prozess.arguments ?? []), "_cwd": ordner])
         try prozess.run()
+        Kindprozesse.eintragen(prozess)   // App-Ende beendet ihn sicher (applicationWillTerminate)
         // Die Lese-Threads halten nur Handles und Prozess, nicht self.
         let p = prozess, aus = aus.fileHandleForReading, err = fehler.fileHandleForReading
         Thread { [weak self] in
             ChatProtokoll.zeilen(aus) { self?.zeile($0) }
             p.waitUntilExit()
+            Kindprozesse.austragen(p)
             self?.protokolliere("in", ["_exit": Int(p.terminationStatus)])
             self?.melden(.ende(p.terminationStatus))
         }.start()
