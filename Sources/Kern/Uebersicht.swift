@@ -13,10 +13,12 @@ public struct AgentSession: Identifiable, Equatable {
     public let kind: String     // background | interactive
     public let state: String    // working | blocked | done | …
     public let startedAt: Double
+    // name ist der eigene Titel aus dem Verlauf (--name, /rename), nicht der Agent-Name aus `claude agents` (EigenerTitel.anwenden).
+    public let eigenerTitel: Bool
 
-    public init(id: String, kurz: String, name: String, cwd: String, kind: String, state: String, startedAt: Double) {
+    public init(id: String, kurz: String, name: String, cwd: String, kind: String, state: String, startedAt: Double, eigenerTitel: Bool = false) {
         self.id = id; self.kurz = kurz; self.name = name; self.cwd = cwd
-        self.kind = kind; self.state = state; self.startedAt = startedAt
+        self.kind = kind; self.state = state; self.startedAt = startedAt; self.eigenerTitel = eigenerTitel
     }
 
     public var wartet: Bool { state == "blocked" }
@@ -350,7 +352,8 @@ public final class Projekte: ObservableObject {
         return (SessionName.voll(projekt: Projekte.name(pfad), gruppe: gName, name: name), gName == nil ? nil : gruppe?.id)
     }
 
-    // Nach Schema benannte Sessions wandern in ihren Ordner. Laufende Sessions ohne Schema bekommen es einmal (Name und Ordner).
+    // Nach Schema benannte Sessions wandern in ihren Ordner. Laufende Sessions ohne Schema bekommen es einmal (Name und Ordner),
+    // den Namen nur, wenn sie keinen eigenen Titel haben.
     var normiertGesehen: Set<String> = []
 
     // Der Ordner steht im Namen: eine Session mit „<Projekt> - <Ordner> - …“ liegt wieder in diesem Ordner, auch nach Resume.
@@ -364,7 +367,8 @@ public final class Projekte: ObservableObject {
                 // Ohne Schema: laufende Session in einem bekannten Projekt einmal anpassen. Beendete zeigt der Resume-Reiter nur umgerechnet.
                 guard !s.beendet, !s.name.isEmpty, reihenfolge.contains(s.projekt), normiertGesehen.insert(s.id).inserted else { continue }
                 let n = normiert(s)
-                if n.voll != titel(s) { namen[s.id] = n.voll; umbenennen?(s, n.voll) }
+                // Umbenennen nur ohne eigenen Titel. Ein eigener Titel (--name, /rename) bleibt, auch ohne Schema: nie ein /rename.
+                if !s.eigenerTitel, n.voll != titel(s) { namen[s.id] = n.voll; umbenennen?(s, n.voll) }
                 if let g = n.gruppe, gruppeVon(s.id, pfad: s.projekt) != g { legen(s.id, inGruppe: g, ansEnde: true, pfad: s.projekt, umbenennen: false) }
                 continue
             }

@@ -84,7 +84,8 @@ public struct Rueckfrage: Equatable {
     public static func wartend(_ liste: [AgentSession]) -> [AgentSession] {
         liste.map { s in
             s.wartet || s.beendet || !istOffen(s.id) ? s
-                : AgentSession(id: s.id, kurz: s.kurz, name: s.name, cwd: s.cwd, kind: s.kind, state: "blocked", startedAt: s.startedAt)
+                : AgentSession(id: s.id, kurz: s.kurz, name: s.name, cwd: s.cwd, kind: s.kind, state: "blocked", startedAt: s.startedAt,
+                               eigenerTitel: s.eigenerTitel)
         }
     }
 

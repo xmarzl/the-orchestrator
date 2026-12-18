@@ -173,9 +173,10 @@ public enum SessionProzesse {
 // Claude setzt sie im Hintergrund unter derselben ID fort, sie überlebt Cmd+Q. Nur wenn sie doch noch läuft, startet Claude
 // eine Kopie mit neuer ID und sagt das. Die Kopie erkennt `kopie` an der kurzen ID, ClaudeAufruf.hintergrund entfernt sie sofort.
 public enum Fortsetzen {
-    // Argumente für `claude`: neue Hintergrund-Session (id nil) oder Fortsetzen. zusatz: Modell, Modus, Name.
-    public static func argumente(_ id: String?, zusatz: [String] = []) -> [String] {
-        ["--bg"] + zusatz + (id.map { ["--resume", $0] } ?? [])
+    // Argumente für `claude`: neue Hintergrund-Session (id nil) oder Fortsetzen. zusatz: Modell, Modus.
+    // name: beim Fortsetzen der eigene Titel aus dem Verlauf (EigenerTitel), sonst vergibt Claude Code einen neuen Agent-Namen.
+    public static func argumente(_ id: String?, zusatz: [String] = [], name: String? = nil) -> [String] {
+        ["--bg"] + zusatz + (name.map { ["--name", $0] } ?? []) + (id.map { ["--resume", $0] } ?? [])
     }
 
     // Kurze ID aus der Ausgabe von `claude --bg` („… claude attach <kurz> …“). nil: kein Start.
@@ -211,7 +212,8 @@ public enum SessionListe {
         guard !ids.isEmpty else { return liste }
         return liste.map { s in
             !ids.contains(s.id) || s.wartet || s.beendet || s.arbeitet ? s
-                : AgentSession(id: s.id, kurz: s.kurz, name: s.name, cwd: s.cwd, kind: s.kind, state: "working", startedAt: s.startedAt)
+                : AgentSession(id: s.id, kurz: s.kurz, name: s.name, cwd: s.cwd, kind: s.kind, state: "working", startedAt: s.startedAt,
+                               eigenerTitel: s.eigenerTitel)
         }
     }
 }
