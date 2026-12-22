@@ -433,6 +433,7 @@ public final class Mitschrift: ObservableObject {
     var letzteSuche = Date.distantPast
     var letzterScan = Date.distantPast
     var letzterOrtTest = Date.distantPast   // letzte Suche nach einer neueren Kopie der Verlaufsdatei
+    var letzteGeneration = -1                // Generation der letzten Arbeit: hat das Fenster seither geleert, alles neu melden
 
     final class AgentDatei {
         let datei: MitschriftDatei
@@ -451,7 +452,9 @@ public final class Mitschrift: ObservableObject {
         var abMitte: Bool? = nil
     }
 
-    public init() {}
+    // basis: Ordner der Verläufe, nil = ~/.claude/projects. Nur der Selbsttest gibt einen eigenen an.
+    let basis: String?
+    public init(basis: String? = nil) { self.basis = basis }
 
     public static var projekteBasis: String { NSHomeDirectory() + "/.claude/projects" }
 
@@ -467,7 +470,7 @@ public final class Mitschrift: ObservableObject {
         beschaeftigt = true
         let gen = generation
         schlange.async { [self] in
-            let e = arbeiten(sessionID: sessionID, ordner: ordner)
+            let e = arbeiten(sessionID: sessionID, ordner: ordner, generation: gen)
             DispatchQueue.main.async { [self] in
                 beschaeftigt = false
                 guard gen == generation else { return }
@@ -562,25 +565,32 @@ public final class Mitschrift: ObservableObject {
         uebernehmen(Ergebnis(haupt: l, agents: a))
     }
 
-    func arbeiten(sessionID: String, ordner: String) -> Ergebnis {
+    func arbeiten(sessionID: String, ordner: String, generation gen: Int) -> Ergebnis {
         let jetzt = Date()
+        let basis = self.basis ?? Mitschrift.projekteBasis
         if fuer != sessionID {
             fuer = sessionID
             projekt = nil; datei = nil; hauptStand = -1
             agentDateien = [:]; agentSignatur = ""
             letzteSuche = .distantPast; letzterScan = .distantPast; letzterOrtTest = jetzt
         }
+        // Das Fenster hat seit der letzten Arbeit geleert (Session A -> B -> A, während noch für A gelesen wurde): dessen Ergebnis
+        // wurde verworfen, der Stand hier gilt aber als gemeldet. Ohne neue Zeilen blieben Chat, Log, Befehle und Agents dann leer (Bug 18.12.).
+        if gen != letzteGeneration {
+            letzteGeneration = gen
+            hauptStand = -1; agentSignatur = ""
+        }
         // Eine neue Session legt ihren Verlauf erst mit der ersten Nachricht an: Ordner der cwd jede Sekunde prüfen, alle Ordner nur alle 10 s.
         if projekt == nil {
             let alle = jetzt.timeIntervalSince(letzteSuche) > 10
             if alle { letzteSuche = jetzt }
-            projekt = Mitschrift.projektOrdner(sessionID: sessionID, cwd: ordner, alle: alle)
+            projekt = Mitschrift.projektOrdner(sessionID: sessionID, cwd: ordner, alle: alle, basis: basis)
             if let p = projekt { datei = MitschriftDatei(pfad: "\(p)/\(sessionID).jsonl"); letzterOrtTest = jetzt }
         }
         // Wechselt Claude das Arbeitsverzeichnis, schreibt er in einem anderen Ordner weiter: alle 5 s nach einer neueren Kopie sehen.
         if let p = projekt, let d = datei, jetzt.timeIntervalSince(letzterOrtTest) >= 5 {
             letzterOrtTest = jetzt
-            if let neu = Mitschrift.projektOrdner(sessionID: sessionID, cwd: ordner, alle: true), neu != p {
+            if let neu = Mitschrift.projektOrdner(sessionID: sessionID, cwd: ordner, alle: true, basis: basis), neu != p {
                 let neuPfad = "\(neu)/\(sessionID).jsonl"
                 let alt = Mitschrift.aenderung(d.pfad)
                 if let z = Mitschrift.aenderung(neuPfad), alt == nil || z > alt! {
@@ -643,9 +653,8 @@ public final class Mitschrift: ObservableObject {
     // (Claude schreibt nach einem Wechsel des Arbeitsverzeichnisses im neuen Ordner weiter), gewinnt die neueste Kopie,
     // bei Gleichstand der Ordner der cwd. Ordner, die per Symlink auf einen anderen zeigen, zählen einmal.
     // Mit alle: true nennt zudem das Feld transcript_path der Lage-Datei einen Ordner, der gewinnt, wenn seine Kopie nicht älter ist.
-    public static func projektOrdner(sessionID: String, cwd: String, alle: Bool = true) -> String? {
+    public static func projektOrdner(sessionID: String, cwd: String, alle: Bool = true, basis: String = Mitschrift.projekteBasis) -> String? {
         let fm = FileManager.default
-        let basis = projekteBasis
         let name = "\(sessionID).jsonl"
         var treffer: [(ordner: String, echt: String, zeit: Date)] = []
         func pruefen(_ ordner: String) {

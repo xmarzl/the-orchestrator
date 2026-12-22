@@ -882,6 +882,7 @@ lokal.hinzufuegen(jz(["type": "system", "subtype": "local_command", "content": "
                   + jz(["type": "system", "subtype": "local_command", "content": "<local-command-stdout>Kept model</local-command-stdout>"]))
 precondition(lokal.chat.map(\.text) == ["/model"] && !lokal.laeuft, "Lokal: \(lokal.chat.map(\.text))")
 print("Selbsttest Mitschrift 18/18 grün")
+reiterLadenSelbsttest()   // Reiter füllen über Mitschrift.laden: neue Zeilentypen, Subagenten, Wechsel A -> B -> A (ReiterLadenSelbsttest.swift)
 // Echten Verlauf prüfen: MITSCHRIFT=<datei> zeigt die letzten Chat-Einträge.
 if let pfad = ProcessInfo.processInfo.environment["MITSCHRIFT"] {
     let d = MitschriftDatei(pfad: pfad)
