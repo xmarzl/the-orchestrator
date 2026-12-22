@@ -2,8 +2,8 @@ import AppKit
 import SwiftUI
 import Kern
 
-// Pfeiltasten wie Wischen und Scrollen (Pfeiltasten.swift): welche Taste in welcher Lage was auslöst, die Wege durch Projektliste,
-// Projekt, Reiter Aktiv (mit zugeklapptem Ordner) und Resume, die Grenzen beim Schreiben, das Eingabefeld der Session
+// Pfeiltasten wie Wischen und Scrollen (Pfeiltasten.swift): welche Taste in welcher Lage was auslöst, die Wege durch Projektliste
+// (Kartenraster in alle Richtungen, Enter öffnet), Projekt, Reiter Aktiv (mit zugeklapptem Ordner) und Resume, die Grenzen beim Schreiben, das Eingabefeld der Session
 // (Pfeil links im leeren Feld zurück, Pfeil hoch frühere Eingaben, sonst bewegt die Taste den Cursor) und Wischen über Listen und Feld
 // (kein Scrollen im Hintergrund). Nur erfundene Projekte und Sessions, kein Fenster sichtbar.
 @MainActor
@@ -26,6 +26,13 @@ func pfeilSelbsttest() {
                         (P.Lage(menueOffen: true), "offenes Menü"), (P.Lage(zusatz: true), "mit Cmd, Option, Ctrl oder Shift"),
                         (P.Lage(inSession: true, schreibt: true), "Session beim Schreiben")] {
         pruef(pfeile.allSatisfy { P.weg($0, lage) == .weiter }, "\(was): Pfeiltasten gehen weiter")
+    }
+    let raster = P.Lage(projektRaster: true)
+    pruef(P.weg(P.links, raster) == .raster(.links) && P.weg(P.rechts, raster) == .raster(.rechts)
+          && P.weg(P.hoch, raster) == .raster(.hoch) && P.weg(P.runter, raster) == .raster(.runter), "Projektliste: Pfeiltasten wandern im Raster")
+    pruef([36, 76, 53, 0].allSatisfy { P.weg($0, raster) == .weiter }, "Projektliste: Enter, Esc und Buchstaben gehen weiter")
+    for lage in [P.Lage(schreibt: true, projektRaster: true), P.Lage(menueOffen: true, projektRaster: true), P.Lage(zusatz: true, projektRaster: true)] {
+        pruef(pfeile.allSatisfy { P.weg($0, lage) == .weiter }, "Projektliste beim Schreiben, mit Menü oder Zusatztaste: Pfeiltasten gehen weiter")
     }
     let pfeilFlags: NSEvent.ModifierFlags = [.numericPad, .function]
     pruef(!P.zusatz(pfeilFlags) && !P.zusatz([.capsLock]), "Pfeil ohne Zusatztaste")
@@ -64,35 +71,43 @@ func pfeilSelbsttest() {
         p.sessionOeffnen?(s)
         return true
     }
-    // Wie der Tastenwächter im Fenster: Weg bestimmen, dann dieselben Funktionen wie Wischen und Scrollen.
+    // Wie der Tastenwächter im Fenster: Weg bestimmen (in der Projektliste ganz oben das Kartenraster), dann dieselben Funktionen
+    // wie Wischen, Scrollen und Raster. Enter wie im Fenster über Projekte.taste.
     @discardableResult
     func druecke(_ code: UInt16, _ lage: P.Lage = P.Lage()) -> Bool {
-        switch P.weg(code, lage) {
+        var l = lage
+        l.projektRaster = p.offen == nil && p.ansicht == .projekte
+        switch P.weg(code, l) {
         case .wisch(let r): return p.seitwaerts(rechts: r, vorgabe: nil, wieder: wieder)
         case .scroll(let r): return p.scrollSchritt(runter: r)
+        case .raster(let r): return p.rasterSchritt(r)
         case .weiter: return false
         }
     }
+    func enter() -> Bool { p.taste(36) }
     func ids(_ l: [AgentSession]) -> [String] { l.map(\.id) }
 
-    // MARK: Projektliste
+    // MARK: Projektliste (eine Spalte, vier Spalten im Abschnitt Kartenraster)
     p.ansicht = .projekte
     p.offen = nil
-    pruef(!druecke(P.links) && p.offen == nil, "Projektliste: Pfeil links tut nichts")
+    p.kartenSpalten = 1
+    pruef(!enter() && p.offen == nil, "Projektliste ohne Markierung: Enter öffnet nichts")
     druecke(P.runter)
     pruef(p.markiertProjekt == web, "Projektliste: Pfeil runter markiert die erste Karte \(p.markiertProjekt ?? "-")")
     druecke(P.runter); druecke(P.runter); druecke(P.runter)
     pruef(p.markiertProjekt == daten, "Projektliste: Pfeil runter bleibt auf der letzten Karte")
     druecke(P.hoch)
     pruef(p.markiertProjekt == mobil, "Projektliste: Pfeil hoch")
+    pruef(druecke(P.links) && p.markiertProjekt == web && p.offen == nil, "Projektliste: Pfeil links markiert die Karte davor")
+    pruef(druecke(P.rechts) && p.markiertProjekt == mobil && p.offen == nil, "Projektliste: Pfeil rechts markiert die nächste Karte, öffnet nicht")
     pruef(p.markiert == nil, "Projektliste: keine Session markiert")
-    pruef(druecke(P.rechts) && p.offen == mobil && p.imProjekt == .alle, "Projektliste: Pfeil rechts öffnet die markierte Karte")
+    pruef(enter() && p.offen == mobil && p.imProjekt == .alle, "Projektliste: Enter öffnet die markierte Karte")
 
     // MARK: Projekt
     pruef(!druecke(P.rechts) && geoeffnet.isEmpty, "Projekt ohne Markierung: Pfeil rechts tut nichts")
     pruef(druecke(P.links) && p.offen == nil && p.markiertProjekt == mobil, "Projekt: Pfeil links zurück zur Projektliste, Karte bleibt markiert")
     druecke(P.hoch)
-    pruef(druecke(P.rechts) && p.offen == web, "Projektliste: Pfeil hoch und rechts in das Projekt darüber")
+    pruef(enter() && p.offen == web, "Projektliste: Pfeil hoch und Enter in das Projekt darüber")
     let folge = ids(p.sichtbareFolge())
     pruef(folge.count >= 3, "Projekt: Sessions sichtbar \(folge)")
     druecke(P.runter)
@@ -108,7 +123,7 @@ func pfeilSelbsttest() {
     pruef(druecke(P.rechts) && geoeffnet == [folge[1]], "Rückkehr: Pfeil rechts zurück in die Session")
     geoeffnet = []
     pruef(druecke(P.links) && p.offen == nil && p.markiertProjekt == web, "Rückkehr: Pfeil links zur Projektliste")
-    pruef(druecke(P.rechts) && p.offen == web, "Projektliste: Pfeil rechts wieder in dasselbe Projekt")
+    pruef(enter() && p.offen == web, "Projektliste: Enter wieder in dasselbe Projekt")
 
     // MARK: Beim Schreiben ändert keine Pfeiltaste etwas
     let stand = (p.offen, p.markiert, p.markiertProjekt)
@@ -163,6 +178,102 @@ func pfeilSelbsttest() {
     geoeffnet = []
     pruef(druecke(P.links) && p.offen == nil && p.markiertProjekt == web, "Resume: Pfeil links zur Projektliste")
     p.imProjekt = .alle
+
+    // MARK: Kartenraster: 6 Karten in 4 Spalten
+    //   0 1 2 3
+    //   4 5
+    let k = (1...6).map { "\(basis)/projekt-\($0)" }
+    let r = Projekte(reihenfolge: k)
+    r.ansicht = .projekte
+    r.kartenSpalten = 4
+    @discardableResult
+    func rd(_ code: UInt16) -> Bool {
+        switch P.weg(code, P.Lage(projektRaster: r.offen == nil && r.ansicht == .projekte)) {
+        case .raster(let x): return r.rasterSchritt(x)
+        case .wisch(let x): return r.seitwaerts(rechts: x, vorgabe: nil) { false }
+        case .scroll(let x): return r.scrollSchritt(runter: x)
+        case .weiter: return false
+        }
+    }
+    func karte() -> Int? { r.markiertProjekt.flatMap { k.firstIndex(of: $0) } }
+    pruef(rd(P.runter) && karte() == 0, "Raster ohne Markierung: Pfeil runter markiert die erste Karte")
+    r.markiertProjekt = nil
+    pruef(rd(P.rechts) && karte() == 0, "Raster ohne Markierung: Pfeil rechts markiert die erste Karte")
+    r.markiertProjekt = nil
+    pruef(rd(P.links) && karte() == 5, "Raster ohne Markierung: Pfeil links markiert die letzte Karte")
+    let wege: [(von: Int, taste: UInt16, nach: Int, was: String)] = [
+        (0, P.rechts, 1, "Pfeil rechts zur Nachbarkarte"),
+        (3, P.rechts, 4, "Pfeil rechts am Zeilenende in die nächste Zeile"),
+        (5, P.rechts, 5, "Pfeil rechts auf der letzten Karte: nichts"),
+        (2, P.links, 1, "Pfeil links zur Nachbarkarte"),
+        (4, P.links, 3, "Pfeil links am Zeilenanfang in die Zeile davor"),
+        (0, P.links, 0, "Pfeil links auf der ersten Karte: nichts"),
+        (0, P.runter, 4, "Pfeil runter in derselben Spalte"),
+        (1, P.runter, 5, "Pfeil runter in derselben Spalte, zweite Spalte"),
+        (2, P.runter, 5, "Pfeil runter ohne Karte darunter: letzte Karte der unvollständigen Zeile"),
+        (3, P.runter, 5, "Pfeil runter aus der letzten Spalte: letzte Karte"),
+        (4, P.runter, 4, "Pfeil runter in der letzten Zeile: nichts"),
+        (5, P.hoch, 1, "Pfeil hoch in derselben Spalte"),
+        (4, P.hoch, 0, "Pfeil hoch in derselben Spalte, erste Spalte"),
+        (2, P.hoch, 2, "Pfeil hoch in der ersten Zeile: nichts"),
+    ]
+    for w in wege {
+        r.markiertProjekt = k[w.von]
+        pruef(rd(w.taste) && karte() == w.nach && r.offen == nil, "Raster 4 Spalten: \(w.was) (\(w.von) -> \(karte() ?? -1))")
+    }
+    r.markiertProjekt = k[2]
+    pruef(rd(P.rechts) && karte() == 3 && r.offen == nil, "Raster: Pfeil rechts öffnet nicht mehr")
+    pruef(r.taste(36) && r.offen == k[3], "Raster: Enter öffnet die markierte Karte")
+    pruef(rd(P.links) && r.offen == nil && karte() == 3, "Im Projekt: Pfeil links zurück zur Projektliste, Karte bleibt markiert")
+    pruef(r.taste(76) && r.offen == k[3], "Raster: Enter auf dem Ziffernblock öffnet ebenso")
+    r.offen = nil
+    r.markiertProjekt = k[1]
+    pruef(r.seitwaerts(rechts: true, vorgabe: nil) { false } && r.offen == k[1], "Raster: Wischen rechts öffnet weiter die markierte Karte")
+    r.offen = nil
+    r.markiertProjekt = k[3]
+    pruef(r.scrollSchritt(runter: true) && karte() == 4, "Raster: Scrollen wandert weiter Karte für Karte")
+    r.markiertProjekt = nil
+    pruef(!r.taste(36) && r.offen == nil, "Raster ohne Markierung: Enter öffnet nichts")
+    pruef(P.rasterZiel(5, anzahl: 8, spalten: 4, .runter) == nil && P.rasterZiel(1, anzahl: 8, spalten: 4, .runter) == 5,
+          "Volles Raster: Pfeil runter in der letzten Zeile nichts, sonst in derselben Spalte")
+    pruef(P.rasterZiel(0, anzahl: 3, spalten: 0, .runter) == 1 && P.rasterZiel(nil, anzahl: 0, spalten: 4, .runter) == nil,
+          "Raster: mindestens eine Spalte, leere Liste ohne Ziel")
+
+    // MARK: Spalten wie das LazyVGrid der Karten
+    // Ein Raster mit denselben GridItems bei verschiedenen Breiten: so viele Spalten, wie es verschiedene Kartenanfänge gibt.
+    final class Anfaenge { var x: Set<Int> = [] }
+    let probeFenster = NSWindow(contentRect: NSRect(x: -20000, y: -20000, width: 1500, height: 400), styleMask: [.borderless], backing: .buffered, defer: false)
+    probeFenster.isReleasedWhenClosed = false
+    for breite in [300, 495, 497, 751, 753, 1052, 1100, 1400] as [CGFloat] {
+        let a = Anfaenge()
+        let raster = LazyVGrid(columns: [GridItem(.adaptive(minimum: Projekte.kartenMin, maximum: Projekte.kartenMax), spacing: Projekte.kartenAbstand)],
+                               alignment: .leading, spacing: 16) {
+            ForEach(0..<12, id: \.self) { _ in
+                Color.clear.frame(height: 8).background(GeometryReader { g in
+                    Color.clear.onAppear { a.x.insert(Int(g.frame(in: .named("probe")).minX.rounded())) }
+                })
+            }
+        }
+        .frame(width: breite).coordinateSpace(name: "probe").frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        let h = NSHostingView(rootView: raster)
+        h.frame = NSRect(x: 0, y: 0, width: 1500, height: 400)
+        probeFenster.contentView = h
+        h.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        pruef(a.x.count == Projekte.spalten(breite: breite), "LazyVGrid bei \(Int(breite)) Punkt: \(a.x.count) Spalten, gerechnet \(Projekte.spalten(breite: breite))")
+    }
+    // Die Projektliste misst ihre Rasterbreite selbst (Fenster 1100 breit, je 24 Punkt Rand: 4 Spalten; 600 breit: 2 Spalten).
+    for (breite, spalten) in [(1100, 4), (600, 2)] as [(CGFloat, Int)] {
+        r.kartenSpalten = 1
+        let h = NSHostingView(rootView: UebersichtAnsicht(r).frame(width: breite, height: 400))
+        h.frame = NSRect(x: 0, y: 0, width: breite, height: 400)
+        probeFenster.contentView = h
+        h.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.15))
+        pruef(r.kartenSpalten == spalten, "Projektliste \(Int(breite)) Punkt breit: \(r.kartenSpalten) Spalten gemessen, erwartet \(spalten)")
+    }
+    probeFenster.contentView = nil
+    probeFenster.close()
 
     // MARK: Eingabefeld der Session
     // Eigene Verlaufsdatei: Pfeil hoch holt sonst echte Prompts.

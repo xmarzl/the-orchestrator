@@ -1478,4 +1478,5 @@ MainActor.assumeIsolated { markierSelbsttest(ziel) }
 MainActor.assumeIsolated { sekundenSelbsttest() }   // Zeitblöcke mit Sekunden (SekundenSelbsttest.swift)
 MainActor.assumeIsolated { updateSelbsttest() }     // Nach Updates suchen: Texte, Ablauf ohne Netz, Zeilenzahl (UpdateSelbsttest.swift)
 MainActor.assumeIsolated { designSelbsttest() }     // Hell/Dunkel: Variante je Erscheinung, Live-Wechsel (DesignSelbsttest.swift)
-MainActor.assumeIsolated { pfeilSelbsttest() }      // Pfeiltasten wie Wischen und Scrollen, Eingabefeld, Wischen über Listen (PfeilSelbsttest.swift)
+MainActor.assumeIsolated { pfeilSelbsttest() }      // Pfeiltasten wie Wischen und Scrollen, Kartenraster, Eingabefeld, Wischen über Listen (PfeilSelbsttest.swift)
+pfeilLinksSelbsttest()   // Pfeil links in der Session: nur bei Dialog, Agents-Ansicht oder Text links von der Schreibstelle an Claude (PfeilLinksSelbsttest.swift)

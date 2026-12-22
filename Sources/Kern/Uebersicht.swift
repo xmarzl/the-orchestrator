@@ -167,6 +167,7 @@ public final class Projekte: ObservableObject {
     // Markierte Session: die zuletzt offene, Pfeiltasten wandern weiter, Enter öffnet.
     @Published public var markiert: String? = nil
     @Published public var markiertProjekt: String? = nil   // markierte Karte in der Projektliste
+    public var kartenSpalten = 1   // Spalten im Kartenraster der Projektliste, misst die KartenAnsicht (Pfeiltasten hoch und runter)
     // Reiter im Projekt: alle Sessions, nur die wartenden und arbeitenden, oder beendete zum Fortsetzen.
     public enum ProjektReiter: String { case alle, aktiv, resume }
     @Published public var imProjekt: ProjektReiter = .alle
@@ -720,8 +721,9 @@ public final class Projekte: ObservableObject {
         return l
     }
 
-    // Pfeil hoch und runter bewegen die Markierung, Enter öffnet die markierte Session.
+    // Pfeil hoch und runter bewegen die Markierung, Enter öffnet die markierte Session. In der Projektliste öffnet Enter die markierte Karte.
     public func taste(_ code: UInt16) -> Bool {
+        if offen == nil, ansicht == .projekte, code == 36 || code == 76 { return karteOeffnen() }
         let folge = sichtbareFolge()
         guard !folge.isEmpty else { return false }
         switch code {
@@ -1518,7 +1520,7 @@ struct KartenAnsicht: View {
         VStack(spacing: 0) {
             ScrollViewReader { leser in
             ScrollView(.vertical) {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 240, maximum: 340), spacing: 16)], alignment: .leading, spacing: 16) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: Projekte.kartenMin, maximum: Projekte.kartenMax), spacing: Projekte.kartenAbstand)], alignment: .leading, spacing: 16) {
                     ForEach(p.reihenfolge, id: \.self) { pfad in
                         ProjektKarte(p: p, pfad: pfad)
                             .id(pfad)
@@ -1529,6 +1531,12 @@ struct KartenAnsicht: View {
                             .onDrop(of: [UTType.text], delegate: KartenAblage(ziel: pfad, p: p))
                     }
                 }
+                // Spalten für Pfeil hoch und runter: aus der Breite, die das Raster bekommt.
+                .background(GeometryReader { g in
+                    Color.clear
+                        .onAppear { p.kartenSpalten = Projekte.spalten(breite: g.size.width) }
+                        .onChange(of: g.size.width) { b in p.kartenSpalten = Projekte.spalten(breite: b) }
+                })
                 .padding(.horizontal, 24).padding(.bottom, 24)
             }
             .onAppear { if let m = p.markiertProjekt { leser.scrollTo(m) } }
