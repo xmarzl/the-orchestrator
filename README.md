@@ -95,14 +95,21 @@ Danach fehlt nur die Anweisung für die Notizdatei: [bruecke/notizdatei-anleitun
 - Umbenennen setzt den Cursor sofort ins Feld, der alte Name ist markiert.
 - Wischen mit zwei Fingern in einer Session führt zurück in die Übersicht. Die Session ist dort blau markiert.
 - Wischen nach rechts in der Übersicht führt zurück in die markierte Session.
-- Pfeiltasten in der Übersicht wie Wischen und Scrollen:
-  - Pfeil links: eine Ebene zurück, vom Projekt (auch Reiter „Aktiv“ und „Resume“) in die Projektliste.
-  - Pfeil rechts: eine Ebene hinein, in der Projektliste ins markierte Projekt, sonst in die markierte Session.
-  - Pfeil hoch und runter: in der Projektliste von Karte zu Karte, sonst von Session zu Session.
+- Pfeiltasten in der Projektliste (alle Projekte als Karten): in jede Richtung von Karte zu Karte.
+  - Pfeil links und rechts: Karte daneben, am Zeilenende weiter in die nächste Zeile. Am Anfang und Ende der Liste passiert nichts.
+  - Pfeil hoch und runter: Karte darüber und darunter. Steht unter einer Karte keine, geht es zur letzten Karte.
+  - Enter öffnet die markierte Karte. Die Markierung scrollt bei Bedarf ins Bild.
+- Pfeiltasten im Projekt (auch Reiter „Aktiv“ und „Resume“) und im Reiter „Aktiv“ oben wie Wischen und Scrollen:
+  - Pfeil links: eine Ebene zurück, vom Projekt in die Projektliste.
+  - Pfeil rechts: eine Ebene hinein, in die markierte Session.
+  - Pfeil hoch und runter: von Session zu Session.
   - Enter öffnet die markierte Session.
+- In der ganzen Übersicht gilt für die Pfeiltasten:
   - Nicht beim Schreiben: Hat ein Textfeld den Fokus (Suche, Umbenennen, neue Session benennen, Einstellungen), gehören die Pfeiltasten dem Feld.
   - Ist ein Menü oder Popup offen, schließt die Pfeiltaste es nur. Mit Cmd, Option, Ctrl oder Shift bleibt die Taste, wie sie war.
 - In der Session gehören die Pfeiltasten dem Eingabefeld und Claude. Nur Pfeil links im leeren Feld führt zurück.
+  - Pfeil links öffnet nie Claudes Agents-Ansicht, auch nicht im Reiter Terminal.
+  - Claude bekommt Pfeil links nur in einem erkannten Auswahldialog (etwa Modellwahl mit Effort-Regler) und in der schon offenen Agents-Ansicht. Im Reiter Terminal auch, wenn in Claudes Zeile Text links vom Cursor steht. Sonst führt Pfeil links zurück.
 - Wischen geht auch mit dem Zeiger über Chat, Log, Befehlen und dem Eingabefeld.
 - Sessions in einem Worktree (`<projekt>/.claude/worktrees/<name>`) stehen beim Projekt davor, nicht in einem eigenen Projekt.
 - Pfeil zurück aus einer Worktree-Session führt ins Projekt. Gespeicherte Reihenfolge, Gruppen und Pins werden beim Laden auf den Projektordner zusammengeführt. Verläufe aus Worktree-Ordnern erscheinen unter Beendet und Resume, gelöschte Worktrees nicht.

@@ -364,8 +364,9 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
                 // Kurz nach einem automatischen Sprung aufs Terminal (Dialog erschien): Tasten vom Tippen verwerfen,
                 // sonst bestätigt ein Enter die Freigabe. Cmd-Kürzel (Kopieren) und Klicks auf die Karte bleiben möglich.
                 if Date() < s.tastenSperreBis, s.fenster.firstResponder === t, !e.modifierFlags.contains(.command) { return nil }
-                // Pfeil links, solange das eigene Feld noch fehlt: in den ersten Sekunden nach dem Öffnen oder bei leerer Eingabe Claudes.
-                // Claude öffnet sonst seine Agents-Ansicht. Die App geht stattdessen zurück zum Projekt.
+                // Pfeil links im Reiter Terminal oder solange das eigene Feld fehlt: Claude öffnet damit in leerer Eingabe seine
+                // Agents-Ansicht. Die Taste geht nur an Claude, wenn sicher ein Dialog, die offene Agents-Ansicht oder Text links von der
+                // Schreibstelle erkannt ist (pfeilLinksAbfangen). Sonst geht die App eine Ebene zurück.
                 if s.eingabeView.isHidden || s.reiter.aktiv == .terminal, s.fenster.firstResponder === t, e.keyCode == 123,
                    e.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty, s.pfeilLinksAbfangen(t) {
                     s.eingabe.zurueck?()
@@ -396,13 +397,17 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
                 // Übersicht: Pfeiltasten wie Wischen (links, rechts) und Scrollen (hoch, runter), Pfeiltasten.swift.
                 // Nicht beim Tippen in einem Feld, nicht bei offenem Menü, nicht mit Cmd, Option, Ctrl oder Shift.
                 let zusatz = Pfeiltasten.zusatz(e.modifierFlags)
-                let lage = Pfeiltasten.Lage(inSession: s.inSession, schreibt: s.suche.offen || !s.uebersichtFrei, menueOffen: Auswahl.offen, zusatz: zusatz)
+                // Projektliste ganz oben: Pfeiltasten wandern im Kartenraster, Enter öffnet die Karte.
+                let raster = !s.inSession && s.projekte.offen == nil && s.projekte.ansicht == .projekte
+                let lage = Pfeiltasten.Lage(inSession: s.inSession, schreibt: s.suche.offen || !s.uebersichtFrei, menueOffen: Auswahl.offen, zusatz: zusatz,
+                                            projektRaster: raster)
                 switch Pfeiltasten.weg(e.keyCode, lage) {
                 case .wisch(let rechts): return s.wischAusloesen(rechts: rechts) ? nil : e
                 case .scroll(let runter): return s.projekte.scrollSchritt(runter: runter) ? nil : e
+                case .raster(let r): return s.projekte.rasterSchritt(r) ? nil : e
                 case .weiter: break
                 }
-                // Enter öffnet die markierte Session, Esc hebt die Auswahl auf.
+                // Enter öffnet die markierte Session (in der Projektliste die markierte Karte), Esc hebt die Auswahl auf.
                 if !s.inSession, !s.suche.offen, s.uebersichtFrei, !zusatz, !Pfeiltasten.istPfeil(e.keyCode), s.projekte.taste(e.keyCode) { return nil }
                 return e
             }
@@ -950,10 +955,11 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
         return true
     }
 
+    // Pfeil links geht nur an Claude, wenn dort sicher etwas anderes passiert als die Agents-Ansicht (Pfeiltasten.linksAnClaude):
+    // Dialog, offene Agents-Ansicht, Text links von der Schreibstelle. Sonst, auch wenn der Puffer nicht lesbar ist, nimmt die App die Taste.
     func pfeilLinksAbfangen(_ t: LocalProcessTerminalView) -> Bool {
-        guard let p = Fenster.puffer(t), !Fenster.agentsAnsicht(p) else { return false }
-        if Fenster.leererPrompt(p) { return true }
-        return !eingabeGesehen && Date().timeIntervalSince(angezeigtSeit) < 6 && dialogKarte.isHidden
+        guard let p = Fenster.puffer(t) else { return true }
+        return Pfeiltasten.linksAnClaude(Fenster.bild(p)) == nil
     }
 
     func fehltNochmal() -> Int {
@@ -969,42 +975,13 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
     // Die Prüfungen rechnen auf einer Kopie der Zeilen (`zeilen`), die unter terminalLock entsteht: SwiftTerms Lesethread ändert den Puffer parallel.
     static func agentsAnsicht(_ p: Terminal) -> Bool { agentsAnsicht(zeilen(p)) }
 
-    static func agentsAnsicht(_ zeilen: [String]) -> Bool {
-        for r in max(0, zeilen.count - 6)..<zeilen.count {
-            let z = zeilen[r]
-            if z.contains("describe a task for a new session") || (z.contains("enter to return") && z.contains("space to reply")) { return true }
-        }
-        return false
-    }
-
-    // Claudes Eingabezeile ist da und leer. Pfeil links öffnet dann Claudes Agents-Ansicht.
-    static func leererPrompt(_ p: Terminal) -> Bool { leererPrompt(zeilen(p)) }
-
-    static func leererPrompt(_ zeilen: [String]) -> Bool {
-        guard let r = eingabeZeile(zeilen) else { return false }
-        let z = (r + 1 < zeilen.count ? zeilen[r + 1] : "").trimmingCharacters(in: .whitespaces)
-        return z == "❯" || z == ">"
-    }
+    static func agentsAnsicht(_ zeilen: [String]) -> Bool { TerminalStatus.agentsMarke(zeilen) != nil }
 
     static func eingabeZeile(_ p: Terminal) -> Int? { eingabeZeile(zeilen(p)) }
 
     static func eingabeZeile(_ zeilen: [String]) -> Int? {
-        let n = zeilen.count
-        var raender: [Int] = []
-        var r = n - 1
-        while r >= max(0, n - 30) {
-            if istRand(zeilen[r]) {
-                raender.append(r)
-                if raender.count == 2 { break }
-            }
-            r -= 1
-        }
-        guard raender.count == 2, raender[0] - raender[1] >= 2, !agentsAnsicht(zeilen) else { return nil }
-        let zeile = (raender[1] + 1 < n ? zeilen[raender[1] + 1] : "").trimmingCharacters(in: .whitespaces)
-        guard zeile.hasPrefix("❯") || zeile.hasPrefix(">") else { return nil }
-        let rest = zeile.dropFirst().trimmingCharacters(in: .whitespaces)
-        if rest.range(of: "^\\d+\\.", options: .regularExpression) != nil { return nil }
-        return raender[1]
+        guard let r = TerminalStatus.eingabeRahmen(zeilen), !agentsAnsicht(zeilen) else { return nil }
+        return r.oben
     }
 
     // MARK: Zeile unter der Eingabe abdecken
@@ -1013,6 +990,26 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
     static func zeilen(_ p: Terminal) -> [String] {
         p.terminalLock.withLock {
             (0..<p.rows).map { p.getLine(row: $0)?.translateToString(trimRight: true) ?? "" }
+        }
+    }
+
+    // Für Pfeil links: Zeilen, je Zeile die erste invertierte Zelle (Claudes Schreibstelle) und der Terminal-Cursor, wenn er
+    // sichtbar ist. Ob er sichtbar ist, gibt SwiftTerm nicht öffentlich heraus: per Spiegelung, sonst gilt er als unsichtbar.
+    static func bild(_ p: Terminal) -> Pfeiltasten.Bild {
+        p.terminalLock.withLock {
+            var zeilen: [String] = []
+            var invers: [Int: Int] = [:]
+            for r in 0..<p.rows {
+                guard let l = p.getLine(row: r) else { zeilen.append(""); continue }
+                zeilen.append(l.translateToString(trimRight: true))
+                for c in 0..<min(l.count, p.cols) where l[c].attribute.style.contains(.inverse) {
+                    invers[r] = c
+                    break
+                }
+            }
+            let versteckt = Mirror(reflecting: p).children.first { $0.label == "cursorHidden" }?.value as? Bool ?? true
+            let c = p.getCursorLocation()
+            return Pfeiltasten.Bild(zeilen: zeilen, invers: invers, cursor: versteckt ? nil : (zeile: c.y, spalte: c.x))
         }
     }
 
