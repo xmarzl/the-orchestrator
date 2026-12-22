@@ -996,6 +996,7 @@ enum Status {
     static let wartet = Farbe.balkenGelb                     // die eine Signalfarbe: wartet auf Antwort (warmer Messington)
     static let arbeitet = Farbe.dyn("arbeitet") { $0.arbeitet }  // grün = hier wird gearbeitet
     static let ruhig = Farbe.dyn("ruhig") { $0.ruhig }
+    static let update = Farbe.dyn("update") { $0.update }     // rosa = neue Version verfügbar
 
     static func farbe(_ s: AgentSession) -> Color { s.wartet ? wartet : s.arbeitet ? arbeitet : ruhig }
     static func text(_ s: AgentSession) -> String {
@@ -1156,10 +1157,15 @@ struct KontextBalken: View {
 }
 
 // MARK: - Glühbirne: aus = alles ruhig, leuchtet = eine Session arbeitet, blinkt = eine Session wartet auf Antwort.
+// Rosa = neue Version verfügbar. Wartet dabei eine Session, blinkt sie weiter: Messing und rosa im Wechsel.
 
 public struct Gluehbirne: View {
     @ObservedObject var p: Projekte
-    public init(_ p: Projekte) { self.p = p }
+    @ObservedObject var u: UpdatePruefung
+    public init(_ p: Projekte, update: UpdatePruefung = .geteilt) {
+        self.p = p
+        u = update
+    }
 
     public var body: some View {
         HStack(spacing: 8) {
@@ -1189,18 +1195,21 @@ public struct Gluehbirne: View {
     var birne: some View {
         let warten = p.sessions.filter(\.wartet).count
         let arbeiten = p.sessions.filter(\.arbeitet).count
+        let neu = u.hinweis
         return TimelineView(.periodic(from: .now, by: 0.55)) { zeit in
             let an = warten > 0 ? Int(zeit.date.timeIntervalSinceReferenceDate / 0.55) % 2 == 0 : arbeiten > 0
             HStack(spacing: 7) {
-                Image(systemName: an ? "lightbulb.fill" : "lightbulb")
+                Image(systemName: an || neu ? "lightbulb.fill" : "lightbulb")
                     .font(.system(size: 14, weight: .regular))
-                    .foregroundColor(an ? Status.wartet : Farbe.leise)
+                    .foregroundColor(an && (warten > 0 || !neu) ? Status.wartet : neu ? Status.update : Farbe.leise)
+                    .shadow(color: neu ? Status.update.opacity(0.7) : .clear, radius: 5)
                     .frame(width: 14)
                 if warten > 0 { Zahl(n: warten, farbe: Status.wartet) }
                 if arbeiten > 0 { Zahl(n: arbeiten, farbe: Status.arbeitet) }
             }
             .padding(.horizontal, 10).frame(height: 32)
-            .flaeche(warten > 0 ? Farbe.toenung(Status.wartet, 0.6) : Farbe.karte, rand: warten > 0 ? Status.wartet.opacity(0.55) : Farbe.linie)
+            .flaeche(neu ? Farbe.toenung(Status.update) : warten > 0 ? Farbe.toenung(Status.wartet, 0.6) : Farbe.karte,
+                     rand: neu ? Status.update.opacity(0.55) : warten > 0 ? Status.wartet.opacity(0.55) : Farbe.linie)
         }
         .contentShape(Rectangle())
         .onTapGesture { Meldungen.zeigen(p) }
@@ -1210,13 +1219,34 @@ public struct Gluehbirne: View {
 
 // Liste unter der Glühbirne (offen = false) oder unter „offen“: Projekt, darin lose Sessions und Ordner, im Ordner seine Sessions.
 // Projekt und Ordner sind Reiter: Klick klappt auf und zu. Klick auf eine Session öffnet sie.
+// Unter der Glühbirne hängt bei einer neuen Version unten der rosa Streifen an. Er scrollt nicht mit und verdeckt keine Zeile.
 struct MeldungsListe: View {
     @ObservedObject var p: Projekte
     let offen: Bool
+    @ObservedObject var u: UpdatePruefung = .geteilt
 
     var body: some View {
+        let streifen = !offen && u.hinweis
+        VStack(spacing: 0) {
+            liste
+            if streifen {
+                Rectangle().fill(Status.update.opacity(0.45)).frame(height: 1)
+                UpdateStreifen(u: u)
+            }
+        }
+        .background(Farbe.karteHoch)
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(streifen ? Status.update.opacity(0.45) : Farbe.linie))
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .foregroundColor(Farbe.text)
+        // Der Streifen kommt oder geht bei offenem Popup (gefunden, „Nein“): das Fenster wächst oder schrumpft unten, die Liste bleibt stehen.
+        .onChange(of: streifen) { an in
+            if !offen { Auswahl.groesse(breite: Meldungen.breite, hoehe: Meldungen.hoehe(p, offen: false) + (an ? Meldungen.streifenHoehe : 0)) }
+        }
+    }
+
+    var liste: some View {
         let zeilen = Meldungen.zeilen(p, offen: offen)
-        ScrollView(.vertical) {
+        return ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: Meldungen.abstand) {
                 if zeilen.isEmpty {
                     Text(offen ? "Nichts offen" : "Alles ruhig").font(Schrift.zeile).foregroundColor(Farbe.dezent)
@@ -1235,10 +1265,6 @@ struct MeldungsListe: View {
             }
             .padding(8)
         }
-        .background(Farbe.karteHoch)
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Farbe.linie))
-        .clipShape(RoundedRectangle(cornerRadius: 10))
-        .foregroundColor(Farbe.text)
     }
 }
 
@@ -1383,9 +1409,11 @@ public enum Meldungen {
     static let abstand: CGFloat = 4
     static let projektHoehe: CGFloat = 32
     static let zeilenHoehe: CGFloat = 28
+    public static let streifenHoehe: CGFloat = UpdateStreifen.hoehe + 1   // rosa Streifen samt Trennlinie
 
-    public static func zeigen(_ p: Projekte) {
-        Auswahl.panelZeigen(AnyView(MeldungsListe(p: p, offen: false)), breite: breite, hoehe: hoehe(p, offen: false), nachLinks: true)
+    @MainActor public static func zeigen(_ p: Projekte) {
+        let streifen = UpdatePruefung.geteilt.hinweis ? streifenHoehe : 0
+        Auswahl.panelZeigen(AnyView(MeldungsListe(p: p, offen: false)), breite: breite, hoehe: hoehe(p, offen: false) + streifen, nachLinks: true)
     }
 
     // Liste der offenen Sessions (Bereich rechts neben der Glühbirne).
@@ -1468,8 +1496,8 @@ public enum Meldungen {
     }
 
     // Für die Bilder: die Liste ohne Panel (offen = Liste „offen“, sonst die Liste unter der Glühbirne).
-    public static func vorschau(_ p: Projekte, offen: Bool) -> AnyView {
-        AnyView(MeldungsListe(p: p, offen: offen))
+    public static func vorschau(_ p: Projekte, offen: Bool, update: UpdatePruefung = .geteilt) -> AnyView {
+        AnyView(MeldungsListe(p: p, offen: offen, u: update))
     }
 }
 

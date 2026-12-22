@@ -35,7 +35,7 @@ func sekundenSelbsttest() {
     e.sekundenAnzeigen = false
     pruef(!AppEinstellungen(defaults: d, umgebung: [:]).sekundenAnzeigen, "aus bleibt gespeichert")
     e.sekundenAnzeigen = true
-    pruef(AppEinstellungen(defaults: d, umgebung: [:]).sekundenAnzeigen && AppEinstellungen.anzahl == 7, "an gespeichert, 7 Zeilen in der Gruppe")
+    pruef(AppEinstellungen(defaults: d, umgebung: [:]).sekundenAnzeigen && AppEinstellungen.anzahl == 8, "an gespeichert, 8 Zeilen in der Gruppe")
 
     // MARK: Claude-Zeit
     func folge(_ c: ClaudeZaehler, von: Double, bis: Double, schritt: Double = 0.25) -> [Double] {
