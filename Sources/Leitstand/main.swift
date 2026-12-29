@@ -92,6 +92,9 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
     // Einstellungsmenü (Cmd+,) als Überlagerung, wie die Suche.
     let einstellungen = Einstellungen()
     var einstellungenView: NSView!
+    // Vertrauensfrage für einen neuen Ordner als Überlagerung (VertrauensLauf.swift).
+    let vertrauen = VertrauensFrage()
+    var vertrauenView: NSView!
     var sucheWaechter: Any?
     // Reiter über dem Terminal: Chat, Log, Befehle, Agents aus Claudes Verlauf, dazu das Terminal selbst.
     let reiter = ReiterZustand()
@@ -166,6 +169,8 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
         sucheView.translatesAutoresizingMaskIntoConstraints = false
         einstellungenView = NSHostingView(rootView: EinstellungenAnsicht(einstellungen))
         einstellungenView.translatesAutoresizingMaskIntoConstraints = false
+        vertrauenView = NSHostingView(rootView: VertrauensKarte(vertrauen))
+        vertrauenView.translatesAutoresizingMaskIntoConstraints = false
         reiterLeiste = NSHostingView(rootView: ReiterLeiste(reiter, mitschrift))
         reiterInhalt = Huelle(rootView: ReiterInhalt(reiter, mitschrift))
         for v in [kopf, terminalHalter, reiterLeiste, reiterInhalt, rechts, fussDecke] as [NSView] {
@@ -319,6 +324,8 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
         sitzung.aktion = { [weak self] was in self?.aktion(was) }
         suche.anzeigen = { [weak self] an in self?.sucheEinhaengen(an) }
         einstellungen.anzeigen = { [weak self] an in self?.einstellungenEinhaengen(an) }
+        vertrauen.anzeigen = { [weak self] an in self?.vertrauenEinhaengen(an) }
+        vertrauen.eintragen = { ordner, fertig in VertrauensLauf.starten(ordner, fertig: fertig) }
         suche.sessionOeffnen = { [weak self] s in self?.oeffnen(s) }
         suche.projektOeffnen = { [weak self] pfad in
             self?.projekte.offen = pfad
@@ -339,7 +346,7 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
         // Ein Klick ins Terminal gibt ihm immer die Tastatur zurück, auch aus einem Antwortfeld heraus.
         klickWaechter = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown]) { [weak self] e in
             MainActor.assumeIsolated {
-                guard let s = self, e.window === s.fenster, s.inSession, !s.suche.offen, !s.einstellungen.offen, let t = s.terminal, !t.isHiddenOrHasHiddenAncestor else { return }
+                guard let s = self, e.window === s.fenster, s.inSession, !s.suche.offen, !s.einstellungen.offen, !s.vertrauen.offen, let t = s.terminal, !t.isHiddenOrHasHiddenAncestor else { return }
                 if !s.karte.isHidden, s.karte.bounds.contains(s.karte.convert(e.locationInWindow, from: nil)) { return }
                 if !s.dialogKarte.isHidden, s.dialogKarte.bounds.contains(s.dialogKarte.convert(e.locationInWindow, from: nil)) { return }
                 let ort = t.convert(e.locationInWindow, from: nil)
@@ -355,12 +362,12 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
         tastenWaechter = NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { [weak self] e in
             MainActor.assumeIsolated {
                 // Chat-Ansicht: Tippen nach dem Markieren in der Liste geht ins Eingabefeld des Chats, Cmd-Kürzel (Kopieren) bleiben in der Liste.
-                if let s = self, e.window === s.fenster, s.inSession, !s.suche.offen, !s.einstellungen.offen, let c = s.chat,
+                if let s = self, e.window === s.fenster, s.inSession, !s.suche.offen, !s.einstellungen.offen, !s.vertrauen.offen, let c = s.chat,
                    (s.fenster.firstResponder as? ListenText)?.isDescendant(of: s.chatHalter) == true, Fenster.istZeichen(e) {
                     c.eingabe.tasteWeiter(e)
                     return nil
                 }
-                guard let s = self, e.window === s.fenster, s.inSession, !s.suche.offen, !s.einstellungen.offen, let t = s.terminal else { return e }
+                guard let s = self, e.window === s.fenster, s.inSession, !s.suche.offen, !s.einstellungen.offen, !s.vertrauen.offen, let t = s.terminal else { return e }
                 // Kurz nach einem automatischen Sprung aufs Terminal (Dialog erschien): Tasten vom Tippen verwerfen,
                 // sonst bestätigt ein Enter die Freigabe. Cmd-Kürzel (Kopieren) und Klicks auf die Karte bleiben möglich.
                 if Date() < s.tastenSperreBis, s.fenster.firstResponder === t, !e.modifierFlags.contains(.command) { return nil }
@@ -392,6 +399,11 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
         sucheWaechter = NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { [weak self] e in
             MainActor.assumeIsolated {
                 guard let s = self, e.window === s.fenster else { return e }
+                // Vertrauensfrage offen: Esc = Nein, Enter bestätigt nie. Cmd+Q und andere Menükürzel gehen weiter, Cmd+K nicht.
+                if s.vertrauen.offen {
+                    if e.keyCode == 53 { s.vertrauen.nein() }
+                    return e.modifierFlags.contains(.command) && e.charactersIgnoringModifiers != "k" ? e : nil
+                }
                 if s.einstellungen.offen { return s.einstellungen.taste(e) ? nil : e }
                 if s.suche.taste(e) { return nil }
                 // Übersicht: Pfeiltasten wie Wischen (links, rechts) und Scrollen (hoch, runter), Pfeiltasten.swift.
@@ -414,7 +426,7 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
         }
         wischWaechter = NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel]) { [weak self] e in
             MainActor.assumeIsolated {
-                guard let s = self, e.window === s.fenster, !s.suche.offen, !s.einstellungen.offen else { return e }
+                guard let s = self, e.window === s.fenster, !s.suche.offen, !s.einstellungen.offen, !s.vertrauen.offen else { return e }
                 if e.phase == .began || e.phase == .mayBegin { s.wischX = 0; s.wischY = 0; s.wischFertig = false; s.wischAchse = nil; s.scroll.neueGeste() }
                 // Mit Phase kommt die Geste vom Trackpad, ohne Phase vom Mausrad.
                 let trackpad = !e.phase.isEmpty || !e.momentumPhase.isEmpty
@@ -462,7 +474,7 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
     // Die Session-Ansichten sind in der Übersicht ausgeblendet: so bekommt dort kein verdeckter Knopf den Tastaturfokus.
     func uebersichtEinhaengen(_ an: Bool) {
         if an, uebersicht.superview == nil {
-            if let oben = inhalt.subviews.first(where: { $0 === sucheView || $0 === einstellungenView }) {
+            if let oben = inhalt.subviews.first(where: { $0 === sucheView || $0 === einstellungenView || $0 === vertrauenView }) {
                 inhalt.addSubview(uebersicht, positioned: .below, relativeTo: oben)
             } else {
                 inhalt.addSubview(uebersicht)
@@ -751,13 +763,26 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
     // Mit Namen: Claude Code bekommt ihn beim Start (--name), die Liste zeigt ihn sofort.
     func neueSession(in ordner: String, gruppe: String? = nil, name: String? = nil) {
         // Chat-Ansicht AN: neue Session ohne Terminal direkt als Chat.
-        if AppEinstellungen.shared.chatAnsicht { return chatNeu(ordner: ordner, gruppe: gruppe, name: name) }
+        // Der Chat (claude -p) überspringt Claudes Vertrauensfrage: vorher selbst fragen.
+        if AppEinstellungen.shared.chatAnsicht {
+            return mitVertrauen(ordner) { [weak self] in self?.chatNeu(ordner: ordner, gruppe: gruppe, name: name) }
+        }
         hintergrund(ordner: ordner, fortsetzen: nil, titel: name ?? Projekte.name(ordner), gruppe: gruppe, name: name)
     }
 
-    // abbruch: Fortsetzen gescheitert (auch: Kopie statt derselben ID, sofort wieder entfernt). Dazu immer ein Ton.
+    // Jeder Hintergrund-Start: erst das Vertrauen, sonst bricht claude --bg ab.
     func hintergrund(ordner: String, fortsetzen id: String?, titel name: String, gruppe: String? = nil, name sessionName: String? = nil,
                      zeigen: Bool = true, abbruch: (() -> Void)? = nil, danach: ((String) -> Void)? = nil) {
+        mitVertrauen(ordner, abbruch: abbruch) { [weak self] in
+            self?.hintergrundStarten(ordner: ordner, fortsetzen: id, titel: name, gruppe: gruppe, name: sessionName,
+                                     zeigen: zeigen, nachgefragt: false, abbruch: abbruch, danach: danach)
+        }
+    }
+
+    // abbruch: Fortsetzen gescheitert (auch: Kopie statt derselben ID, sofort wieder entfernt). Dazu immer ein Ton.
+    // nachgefragt: Claude hat den Start schon einmal wegen fehlenden Vertrauens abgelehnt.
+    private func hintergrundStarten(ordner: String, fortsetzen id: String?, titel name: String, gruppe: String?, name sessionName: String?,
+                                    zeigen: Bool, nachgefragt: Bool, abbruch: (() -> Void)?, danach: ((String) -> Void)?) {
         // Ansicht und Fokus zum Zeitpunkt des Klicks. Der Start dauert Sekunden: hat man inzwischen die Ansicht gewechselt
         // oder tippt in einem Feld, entsteht die Session nur im Hintergrund und reißt nichts an sich.
         let startAnsicht = ansichtStand()
@@ -774,7 +799,14 @@ final class Fenster: NSObject, NSWindowDelegate, LocalProcessTerminalViewDelegat
                     if let id { Fenster.imStart.remove(id) }
                     let springen = zeigen && self.ansichtStand() == startAnsicht && (startTippt || !(self.fenster.firstResponder is NSText))
                     guard let neu else {
-                        // Neuer Ordner ohne Vertrauen: einmal sichtbar starten, Claudes Vertrauens-Dialog steht dann im Terminal.
+                        // Claude lehnt trotz Prüfung ab: einmal fragen und neu versuchen.
+                        if ClaudeAufruf.nichtVertraut, !nachgefragt {
+                            return self.mitVertrauen(ordner, immer: true, abbruch: abbruch) { [weak self] in
+                                self?.hintergrundStarten(ordner: ordner, fortsetzen: id, titel: name, gruppe: gruppe, name: sessionName,
+                                                         zeigen: zeigen, nachgefragt: true, abbruch: abbruch, danach: danach)
+                            }
+                        }
+                        // Danach eine neue Session sichtbar starten: Claudes Vertrauens-Dialog steht dann im Terminal.
                         if ClaudeAufruf.nichtVertraut, id == nil { return self.sichtbarStarten(ordner: ordner, titel: name, name: sessionName, zeigen: springen) }
                         // Kopie, die `claude rm` behalten hat: nicht zeigen.
                         if let k = kopie { self.projekte.ausblenden(k) }
@@ -1387,6 +1419,8 @@ final class App: NSObject, NSApplicationDelegate {
             projekte.hinzufuegen(u.path)
             projekte.offen = AgentSession.projekt(von: u.path)
             vorn?.zeigeUebersicht()
+            // Neues Projekt: gleich nach dem Vertrauen fragen. Bei „Nein“ kommt die Frage beim Start einer Session wieder.
+            vorn?.mitVertrauen(u.path) {}
         }
     }
 
@@ -1527,6 +1561,7 @@ final class App: NSObject, NSApplicationDelegate {
             f.oeffnen(AgentSession(id: kurz, kurz: kurz, name: "", cwd: ordner, kind: "background", state: "", startedAt: 0))
         }
         if start == "projekt" { projekte.offen = ordner }
+        if let schritte = ProcessInfo.processInfo.environment["LEITSTAND_VERTRAUENTEST"] { f.vertrauenTest(schritte.components(separatedBy: "|||"), bild: bild) }
         f.fenster.contentView?.layoutSubtreeIfNeeded()
         let warten = Double(ProcessInfo.processInfo.environment["LEITSTAND_PROBE_SEK"] ?? "") ?? 20
         if start == "session", ProcessInfo.processInfo.environment["LEITSTAND_KLICKTEST"] != nil { klicktest(f, nach: warten - 6) }

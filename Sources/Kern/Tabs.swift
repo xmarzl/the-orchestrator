@@ -104,7 +104,7 @@ public struct ReiterLeiste: View {
             Text(x.titel).font(.system(size: 13, weight: an ? .medium : .regular))
             if arbeiten > 0 { Zahl(n: arbeiten, farbe: Status.arbeitet) }
             if x == .terminal, r.dialog, !an {
-                Circle().fill(Status.wartet).frame(width: 8, height: 8)
+                Circle().fill(Status.fragt).frame(width: 8, height: 8)
             }
         }
         .foregroundColor(an ? Farbe.text : Farbe.leise)

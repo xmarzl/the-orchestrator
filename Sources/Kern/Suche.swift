@@ -463,36 +463,32 @@ public struct SucheAnsicht: View {
         Spacer(minLength: 8)
         if gewaehlt { Text(s.kurz).font(.system(size: 11, design: .monospaced)).foregroundColor(Farbe.dezent).lineLimit(1) }
         Text(Status.text(s)).font(.system(size: 12, weight: s.wartet ? .medium : .regular)).lineLimit(1)
-            .foregroundColor(s.wartet ? Status.wartet : Farbe.leise)
+            .foregroundColor(s.wartet ? Status.farbe(s) : Farbe.leise)
     }
 
     @ViewBuilder
     func projektInhalt(_ pfad: String) -> some View {
         let liste = p.alle(in: pfad)
-        let warten = liste.filter(\.wartet).count
-        let arbeiten = liste.filter(\.arbeitet).count
+        let z = Zaehler(liste)
         Image(systemName: "folder").font(.system(size: 13))
-            .foregroundColor(warten > 0 ? Status.wartet : Farbe.leise).frame(width: 18)
+            .foregroundColor(z.signal ?? Farbe.leise).frame(width: 18)
         Text(Projekte.name(pfad)).font(Schrift.zeile).lineLimit(1).layoutPriority(1)
         Text(Projekte.kurzPfad(pfad)).font(.system(size: 11, design: .monospaced)).foregroundColor(Farbe.dezent)
             .lineLimit(1).truncationMode(.head)
         Spacer(minLength: 8)
-        if warten > 0 { Zahl(n: warten, farbe: Status.wartet) }
-        if arbeiten > 0 { Zahl(n: arbeiten, farbe: Status.arbeitet) }
+        Zahlen(z: z)
     }
 
     @ViewBuilder
     func gruppeInhalt(_ g: Gruppe, _ pfad: String) -> some View {
         let liste = p.inGruppe(g, pfad: pfad)
-        let warten = liste.filter(\.wartet).count
-        let arbeiten = liste.filter(\.arbeitet).count
+        let z = Zaehler(liste)
         Image(systemName: "folder").font(.system(size: 13))
-            .foregroundColor(warten > 0 ? Status.wartet : Farbe.leise).frame(width: 18)
+            .foregroundColor(z.signal ?? Farbe.leise).frame(width: 18)
         Text(g.name.isEmpty ? "Gruppe" : g.name).font(Schrift.zeile).lineLimit(1).layoutPriority(1)
         Text(Projekte.name(pfad)).font(Schrift.klein).foregroundColor(Farbe.dezent).lineLimit(1)
         Spacer(minLength: 8)
-        if warten > 0 { Zahl(n: warten, farbe: Status.wartet) }
-        if arbeiten > 0 { Zahl(n: arbeiten, farbe: Status.arbeitet) }
+        Zahlen(z: z)
     }
 
     @ViewBuilder

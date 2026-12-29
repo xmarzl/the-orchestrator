@@ -43,7 +43,7 @@ func aktivSelbsttest() {
     }
     func baum(_ p: Projekte, _ pfad: String? = nil) -> [String] { p.aktivBaum(in: pfad).map { "\($0.ebene) \($0.titel)" } }
     func reiter(_ p: Projekte, _ pfad: String?, _ titel: String) -> PopupZeile? { p.aktivBaum(in: pfad).first { $0.session == nil && $0.titel == titel } }
-    func zahlen(_ z: PopupZeile?) -> String { z.map { "\($0.auf ? "auf" : "zu") \($0.warten)/\($0.arbeiten)" } ?? "-" }
+    func zahlen(_ z: PopupZeile?) -> String { z.map { "\($0.auf ? "auf" : "zu") \($0.zahl.warten)/\($0.zahl.arbeiten)" } ?? "-" }
     func ids(_ l: [AgentSession]) -> [String] { l.map(\.id) }
 
     // MARK: Baumzeilen

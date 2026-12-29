@@ -532,7 +532,7 @@ MainActor.assumeIsolated {
     ablegen(#"{"version":1,"id":"t1","art":"freigabe","werkzeug":"Bash","beschreibung":"npm test","details":"Tests","optionen":[{"id":"erlauben","label":"Erlauben"},{"id":"ablehnen","label":"Ablehnen"}],"fragen":[],"seit":1}"#)
     rz.laden(sid)
     precondition(rz.frage?.id == "t1" && rz.frage?.optionen.map(\.id) == ["erlauben", "ablehnen"], "Freigabe lesen")
-    precondition(Rueckfrage.wartend([AgentSession(id: sid, kurz: "x", name: "", cwd: "/", kind: "background", state: "working", startedAt: 0)])[0].wartet, "wartet")
+    precondition(Rueckfrage.wartend([AgentSession(id: sid, kurz: "x", name: "", cwd: "/", kind: "background", state: "working", startedAt: 0)])[0].fragt, "fragt")
     rz.waehlen(rz.frage!.optionen[1])
     precondition(antwort() as NSDictionary == ["id": "t1", "wahl": "ablehnen"] as NSDictionary, "Freigabe-Antwort \(antwort())")
     precondition(rz.frage == nil, "Karte weg nach der Antwort")
@@ -1279,34 +1279,40 @@ do {
     pruef(baum(pa, false) == voll, "Glühbirne: alles aufgeklappt \(baum(pa, false))")
     pruef(baum(po, true) == voll, "offen: alles aufgeklappt \(baum(po, true))")
     pruef(Meldungen.zeilen(pa, offen: false).filter { $0.session != nil }.allSatisfy { !$0.titel.contains("Werkstatt") && !$0.titel.contains("mobile-app") }, "kein Projektname vor der Session")
-    let zahlen = ["Werkstatt", "Stadthalle Nord", "Radverleih", "mobile-app", "Release 2.4"].map { t in reiter(pa, false, t).map { "\($0.warten)/\($0.arbeiten)" } ?? "-" }
+    let zahlen = ["Werkstatt", "Stadthalle Nord", "Radverleih", "mobile-app", "Release 2.4"].map { t in reiter(pa, false, t).map { "\($0.zahl.warten)/\($0.zahl.arbeiten)" } ?? "-" }
     pruef(zahlen == ["2/3", "1/2", "1/0", "1/1", "1/0"], "Zahlen an Projekt und Ordner \(zahlen)")
-    pruef(reiter(po, true, "Stadthalle Nord").map { $0.warten + $0.arbeiten } == 0, "offen: keine Zahlen für wartend oder arbeitend")
+    pruef(reiter(po, true, "Stadthalle Nord").map { $0.zahl.warten + $0.zahl.arbeiten } == 0, "offen: keine Zahlen für wartend oder arbeitend")
     let stadthalle = Meldungen.schluessel(offen: false, werkstatt, ordner: "Stadthalle Nord")
     pruef(stadthalle == Meldungen.schluessel(offen: false, werkstatt, ordner: " stadthalle nord"), "Ordnerschlüssel ohne Groß/Klein")
     pruef(stadthalle != Meldungen.schluessel(offen: true, werkstatt, ordner: "Stadthalle Nord"), "jedes Popup klappt für sich")
     Meldungen.klappen(pa, stadthalle)
     pruef(baum(pa, false) == voll.filter { !["2 Hallenplan für Januar prüfen", "2 Newsletter Dezember entwerfen", "2 Rechnung Oktober"].contains($0) },
           "Ordner zu blendet nur seine Sessions aus \(baum(pa, false))")
-    pruef(reiter(pa, false, "Stadthalle Nord").map { "\($0.auf) \($0.warten)/\($0.arbeiten)" } == "false 1/2", "zugeklappter Ordner zeigt seine Zahlen")
+    pruef(reiter(pa, false, "Stadthalle Nord").map { "\($0.auf) \($0.zahl.warten)/\($0.zahl.arbeiten)" } == "false 1/2", "zugeklappter Ordner zeigt seine Zahlen")
     pruef(baum(po, true) == voll, "offen bleibt aufgeklappt")
     let werkstattZu = Meldungen.schluessel(offen: false, werkstatt)
     Meldungen.klappen(pa, werkstattZu)
     pruef(baum(pa, false) == ["0 Werkstatt", "0 mobile-app", "1 Push-Benachrichtigungen", "1 Release 2.4", "2 Login per Face-ID"], "Projekt zu blendet alles darunter aus \(baum(pa, false))")
-    pruef(reiter(pa, false, "Werkstatt").map { "\($0.auf) \($0.warten)/\($0.arbeiten)" } == "false 2/3", "zugeklapptes Projekt zeigt seine Zahlen")
+    pruef(reiter(pa, false, "Werkstatt").map { "\($0.auf) \($0.zahl.warten)/\($0.zahl.arbeiten)" } == "false 2/3", "zugeklapptes Projekt zeigt seine Zahlen")
     Meldungen.klappen(pa, werkstattZu)
     pruef(baum(pa, false).count == 9 && reiter(pa, false, "Stadthalle Nord")?.auf == false, "Projekt wieder auf: Ordner bleibt zu")
-    // Höhe: höchstens 6 Zeilen (hier bis „mobile-app“ mit Abstand davor), darunter so hoch wie die Zeilen.
-    let sechs: CGFloat = 18 + 32 + 4 * 32 + 40, hBirne = Meldungen.hoehe(pa, offen: false)
-    pruef(hBirne == sechs, "Glühbirne höchstens 6 Zeilen hoch \(hBirne)")
-    pruef(hBirne < Meldungen.hoehe(pa, offen: false, bis: .max), "ab der 7. Zeile wird gescrollt")
+    // Höhe: bis 12 Punkt über die Unterkante des Fensters, nie unter den Bildschirmrand.
+    let schirm = NSRect(x: 0, y: 60, width: 1800, height: 1000)
+    pruef(Meldungen.fensterHoehe(zeiger: NSPoint(x: 900, y: 900), fenster: NSRect(x: 100, y: 200, width: 1200, height: 740), schirm: schirm) == 672, "so hoch wie das Fenster")
+    pruef(Meldungen.fensterHoehe(zeiger: NSPoint(x: 900, y: 900), fenster: NSRect(x: 100, y: -300, width: 1200, height: 1240), schirm: schirm) == 812, "Fenster ragt unten hinaus: Bildschirmrand")
+    pruef(Meldungen.fensterHoehe(zeiger: NSPoint(x: 900, y: 250), fenster: NSRect(x: 100, y: 200, width: 1200, height: 80), schirm: schirm) == 160, "kleines Fenster: Mindesthöhe")
+    // Rot, Orange, Grün: jede Session zählt einmal.
+    let rot = AgentSession.lesen(Data(#"[{"sessionId":"q1","cwd":"/a","kind":"interactive","status":"waiting","waitingFor":"permission prompt"},{"sessionId":"q2","cwd":"/a","kind":"background","state":"blocked","status":"idle"},{"sessionId":"q3","cwd":"/a","kind":"background","state":"working","status":"busy"},{"sessionId":"q4","cwd":"/a","kind":"background","state":"working","status":"waiting"}]"#.utf8))
+    let zr = Zaehler(rot)
+    pruef(zr.fragen == 2 && zr.warten == 1 && zr.arbeiten == 1, "Erlaubnisfrage rot, fertig orange, arbeitet grün \(zr)")
+    pruef(rot[0].wartet && rot[0].fragt && !rot[1].fragt, "eine Frage zählt auch als wartend, wartend nicht als Frage")
     Meldungen.klappen(pa, werkstattZu)
     Meldungen.klappen(pa, Meldungen.schluessel(offen: false, app))
     let zwei: CGFloat = 18 + 32 + 40, hZwei = Meldungen.hoehe(pa, offen: false)
     pruef(hZwei == zwei, "zwei zugeklappte Projekte \(hZwei)")
     pa.popupZu = []
     // Bild: oben beide aufgeklappt, unten in beiden der Ordner „Stadthalle Nord“ zugeklappt (eigene Projekte, damit oben nichts mitklappt).
-    // Ganze Höhe, im Popup scrollt alles ab der 7. Zeile.
+    // Ganze Höhe aller Zeilen, im Popup scrollt, was unter das Fenster reicht.
     let paZu = Projekte(reihenfolge: [werkstatt, app]), poZu = Projekte(reihenfolge: [werkstatt, app])
     for name in ["Radverleih", "Stadthalle Nord"] {
         paZu.gruppeAnlegen(werkstatt)
@@ -1318,7 +1324,7 @@ do {
     Meldungen.klappen(paZu, stadthalle)
     Meldungen.klappen(poZu, Meldungen.schluessel(offen: true, werkstatt, ordner: "Stadthalle Nord"))
     func paar(_ a: Projekte, _ o: Projekte) -> (some View, CGFloat) {
-        let ha = Meldungen.hoehe(a, offen: false, bis: .max), ho = Meldungen.hoehe(o, offen: true, bis: .max)
+        let ha = Meldungen.hoehe(a, offen: false), ho = Meldungen.hoehe(o, offen: true)
         return (HStack(alignment: .top, spacing: 16) {
             Meldungen.vorschau(a, offen: false).frame(width: Meldungen.breite, height: ha)
             Meldungen.vorschau(o, offen: true).frame(width: Meldungen.breite, height: ho)
@@ -1327,6 +1333,38 @@ do {
     let (auf, hAuf) = paar(pa, po), (zu, hZu) = paar(paZu, poZu)
     png(VStack(alignment: .leading, spacing: 16) { auf; zu }.padding(12).frame(maxHeight: .infinity, alignment: .top).background(Farbe.flaeche),
         Meldungen.breite * 2 + 40, hAuf + hZu + 40, "popups")
+    // Popup in einem niedrigen Fenster: Balken steht fest, Rollen bewegt die Liste, die erste Zeile steht oben. Eine Session fragt (rot).
+    let pr = Projekte(reihenfolge: [werkstatt, app])
+    pr.setzen(daten(true).map { s in
+        s.id != "k1" ? s : AgentSession(id: s.id, kurz: s.kurz, name: s.name, cwd: s.cwd, kind: s.kind, state: "blocked", startedAt: s.startedAt, fragt: true)
+    })
+    pruef(Meldungen.zeilen(pr, offen: false)[0].zahl == Zaehler(pr.sessions.filter { $0.projekt == werkstatt }) && Meldungen.zeilen(pr, offen: false)[0].zahl.fragen == 1, "Projekt zählt die Frage")
+    for (hoehe, name) in [(CGFloat(240), "popup-rollen"), (CGFloat(560), "popup-hoch")] {
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: Meldungen.breite, height: hoehe), styleMask: [.borderless], backing: .buffered, defer: false)
+        w.appearance = Design.erscheinung
+        let v = NSHostingView(rootView: Meldungen.vorschau(pr, offen: false))
+        w.contentView = v
+        v.layoutSubtreeIfNeeded()
+        func suche(_ v: NSView) -> NSScrollView? { (v as? NSScrollView) ?? v.subviews.lazy.compactMap(suche).first }
+        guard let s = suche(v), let d = s.documentView else { preconditionFailure("Popups: kein Scrollbereich") }
+        s.layoutSubtreeIfNeeded()
+        pruef(s.scrollerStyle == .legacy && !s.autohidesScrollers && s.verticalScroller?.isHidden == false, "Scrollbalken immer sichtbar")
+        pruef(abs(d.frame.minY) < 1 && s.documentVisibleRect.minY == 0, "Liste beginnt oben \(d.frame)")
+        let ueber = d.frame.height - s.contentView.bounds.height
+        pruef(hoehe < 300 ? ueber > 50 : ueber <= 0, "Überlauf bei Höhe \(hoehe): \(ueber)")
+        if ueber > 0 {
+            s.contentView.scroll(to: NSPoint(x: 0, y: ueber))
+            s.reflectScrolledClipView(s.contentView)
+            s.layoutSubtreeIfNeeded()
+            pruef(abs(s.documentVisibleRect.maxY - d.frame.height) < 1 && abs(d.frame.minY) < 1, "Rollen bis zur letzten Zeile")
+            s.contentView.scroll(to: .zero)
+            s.reflectScrolledClipView(s.contentView)
+        }
+        if let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) {
+            v.cacheDisplay(in: v.bounds, to: rep)
+            try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "\(ziel)/\(name).png"))
+        }
+    }
     print("Selbsttest Popups \(geprueft)/\(geprueft) grün")
 }
 MainActor.assumeIsolated { aktivSelbsttest() }   // Reiter Aktiv als Baum, oben und im Projekt (AktivSelbsttest.swift)
@@ -1480,3 +1518,4 @@ MainActor.assumeIsolated { updateSelbsttest() }     // Nach Updates suchen: Text
 MainActor.assumeIsolated { designSelbsttest() }     // Hell/Dunkel: Variante je Erscheinung, Live-Wechsel (DesignSelbsttest.swift)
 MainActor.assumeIsolated { pfeilSelbsttest() }      // Pfeiltasten wie Wischen und Scrollen, Kartenraster, Eingabefeld, Wischen über Listen (PfeilSelbsttest.swift)
 pfeilLinksSelbsttest()   // Pfeil links in der Session: nur bei Dialog, Agents-Ansicht oder Text links von der Schreibstelle an Claude (PfeilLinksSelbsttest.swift)
+MainActor.assumeIsolated { vertrauenSelbsttest(ziel) }   // Vertrauensfrage für neue Ordner (VertrauenSelbsttest.swift)

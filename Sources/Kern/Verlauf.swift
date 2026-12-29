@@ -269,7 +269,7 @@ public enum EigenerTitel {
         guard !titel.isEmpty else { return liste }
         return liste.map { s in
             guard !s.beendet, let t = titel[s.id] else { return s }
-            return AgentSession(id: s.id, kurz: s.kurz, name: t, cwd: s.cwd, kind: s.kind, state: s.state, startedAt: s.startedAt, eigenerTitel: true)
+            return AgentSession(id: s.id, kurz: s.kurz, name: t, cwd: s.cwd, kind: s.kind, state: s.state, startedAt: s.startedAt, eigenerTitel: true, fragt: s.fragt)
         }
     }
 }

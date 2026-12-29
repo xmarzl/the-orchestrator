@@ -15,8 +15,12 @@ public struct AgentSession: Identifiable, Equatable {
     public let startedAt: Double
     // name ist der eigene Titel aus dem Verlauf (--name, /rename), nicht der Agent-Name aus `claude agents` (EigenerTitel.anwenden).
     public let eigenerTitel: Bool
+    // Eine Frage von Claude steht offen: Erlaubnis für einen Befehl oder eine Datei, Auswahl, Plan. Immer zusammen mit state „blocked“.
+    public let fragt: Bool
 
-    public init(id: String, kurz: String, name: String, cwd: String, kind: String, state: String, startedAt: Double, eigenerTitel: Bool = false) {
+    public init(id: String, kurz: String, name: String, cwd: String, kind: String, state: String, startedAt: Double, eigenerTitel: Bool = false,
+                fragt: Bool = false) {
+        self.fragt = fragt
         self.id = id; self.kurz = kurz; self.name = name; self.cwd = cwd
         self.kind = kind; self.state = state; self.startedAt = startedAt; self.eigenerTitel = eigenerTitel
     }
@@ -24,6 +28,10 @@ public struct AgentSession: Identifiable, Equatable {
     public var wartet: Bool { state == "blocked" }
     public var beendet: Bool { kind == "beendet" }
     public var arbeitet: Bool { state == "working" }
+    // Dieselbe Session mit anderem Zustand. Jede Änderung hebt eine offene Frage auf, außer sie wird mitgegeben.
+    func mit(state: String, fragt: Bool = false) -> AgentSession {
+        AgentSession(id: id, kurz: kurz, name: name, cwd: cwd, kind: kind, state: state, startedAt: startedAt, eigenerTitel: eigenerTitel, fragt: fragt)
+    }
     var rang: Int { wartet ? 0 : arbeitet ? 1 : 2 }
     public var titel: String { name.isEmpty ? "Session \(kurz)" : name }
 
@@ -46,10 +54,12 @@ public struct AgentSession: Identifiable, Equatable {
         return liste.compactMap { e -> AgentSession? in
             guard let id = e["sessionId"] as? String, let cwd = e["cwd"] as? String else { return nil }
             let start = (e["startedAt"] as? NSNumber)?.doubleValue ?? Double((e["startedAt"] as? String) ?? "") ?? 0
+            // „waiting“ heißt: im Terminal steht ein Dialog (waitingFor, z. B. „permission prompt“). Fertig und wartend ist dagegen „idle“.
+            let fragt = (e["status"] as? String) == "waiting"
             return AgentSession(
                 id: id, kurz: (e["id"] as? String) ?? String(id.prefix(8)), name: (e["name"] as? String) ?? "",
-                cwd: cwd, kind: (e["kind"] as? String) ?? "", state: (e["state"] as? String) ?? "",
-                startedAt: start / 1000)
+                cwd: cwd, kind: (e["kind"] as? String) ?? "", state: fragt ? "blocked" : (e["state"] as? String) ?? "",
+                startedAt: start / 1000, fragt: fragt)
         }
     }
 }
@@ -995,14 +1005,41 @@ public final class Projekte: ObservableObject {
 }
 
 enum Status {
-    static let wartet = Farbe.balkenGelb                     // die eine Signalfarbe: wartet auf Antwort (warmer Messington)
+    static let fragt = Farbe.dyn("fragt") { $0.fragt }       // rot = Claude fragt (Erlaubnis, Auswahl), ohne Antwort geht nichts weiter
+    static let wartet = Farbe.balkenGelb                     // orange = fertig, wartet auf die nächste Nachricht (warmer Messington)
     static let arbeitet = Farbe.dyn("arbeitet") { $0.arbeitet }  // grün = hier wird gearbeitet
     static let ruhig = Farbe.dyn("ruhig") { $0.ruhig }
     static let update = Farbe.dyn("update") { $0.update }     // rosa = neue Version verfügbar
 
-    static func farbe(_ s: AgentSession) -> Color { s.wartet ? wartet : s.arbeitet ? arbeitet : ruhig }
+    static func farbe(_ s: AgentSession) -> Color { s.fragt ? fragt : s.wartet ? wartet : s.arbeitet ? arbeitet : ruhig }
     static func text(_ s: AgentSession) -> String {
-        s.beendet ? "beendet" : s.wartet ? "wartet auf dich" : s.arbeitet ? "arbeitet" : s.state == "done" ? "offen" : (s.state.isEmpty ? "bereit" : s.state)
+        s.beendet ? "beendet" : s.fragt ? "fragt dich" : s.wartet ? "wartet auf dich" : s.arbeitet ? "arbeitet" : s.state == "done" ? "offen" : (s.state.isEmpty ? "bereit" : s.state)
+    }
+}
+
+// Sessions einer Liste nach Signal. Jede zählt nur einmal: rot vor orange vor grün.
+public struct Zaehler: Equatable {
+    public let fragen: Int
+    public let warten: Int
+    public let arbeiten: Int
+
+    public init(_ liste: [AgentSession]) {
+        fragen = liste.filter(\.fragt).count
+        warten = liste.filter { $0.wartet && !$0.fragt }.count
+        arbeiten = liste.filter(\.arbeitet).count
+    }
+
+    // Farbe für Ordnersymbol und Kontur: nur wenn du dran bist.
+    var signal: Color? { fragen > 0 ? Status.fragt : warten > 0 ? Status.wartet : nil }
+}
+
+// Die drei Zahlen nebeneinander, je nur wenn über 0.
+struct Zahlen: View {
+    let z: Zaehler
+    var body: some View {
+        if z.fragen > 0 { Zahl(n: z.fragen, farbe: Status.fragt) }
+        if z.warten > 0 { Zahl(n: z.warten, farbe: Status.wartet) }
+        if z.arbeiten > 0 { Zahl(n: z.arbeiten, farbe: Status.arbeitet) }
     }
 }
 
@@ -1095,16 +1132,16 @@ struct NavKopf: View {
                     ])
                 }
                 let l = p.aktive(in: pfad)
-                reiter(Projekte.name(pfad), an: p.imProjekt == .alle, zahl: nil, warten: false) { projektReiter(.alle) }
+                reiter(Projekte.name(pfad), an: p.imProjekt == .alle, zahl: nil) { projektReiter(.alle) }
                     .help(pfad)
-                reiter("Aktiv", an: p.imProjekt == .aktiv, zahl: l.count, warten: l.contains { $0.wartet }) { projektReiter(.aktiv) }
-                reiter("Resume", an: p.imProjekt == .resume, zahl: nil, warten: false) { projektReiter(.resume) }
+                reiter("Aktiv", an: p.imProjekt == .aktiv, zahl: l.count, signal: Zaehler(l).signal) { projektReiter(.aktiv) }
+                reiter("Resume", an: p.imProjekt == .resume, zahl: nil) { projektReiter(.resume) }
             } else {
                 LogoKachel()
                 PlusKnopf { p.ordnerWaehlen?() }
                 let l = p.aktive()
-                reiter("Projekte", an: p.ansicht == .projekte, zahl: nil, warten: false) { p.ansicht = .projekte }
-                reiter("Aktiv", an: p.ansicht == .aktiv, zahl: l.count, warten: l.contains { $0.wartet }) {
+                reiter("Projekte", an: p.ansicht == .projekte, zahl: nil) { p.ansicht = .projekte }
+                reiter("Aktiv", an: p.ansicht == .aktiv, zahl: l.count, signal: Zaehler(l).signal) {
                     p.ansicht = .aktiv
                     let folge = p.sichtbareFolge()
                     if !(p.markiert.map { m in folge.contains { $0.id == m } } ?? false) { p.markiert = folge.first?.id }
@@ -1132,10 +1169,10 @@ struct NavKopf: View {
     }
 
     // Reiter: Tinte und feine Akzentlinie, wenn aktiv. Die Zahl zeigt wartende oder arbeitende Sessions.
-    func reiter(_ t: String, an: Bool, zahl: Int?, warten: Bool, _ aktion: @escaping () -> Void) -> some View {
+    func reiter(_ t: String, an: Bool, zahl: Int?, signal: Color? = nil, _ aktion: @escaping () -> Void) -> some View {
         HStack(spacing: 8) {
             Text(t).font(Schrift.reiter).tracking(-0.2).foregroundColor(an ? Farbe.text : Farbe.dezent).lineLimit(1)
-            if let zahl, zahl > 0 { Zahl(n: zahl, farbe: warten ? Status.wartet : Status.arbeitet) }
+            if let zahl, zahl > 0 { Zahl(n: zahl, farbe: signal ?? Status.arbeitet) }
         }
         .padding(.horizontal, 2).frame(height: 38)
         .overlay(Capsule().fill(an ? Farbe.akzent : Color.clear).frame(height: 2), alignment: .bottom)
@@ -1158,7 +1195,7 @@ struct KontextBalken: View {
     var farbe: Color { prozent >= 90 ? Farbe.warn : prozent >= 70 ? Farbe.balkenGelb : Farbe.balkenBlau }
 }
 
-// MARK: - Glühbirne: aus = alles ruhig, leuchtet = eine Session arbeitet, blinkt = eine Session wartet auf Antwort.
+// MARK: - Glühbirne: aus = alles ruhig, leuchtet = eine Session arbeitet, blinkt orange = eine wartet, blinkt rot = eine fragt.
 // Rosa = neue Version verfügbar. Wartet dabei eine Session, blinkt sie weiter: Messing und rosa im Wechsel.
 
 public struct Gluehbirne: View {
@@ -1195,23 +1232,21 @@ public struct Gluehbirne: View {
     }
 
     var birne: some View {
-        let warten = p.sessions.filter(\.wartet).count
-        let arbeiten = p.sessions.filter(\.arbeitet).count
+        let z = Zaehler(p.sessions)
         let neu = u.hinweis
         return TimelineView(.periodic(from: .now, by: 0.55)) { zeit in
-            let an = warten > 0 ? Int(zeit.date.timeIntervalSinceReferenceDate / 0.55) % 2 == 0 : arbeiten > 0
+            let an = z.signal != nil ? Int(zeit.date.timeIntervalSinceReferenceDate / 0.55) % 2 == 0 : z.arbeiten > 0
             HStack(spacing: 7) {
                 Image(systemName: an || neu ? "lightbulb.fill" : "lightbulb")
                     .font(.system(size: 14, weight: .regular))
-                    .foregroundColor(an && (warten > 0 || !neu) ? Status.wartet : neu ? Status.update : Farbe.leise)
+                    .foregroundColor(an && (z.signal != nil || !neu) ? z.signal ?? Status.wartet : neu ? Status.update : Farbe.leise)
                     .shadow(color: neu ? Status.update.opacity(0.7) : .clear, radius: 5)
                     .frame(width: 14)
-                if warten > 0 { Zahl(n: warten, farbe: Status.wartet) }
-                if arbeiten > 0 { Zahl(n: arbeiten, farbe: Status.arbeitet) }
+                Zahlen(z: z)
             }
             .padding(.horizontal, 10).frame(height: 32)
-            .flaeche(neu ? Farbe.toenung(Status.update) : warten > 0 ? Farbe.toenung(Status.wartet, 0.6) : Farbe.karte,
-                     rand: neu ? Status.update.opacity(0.55) : warten > 0 ? Status.wartet.opacity(0.55) : Farbe.linie)
+            .flaeche(neu ? Farbe.toenung(Status.update) : z.signal.map { Farbe.toenung($0, 0.6) } ?? Farbe.karte,
+                     rand: neu ? Status.update.opacity(0.55) : z.signal?.opacity(0.55) ?? Farbe.linie)
         }
         .contentShape(Rectangle())
         .onTapGesture { Meldungen.zeigen(p) }
@@ -1240,15 +1275,11 @@ struct MeldungsListe: View {
         .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(streifen ? Status.update.opacity(0.45) : Farbe.linie))
         .clipShape(RoundedRectangle(cornerRadius: 10))
         .foregroundColor(Farbe.text)
-        // Der Streifen kommt oder geht bei offenem Popup (gefunden, „Nein“): das Fenster wächst oder schrumpft unten, die Liste bleibt stehen.
-        .onChange(of: streifen) { an in
-            if !offen { Auswahl.groesse(breite: Meldungen.breite, hoehe: Meldungen.hoehe(p, offen: false) + (an ? Meldungen.streifenHoehe : 0)) }
-        }
     }
 
     var liste: some View {
         let zeilen = Meldungen.zeilen(p, offen: offen)
-        return ScrollView(.vertical) {
+        return DauerScroll {
             VStack(alignment: .leading, spacing: Meldungen.abstand) {
                 if zeilen.isEmpty {
                     Text(offen ? "Nichts offen" : "Alles ruhig").font(Schrift.zeile).foregroundColor(Farbe.dezent)
@@ -1259,7 +1290,7 @@ struct MeldungsListe: View {
                         if let s = z.session {
                             MeldungsSession(p: p, s: s, einzug: Meldungen.einzug(z.ebene), status: !offen)
                         } else {
-                            MeldungsReiter(p: p, z: z, offen: offen)
+                            MeldungsReiter(p: p, z: z)
                         }
                     }
                     .padding(.top, i > 0 && z.ebene == 0 ? Meldungen.abstand : 0)
@@ -1282,8 +1313,7 @@ public struct PopupZeile: Identifiable {
     public let ebene: Int            // 0 Projekt, 1 Ordner oder Session ohne Ordner, 2 Session im Ordner. Ohne Projektzeile eine Ebene höher.
     public let titel: String         // nur der eigene Name: Projekt, Ordner oder Session
     public let session: AgentSession?
-    public let warten: Int           // wartende Sessions unter dem Reiter
-    public let arbeiten: Int         // arbeitende Sessions unter dem Reiter
+    public let zahl: Zaehler         // fragende, wartende und arbeitende Sessions unter dem Reiter
     public let auf: Bool             // Reiter aufgeklappt
 }
 
@@ -1336,11 +1366,10 @@ extension Projekte {
 }
 
 // Reiter in den Listen oben rechts: Projekt (Ebene 0) oder Ordner (Ebene 1, eingerückt). Pfeil, nur der eigene Name, rechts die Zahlen.
-// Klick klappt auf und zu, das Popup passt seine Höhe an.
+// Klick klappt auf und zu, das Popup behält seine Höhe.
 struct MeldungsReiter: View {
     @ObservedObject var p: Projekte
     let z: PopupZeile
-    let offen: Bool
 
     var body: some View {
         let projekt = z.ebene == 0
@@ -1350,8 +1379,7 @@ struct MeldungsReiter: View {
             if !projekt { Image(systemName: "folder").font(.system(size: 11)).foregroundColor(Farbe.dezent) }
             Text(z.titel).font(projekt ? Schrift.kopf : Schrift.kleinMittel).foregroundColor(projekt ? Farbe.text : Farbe.leise).lineLimit(1)
             Spacer(minLength: 6)
-            if z.warten > 0 { Zahl(n: z.warten, farbe: Status.wartet) }
-            if z.arbeiten > 0 { Zahl(n: z.arbeiten, farbe: Status.arbeitet) }
+            Zahlen(z: z.zahl)
         }
         .padding(.leading, Meldungen.einzug(z.ebene)).padding(.trailing, 10).frame(height: Meldungen.hoehe(z))
         .background(projekt ? Farbe.hover : Color.clear)
@@ -1359,7 +1387,6 @@ struct MeldungsReiter: View {
         .contentShape(Rectangle())
         .onTapGesture {
             Meldungen.klappen(p, z.id)
-            Auswahl.groesse(breite: Meldungen.breite, hoehe: Meldungen.hoehe(p, offen: offen))
         }
     }
 }
@@ -1377,7 +1404,7 @@ struct MeldungsSession: View {
             Text(p.ordnerUndName(s).name).font(.system(size: 12.5)).foregroundColor(Farbe.text).lineLimit(1)
             Spacer(minLength: 6)
             if status {
-                Text(Status.text(s)).font(.system(size: 11, weight: s.wartet ? .medium : .regular)).foregroundColor(s.wartet ? Status.wartet : Farbe.dezent)
+                Text(Status.text(s)).font(.system(size: 11, weight: s.wartet ? .medium : .regular)).foregroundColor(s.wartet ? Status.farbe(s) : Farbe.dezent)
             }
         }
         .padding(.leading, einzug + 2).padding(.trailing, 10).frame(height: Meldungen.zeilenHoehe)
@@ -1406,21 +1433,32 @@ struct Zahl: View {
 public enum Meldungen {
     // Breit genug für den Sessionnamen unter Projekt und Ordner neben „wartet auf dich“.
     public static let breite: CGFloat = 400
-    // Höchstens so viele Zeilen sichtbar, der Rest per Scrollen.
-    public static let maxZeilen = 6
     static let abstand: CGFloat = 4
     static let projektHoehe: CGFloat = 32
     static let zeilenHoehe: CGFloat = 28
     public static let streifenHoehe: CGFloat = UpdateStreifen.hoehe + 1   // rosa Streifen samt Trennlinie
 
     @MainActor public static func zeigen(_ p: Projekte) {
-        let streifen = UpdatePruefung.geteilt.hinweis ? streifenHoehe : 0
-        Auswahl.panelZeigen(AnyView(MeldungsListe(p: p, offen: false)), breite: breite, hoehe: hoehe(p, offen: false) + streifen, nachLinks: true)
+        Auswahl.panelZeigen(AnyView(MeldungsListe(p: p, offen: false)), breite: breite, hoehe: fensterHoehe(), nachLinks: true)
+    }
+
+    // Beide Popups reichen immer bis zur Unterkante des Fensters, aus dem sie kommen. Alles Weitere scrollt.
+    static func fensterHoehe() -> CGFloat {
+        let m = NSEvent.mouseLocation
+        let f = NSApp.orderedWindows.first { !($0 is NSPanel) && $0.isVisible && $0.frame.contains(m) }
+        return fensterHoehe(zeiger: m, fenster: f?.frame, schirm: Auswahl.bildschirm(m)?.visibleFrame)
+    }
+
+    // Oben beginnt das Popup 16 Punkt unter dem Zeiger (Auswahl.panelZeigen), unten bleiben 12 Punkt Rand zum Fenster.
+    public static func fensterHoehe(zeiger: NSPoint, fenster: NSRect?, schirm: NSRect?) -> CGFloat {
+        let unten = max(fenster?.minY ?? -.infinity, schirm?.minY ?? -.infinity)
+        guard unten.isFinite else { return 480 }
+        return max(160, zeiger.y - 16 - (unten + 12))
     }
 
     // Liste der offenen Sessions (Bereich rechts neben der Glühbirne).
     public static func offeneZeigen(_ p: Projekte) {
-        Auswahl.panelZeigen(AnyView(MeldungsListe(p: p, offen: true)), breite: breite, hoehe: hoehe(p, offen: true), nachLinks: true)
+        Auswahl.panelZeigen(AnyView(MeldungsListe(p: p, offen: true)), breite: breite, hoehe: fensterHoehe(), nachLinks: true)
     }
 
     // Projekte eines Popups mit ihren Ordnern. Glühbirne: wartende und arbeitende Sessions, Projekte in der Reihenfolge der Übersicht.
@@ -1457,11 +1495,10 @@ public enum Meldungen {
     static func baum(_ p: Projekte, _ projekte: [(pfad: String, ordner: [OrdnerBlock])], ansicht: String, zu: Set<String>,
                      mitProjekt: Bool = true) -> [PopupZeile] {
         func reiter(_ id: String, _ ebene: Int, _ titel: String, _ liste: [AgentSession]) -> PopupZeile {
-            PopupZeile(id: id, ebene: ebene, titel: titel, session: nil, warten: liste.filter(\.wartet).count,
-                       arbeiten: liste.filter(\.arbeitet).count, auf: !zu.contains(id))
+            PopupZeile(id: id, ebene: ebene, titel: titel, session: nil, zahl: Zaehler(liste), auf: !zu.contains(id))
         }
         func session(_ s: AgentSession, _ ebene: Int) -> PopupZeile {
-            PopupZeile(id: s.id, ebene: ebene, titel: p.ordnerUndName(s).name, session: s, warten: 0, arbeiten: 0, auf: false)
+            PopupZeile(id: s.id, ebene: ebene, titel: p.ordnerUndName(s).name, session: s, zahl: Zaehler([]), auf: false)
         }
         let tief = mitProjekt ? 1 : 0
         var z: [PopupZeile] = []
@@ -1486,12 +1523,12 @@ public enum Meldungen {
 
     static func hoehe(_ z: PopupZeile) -> CGFloat { z.session == nil && z.ebene == 0 ? projektHoehe : zeilenHoehe }
 
-    // Höhe des Popups: die ersten `bis` sichtbaren Zeilen samt Abständen und Rand. Was darüber hinausgeht, wird gescrollt.
-    public static func hoehe(_ p: Projekte, offen: Bool, bis: Int = maxZeilen) -> CGFloat {
+    // Höhe aller sichtbaren Zeilen samt Abständen und Rand (Bilder, Tests). Das Popup selbst ist so hoch wie das Fenster.
+    public static func hoehe(_ p: Projekte, offen: Bool) -> CGFloat {
         let z = zeilen(p, offen: offen)
         guard !z.isEmpty else { return 62 }   // „Alles ruhig“ oder „Nichts offen“
         var h: CGFloat = 18
-        for (i, zeile) in z.prefix(bis).enumerated() {
+        for (i, zeile) in z.enumerated() {
             h += hoehe(zeile) + (i > 0 ? abstand : 0) + (i > 0 && zeile.ebene == 0 ? abstand : 0)
         }
         return h
@@ -1604,12 +1641,11 @@ struct AktivReiter: View {
             Image(systemName: z.auf ? "chevron.down" : "chevron.right").font(.system(size: 10, weight: .medium))
                 .foregroundColor(Farbe.dezent).frame(width: 14)
             Image(systemName: "folder").font(.system(size: 13))
-                .foregroundColor(z.warten > 0 ? Status.wartet : Farbe.leise)
+                .foregroundColor(z.zahl.signal ?? Farbe.leise)
             Text(z.titel).font(projekt ? Schrift.kopf : Schrift.zeile).foregroundColor(projekt ? Farbe.text : Farbe.leise).lineLimit(1)
             Spacer(minLength: 8)
             HStack(spacing: 10) {
-                if z.warten > 0 { Zahl(n: z.warten, farbe: Status.wartet) }
-                if z.arbeiten > 0 { Zahl(n: z.arbeiten, farbe: Status.arbeitet) }
+                Zahlen(z: z.zahl)
             }
         }
         // Projekt als Band wie der Gruppenkopf der Projektansicht, Ordner leiser ohne Fläche.
@@ -1640,8 +1676,7 @@ struct ProjektKarte: View {
 
     var body: some View {
         let liste = p.alle(in: pfad)
-        let warten = liste.filter(\.wartet).count
-        let arbeiten = liste.filter(\.arbeitet).count
+        let z = Zaehler(liste)
         let oben = p.hover == pfad
         let mark = p.markiertProjekt == pfad
 
@@ -1650,12 +1685,11 @@ struct ProjektKarte: View {
             HStack(alignment: .top, spacing: 6) {
                 Image(systemName: "folder")
                     .font(.system(size: 15, weight: .regular))
-                    .foregroundColor(warten > 0 ? Status.wartet : Farbe.dezent)
+                    .foregroundColor(z.signal ?? Farbe.dezent)
                 Spacer()
-                // Zähler nur, wenn es sie gibt: Messing = warten, grün = arbeiten. Grau = alle Sessions.
+                // Zähler nur, wenn es sie gibt: rot = fragen, Messing = warten, grün = arbeiten. Grau = alle Sessions.
                 HStack(spacing: 10) {
-                    if warten > 0 { Zahl(n: warten, farbe: Status.wartet) }
-                    if arbeiten > 0 { Zahl(n: arbeiten, farbe: Status.arbeitet) }
+                    Zahlen(z: z)
                     Text("\(liste.count)")
                         .font(Schrift.zahl)
                         .foregroundColor(Farbe.dezent)
@@ -1680,9 +1714,10 @@ struct ProjektKarte: View {
             Spacer(minLength: 0)
             Rectangle().fill(Farbe.linie).frame(height: 1).padding(.horizontal, -16)
             HStack(spacing: 14) {
-                if warten > 0 { marke("\(warten) warten", Status.wartet, voll: true) }
-                if arbeiten > 0 { marke("\(arbeiten) arbeiten", Status.arbeitet, voll: false) }
-                if warten == 0 && arbeiten == 0 { marke(liste.isEmpty ? "leer" : "ruhig", Status.ruhig, voll: false) }
+                if z.fragen > 0 { marke("\(z.fragen) fragen", Status.fragt, voll: true) }
+                if z.warten > 0 { marke("\(z.warten) warten", Status.wartet, voll: true) }
+                if z.arbeiten > 0 { marke("\(z.arbeiten) arbeiten", Status.arbeitet, voll: false) }
+                if z.signal == nil && z.arbeiten == 0 { marke(liste.isEmpty ? "leer" : "ruhig", Status.ruhig, voll: false) }
                 Spacer(minLength: 0)
             }
             .padding(.top, 2)
@@ -1692,7 +1727,7 @@ struct ProjektKarte: View {
         .background(Farbe.karte)
         .overlay(
             RoundedRectangle(cornerRadius: Radius.gross)
-                .strokeBorder(mark ? Farbe.akzent : (warten > 0 ? Status.wartet.opacity(0.6) : (oben ? Farbe.linieStark : Farbe.linie)), lineWidth: mark ? 1.5 : 1)
+                .strokeBorder(mark ? Farbe.akzent : (z.signal?.opacity(0.6) ?? (oben ? Farbe.linieStark : Farbe.linie)), lineWidth: mark ? 1.5 : 1)
         )
         .clipShape(RoundedRectangle(cornerRadius: Radius.gross))
         .shadow(color: oben ? Farbe.schattenHover : Farbe.schattenKarte, radius: oben ? 16 : 10, y: oben ? 6 : 3)
@@ -1830,17 +1865,17 @@ struct GruppenKopf: View {
     let liste: [AgentSession]
 
     var body: some View {
-        let warten = liste.filter(\.wartet).count
-        let arbeiten = liste.filter(\.arbeitet).count
+        let z = Zaehler(liste)
         let ziel = p.ablage == g.id
         HStack(spacing: 8) {
             Image(systemName: g.zu ? "chevron.right" : "chevron.down").font(.system(size: 10, weight: .medium))
                 .foregroundColor(Farbe.dezent).frame(width: 14)
             Image(systemName: ziel ? "folder.badge.plus" : "folder").font(.system(size: 13))
-                .foregroundColor(ziel ? Farbe.akzent : (warten > 0 ? Status.wartet : Farbe.leise))
-            // Ganz links nur grün = arbeiten und orange = warten (je nur wenn > 0). Die Gesamtzahl steht rechts.
-            if arbeiten > 0 { Zahl(n: arbeiten, farbe: Status.arbeitet) }
-            if warten > 0 { Zahl(n: warten, farbe: Status.wartet) }
+                .foregroundColor(ziel ? Farbe.akzent : (z.signal ?? Farbe.leise))
+            // Ganz links nur grün = arbeiten, orange = warten und rot = fragen (je nur wenn > 0). Die Gesamtzahl steht rechts.
+            if z.arbeiten > 0 { Zahl(n: z.arbeiten, farbe: Status.arbeitet) }
+            if z.warten > 0 { Zahl(n: z.warten, farbe: Status.wartet) }
+            if z.fragen > 0 { Zahl(n: z.fragen, farbe: Status.fragt) }
             if p.benennt == g.id {
                 FokusFeld(text: g.name, platzhalter: "Name der Gruppe", allesMarkieren: true,
                           aendern: { neu in p.gruppeAendern(g.id, pfad: pfad) { $0.name = neu } },
@@ -2022,7 +2057,7 @@ struct SessionZeile: View {
               Signal(farbe: Status.farbe(s), d: 6)
               Text(Status.text(s))
                   .font(.system(size: 12, weight: s.wartet ? .medium : .regular))
-                  .foregroundColor(s.wartet ? Status.wartet : s.arbeitet ? Farbe.text : Farbe.leise)
+                  .foregroundColor(s.wartet ? Status.farbe(s) : s.arbeitet ? Farbe.text : Farbe.leise)
                   .lineLimit(1)
           }
               .padding(.horizontal, 8).frame(width: SessionSpalten.status, alignment: .leading)
@@ -2032,9 +2067,9 @@ struct SessionZeile: View {
         .padding(.horizontal, 12).frame(height: 40)
         .background(gewaehlt ? Farbe.toenung(Farbe.akzent) : (oben ? Farbe.hover : Farbe.karte))
         .overlay(
-            // Auswahl: feine Akzentkontur statt Füllung. Wartet: Kontur im Messington.
+            // Auswahl: feine Akzentkontur statt Füllung. Wartet: Kontur im Messington, fragt: rot.
             RoundedRectangle(cornerRadius: Radius.mittel)
-                .strokeBorder(mark || gewaehlt ? Farbe.akzent : s.wartet ? Status.wartet.opacity(0.6) : (oben ? Farbe.linieStark : Farbe.linie),
+                .strokeBorder(mark || gewaehlt ? Farbe.akzent : s.wartet ? Status.farbe(s).opacity(0.6) : (oben ? Farbe.linieStark : Farbe.linie),
                               lineWidth: mark ? 1.5 : 1)
         )
         .clipShape(RoundedRectangle(cornerRadius: Radius.mittel))

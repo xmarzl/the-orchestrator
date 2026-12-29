@@ -24,13 +24,17 @@ final class Benachrichtigung: NSObject, UNUserNotificationCenterDelegate {
     func pruefen(_ sessions: [AgentSession], projekte: Projekte) {
         self.projekte = projekte
         let alt = stand
-        stand = Dictionary(sessions.map { ($0.id, $0.state) }, uniquingKeysWith: { _, neu in neu })
+        stand = Dictionary(sessions.map { ($0.id, $0.fragt ? "fragt" : $0.state) }, uniquingKeysWith: { _, neu in neu })
         guard let alt, verfuegbar, AppEinstellungen.shared.benachrichtigungen else { return }
         for s in sessions {
             let vorher = alt[s.id]
             let art: String
             let text: String
-            if s.wartet && vorher != "blocked" {
+            if s.fragt {
+                if vorher == "fragt" { continue }
+                art = "fragt"
+                text = "\(projekte.vollerName(s)) fragt dich"
+            } else if s.wartet && vorher != "blocked" && vorher != "fragt" {
                 art = "blocked"
                 text = "\(projekte.vollerName(s)) wartet auf dich"
             } else if s.state == "done" && vorher == "working" {

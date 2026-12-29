@@ -122,7 +122,8 @@ extension Fenster {
     func chatSessions() -> [AgentSession] {
         chats.map { key, m in
             AgentSession(id: key, kurz: String(key.prefix(8)), name: titel[key] ?? "", cwd: ordner[key] ?? m.ordner, kind: "interactive",
-                         state: m.dialog.dialog != nil ? "blocked" : (m.arbeitet ? "working" : "idle"), startedAt: chatStart[key] ?? Date().timeIntervalSince1970)
+                         state: m.dialog.dialog != nil ? "blocked" : (m.arbeitet ? "working" : "idle"), startedAt: chatStart[key] ?? Date().timeIntervalSince1970,
+                         fragt: m.dialog.dialog != nil)
         }
     }
 
@@ -248,6 +249,16 @@ extension Fenster {
 
     func zuTerminal() {
         guard inSession, let key = aktuell, let m = chats[key], !m.arbeitet else { return NSSound.beep() }
+        // Erst das Vertrauen, dann den Chat schließen: das Terminal startet per claude --bg, das bricht ohne Vertrauen ab.
+        // Der Chat war dann schon zu und die Session verschwand. „Nein“ lässt den Chat stehen.
+        mitVertrauen(ordner[key] ?? m.ordner, abbruch: { [weak self] in self?.reiter.waehlen(.chat) }) { [weak self] in
+            guard let self, self.inSession, self.aktuell == key else { return }
+            self.zuTerminalWechseln(key)
+        }
+    }
+
+    private func zuTerminalWechseln(_ key: String) {
+        guard let m = chats[key], !m.arbeitet else { reiter.waehlen(.chat); return NSSound.beep() }
         entwurfSichern()
         let o = ordner[key] ?? m.ordner
         let name = titel[key] ?? sitzung.name

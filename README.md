@@ -48,11 +48,19 @@ Danach fehlt nur die Anweisung für die Notizdatei: [bruecke/notizdatei-anleitun
 - Die Kopfleiste ist überall gleich: links Logo oder Pfeil zurück, dann Plus und die Reiter, rechts die Suchleiste und die Glühbirne.
 - Oben heißen die Reiter „Projekte“ und „Aktiv“. Gleich daneben steht die Suche. Rechts oben stehen Zahnrad (Einstellungen), Glühbirne und der Bereich offener Sessions. Unten mittig im Fenster stehen Version, GitHub-Link und „Open Source by Marcell Dirbach“. Gibt es eine neuere `VERSION` auf GitHub, erscheint dort ein rosa Knopf „Neue Version“. Ein Klick fragt, ob sie installiert werden soll. Die App fragt dafür beim Start und alle 6 Stunden `raw.githubusercontent.com` ab und sendet sonst nichts.
 - Plus oben fügt einen Ordner hinzu. Plus im Projekt startet eine neue Session oder legt eine Gruppe an.
+- Neuer Ordner: Die App fragt „Diesem Ordner vertrauen?“, gleich nach dem Hinzufügen und vor jedem Start einer Session ohne Vertrauen.
+  - „Ja, vertrauen“: Claude Code trägt den Ordner selbst als vertraut ein, danach startet die Session.
+  - „Nein“ oder Esc: nichts startet. Eine offene Chat-Session bleibt im Chat.
+  - Unterordner eines vertrauten Ordners erben das Vertrauen. Ein eigenes Git-Repo erbt es nicht, wie in Claude Code.
 - Der Pfad erscheint unter dem Mauszeiger.
 - Karten per Drag and Drop anordnen.
 - Reiter „Aktiv“ oben: nur die Sessions, die warten oder arbeiten, aus allen Projekten. Als Baum wie die Liste unter der Glühbirne: Projekt in der Reihenfolge der Karten, darunter lose Sessions und Ordner eingerückt, im Ordner die Sessions weiter eingerückt. Die Session zeigt nur ihren Namen.
 - Im Baum unter „Aktiv“ klappen Projekt und Ordner per Klick auf und zu. Die Zahlen wartend und arbeitend stehen am Reiter, auch zugeklappt. Wartende stehen zuerst. Der Klappzustand bleibt, solange die App läuft, getrennt von den Popups oben rechts. Pfeiltasten und Shift+Klick überspringen zugeklappte Sessions.
-- Orange Zahl = Sessions warten auf Antwort, grüne Zahl = Sessions arbeiten, grau = alle.
+- Farben der Zahlen und Punkte, jede Session zählt einmal:
+  - Grün: Claude arbeitet.
+  - Orange: Claude ist fertig und wartet auf deine nächste Nachricht.
+  - Rot: Claude fragt dich, zum Beispiel um Erlaubnis für einen Befehl, eine Auswahl oder einen Plan. Die Session steht als „fragt dich“ in der Liste.
+  - Grau: alle Sessions.
 - Im Projekt stehen die Sessions untereinander: wartet auf dich, arbeitet, fertig.
 - Neue Sessions starten als Hintergrund-Session: Sie überleben einen Neustart der App.
 - „Neue Session“ legt erst eine Zeile zum Benennen an. Enter oder „Starten“ startet die Session mit diesem Namen und öffnet sie.
@@ -73,7 +81,7 @@ Danach fehlt nur die Anweisung für die Notizdatei: [bruecke/notizdatei-anleitun
 - Wischen nach rechts im Projekt öffnet nur eine markierte Session. Ist keine markiert, passiert nichts. Eine Markierung aus einem anderen Projekt gilt nicht.
 - Mehrere Befehle in einer Zeile („/ksms:finish /ksms:kimai 5 min“) gehen als getrennte Nachrichten hintereinander, wenn jeder Befehl bekannt ist.
 - Sessionzeilen haben feste Spalten mit Trennstrichen: Name, Start, Kontext, Aktiv, Status.
-- Am Ordner stehen links nur zwei Zähler als Pille: grün für arbeitende, orange für wartende Sessions (je nur bei Zahl über 0). Ganz rechts steht die Anzahl der Sessions im Ordner als einfache graue Zahl.
+- Am Ordner stehen links nur drei Zähler: grün für arbeitende, orange für wartende, rot für fragende Sessions (je nur bei Zahl über 0). Ganz rechts steht die Anzahl der Sessions im Ordner als einfache graue Zahl.
 - Große Verläufe: Der Chat lädt zuerst die letzten 8 MB der Verlaufsdatei. Ganz oben steht „Ältere Nachrichten laden“ (lädt auch selbst nach, sobald die Zeile ins Bild kommt). So lässt sich immer bis zur ersten Nachricht zurückscrollen.
 - Der Chat liest immer die neueste Kopie der Verlaufsdatei, auch wenn Claude nach einem Ordnerwechsel in einem anderen Projektordner weiterschreibt.
 - Session-Namen folgen dem Schema `<Projekt> - <Ordner> - <Name>`. Ohne Ordner steht der Platzhalter `_` an seiner Stelle.
@@ -142,8 +150,9 @@ Danach fehlt nur die Anweisung für die Notizdatei: [bruecke/notizdatei-anleitun
 - Aus: alles ruhig.
 - Leuchtet: mindestens eine Session arbeitet.
 - Blinkt im Messington: eine Session wartet auf Antwort.
+- Blinkt rot: eine Session fragt dich, zum Beispiel um Erlaubnis.
 - Rosa: eine neue Version ist da. Wartet dabei eine Session, blinkt sie im Wechsel Messington und rosa.
-- Klick: Liste der Projekte mit aktiven Sessions, Klick auf eine Session öffnet sie.
+- Klick: Liste der Projekte mit aktiven Sessions, Klick auf eine Session öffnet sie. Die Liste reicht bis zur Unterkante des Fensters, der Scrollbalken ist immer zu sehen.
 
 **Update aus der App**
 - Unter der Liste der Glühbirne hängt ein rosa Streifen „Neues Update verfügbar“. Er verdeckt nichts, und nichts öffnet sich von selbst.
@@ -314,6 +323,7 @@ LEITSTAND_PROBE=/tmp/probe.png LEITSTAND_START=session .build/debug/Leitstand "<
 `LEITSTAND_EINSTELLUNGEN=<datei>` lässt das Einstellungsmenü eine andere Datei lesen und schreiben, `LEITSTAND_EINSTELLTEST="oeffnen|||setze:effortLevel=\"high\"|||standard:effortLevel"` prüft es ohne Klick.
 `LEITSTAND_UEBERSICHTTEST="aktiv|||runter|||projekt:<name>|||projektaktiv|||hoch|||rechts|||wisch:rechts|||zurueck:2"` prüft Reiter, Pfeiltasten (`links`, `rechts`, `hoch`, `runter`, `return`, `umschalt:<pfeil>` mit Shift), Wischen (`wisch:rechts` hinein, `wisch:links` zurück), Scrollen (`scroll:runter`, `scroll:hoch` bewegen die Markierung, in der Projektliste die Karte) und die Rückkehr aus einer Session. Der Test öffnet keine echte Session. `testdaten` ersetzt die Sessions durch erfundene (drei Projekte, zwei Ordner, Resume) und hält die Abfrage an, `klappen:<titel>` klappt einen Ordner im Baum „Aktiv“. Dafür mit `CFFIXED_USER_HOME=<leerer ordner>` starten. `skills:<n>` listet die Skills der n-ten sichtbaren Session. `waehle:<n>`, `bereich:<n>`, `klick:<n>`, `shift:<n>` und `auswahlmenue` prüfen die Mehrfachauswahl. `projektresume` öffnet den Reiter „Resume“, `resumeliste` zeigt seine ersten Einträge. `gruppe:<name>`, `entwurf`, `entwurfgruppe:<name>`, `umbenennen:<n>`, `tippen:<text>`, `enter` und `esc` prüfen Benennen und Umbenennen. Neue Sessions startet der Test dabei nicht.
 `LEITSTAND_START=session LEITSTAND_NAME=<name>` startet eine Probe-Session mit Namen.
+`LEITSTAND_VERTRAUENTEST="ja|||sende:<text>|||reiter:terminal"` prüft die Vertrauensfrage: alle 4 s ein Schritt (`ja`, `nein`, `warten`, `sende:<text>` im Chat, `reiter:<name>`), je Schritt eine Zeile und ein Bild. „ja“ trägt den Ordner wirklich ein: nur mit Wegwerfordner.
 `LEITSTAND_SKILLTEST=<skill>` schickt in einer Probe-Session `/<skill>` wie aus dem Rechtsklick-Menü. `LEITSTAND_SKILLHINTERGRUND=<skill>` startet den Skill in der ersten Hintergrund-Session des Ordners, ohne sie zu öffnen. `LEITSTAND_DIALOGTEST` wählt eine Option per Nummer oder Textanfang.
 `LEITSTAND_TASTENTEST="roh:links|||runter|||links"` schickt Tasten in eine offene Session: `roh:` direkt ins Terminal, sonst über den Tastenweg der App. `tippe:<text>`, `leeren`, `uebersicht` und `wieder` prüfen den Entwurf. `terminal` wählt den Reiter Terminal, `zug:<zeile>` markiert per Maus einen Teil der Zeile. `LEITSTAND_TASTENSTART=<s>` legt den Start fest. Probeläufe haben einen eigenen Prompt-Verlauf.
 `LEITSTAND_BYTETEST=<datei>` schickt Ctrl+X, Ctrl+S, Ctrl+C, Esc und Ctrl+B über den Tastenweg aus dem Terminal an einen PTY mit `head -c 5` und gibt die angekommenen Bytes aus, erwartet `18 13 03 1b 02`. Danach schickt er Ctrl+A, Ctrl+E, Ctrl+K und Ctrl+X ins fokussierte Feld, zeigt Text und Cursor und erwartet am zweiten PTY nur `18`.

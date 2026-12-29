@@ -211,9 +211,7 @@ public enum SessionListe {
     public static func arbeitend(_ liste: [AgentSession], ids: Set<String>) -> [AgentSession] {
         guard !ids.isEmpty else { return liste }
         return liste.map { s in
-            !ids.contains(s.id) || s.wartet || s.beendet || s.arbeitet ? s
-                : AgentSession(id: s.id, kurz: s.kurz, name: s.name, cwd: s.cwd, kind: s.kind, state: "working", startedAt: s.startedAt,
-                               eigenerTitel: s.eigenerTitel)
+            !ids.contains(s.id) || s.wartet || s.beendet || s.arbeitet ? s : s.mit(state: "working")
         }
     }
 }
